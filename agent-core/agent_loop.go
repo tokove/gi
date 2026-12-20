@@ -1,0 +1,213 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/tokove/gi/ai"
+)
+
+// RunAgentLoop runs a prompt without retaining state. It returns only new
+// messages, including completed messages on error. It does not mutate input.
+// The caller owns cancellation and may omit emit.
+func RunAgentLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig, emit EventSink) ([]ai.Message, error) {
+	if len(prompts) == 0 {
+		return nil, ErrNoMessages
+	}
+	return runLoop(ctx, prompts, input, cfg, emit)
+}
+
+// RunAgentLoopContinue resumes after a user or tool message without replaying
+// its events. History and options follow the same rules as RunAgentLoop.
+func RunAgentLoopContinue(ctx context.Context, input Context, cfg LoopConfig, emit EventSink) ([]ai.Message, error) {
+	if err := canContinue(input.Messages); err != nil {
+		return nil, err
+	}
+	return runLoop(ctx, nil, input, cfg, emit)
+}
+
+func canContinue(history []ai.Message) error {
+	if len(history) > 0 && history[len(history)-1].Role() == "assistant" {
+		return ErrAssistantLast
+	}
+	for _, m := range history {
+		if m.Role() != "system" {
+			return nil
+		}
+	}
+	return ErrNoMessages
+}
+
+func snapshot(c Context) Context {
+	c.Messages = slices.Clone(c.Messages)
+	c.Tools = slices.Clone(c.Tools)
+	return c
+}
+
+func poll(fn func() []ai.Message) []ai.Message {
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig, emit EventSink) (added []ai.Message, err error) {
+	if cfg.Stream == nil {
+		return nil, ErrMissingStream
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if emit == nil {
+		emit = func(Event) {}
+	}
+	current := snapshot(input)
+	record := func(m ai.Message) {
+		current.Messages = append(current.Messages, m)
+		added = append(added, m)
+	}
+	deliver := func(m ai.Message) {
+		emit(Event{Type: MessageStart, Message: m})
+		record(m)
+		emit(Event{Type: MessageEnd, Message: m})
+	}
+	emit(Event{Type: AgentStart})
+	defer func() { emit(Event{Type: AgentEnd, Messages: slices.Clone(added), Err: err}) }()
+	emit(Event{Type: TurnStart})
+	for _, m := range prompts {
+		deliver(m)
+	}
+	pending := poll(cfg.GetSteeringMessages)
+	for {
+		for _, m := range pending {
+			deliver(m)
+		}
+		msg, modelErr := streamAssistantResponse(ctx, current, cfg, emit)
+		record(msg)
+		emit(Event{Type: MessageEnd, Message: msg, Err: modelErr})
+		var results []ai.ToolResultMessage
+		var more bool
+		if modelErr == nil {
+			results, more = executeToolCalls(ctx, current, msg, cfg, emit)
+			for _, result := range results {
+				record(result)
+			}
+		}
+		var decision TurnDecision
+		err = modelErr
+		if cfg.FinishTurn != nil {
+			turn := TurnContext{
+				Context:     snapshot(current),
+				Message:     msg,
+				ToolResults: slices.Clone(results),
+				NewMessages: slices.Clone(added),
+			}
+			var hookErr error
+			decision, hookErr = cfg.FinishTurn(ctx, turn)
+			if err == nil {
+				err = hookErr
+			}
+		}
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		emit(Event{Type: TurnEnd, Message: msg, ToolResults: results, Err: err})
+		if err != nil || decision == EndTurn {
+			return added, err
+		}
+		if ctx.Err() != nil {
+			return added, ctx.Err()
+		}
+		pending = poll(cfg.GetSteeringMessages)
+		if !more && len(pending) == 0 {
+			pending = poll(cfg.GetFollowUpMessages)
+		}
+		if !more && len(pending) == 0 && decision != ContinueTurn {
+			return added, nil
+		}
+		emit(Event{Type: TurnStart})
+	}
+}
+
+func streamAssistantResponse(ctx context.Context, current Context, cfg LoopConfig, emit EventSink) (ai.AssistantMessage, error) {
+	msg := ai.AssistantMessage{
+		Model:     cfg.Model.ID,
+		Provider:  cfg.Model.Provider,
+		API:       cfg.Model.API,
+		Timestamp: time.Now().UnixMilli(),
+	}
+	started := false
+	start := func(m ai.AssistantMessage) {
+		if !started {
+			started = true
+			emit(Event{Type: MessageStart, Message: m})
+		}
+	}
+	fail := func(err error) (ai.AssistantMessage, error) {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		start(msg)
+		return ai.ErrorEvent(msg, err).Message, err
+	}
+	messages := slices.Clone(current.Messages)
+	for _, transform := range []func(context.Context, []ai.Message) ([]ai.Message, error){cfg.TransformContext, cfg.ConvertToLLM} {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		if transform != nil {
+			var err error
+			messages, err = transform(ctx, messages)
+			if err != nil {
+				return fail(err)
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	input := ai.Context{SystemPrompt: current.SystemPrompt, Messages: messages}
+	for _, t := range current.Tools {
+		input.Tools = append(input.Tools, t.Tool)
+	}
+	stream := cfg.Stream(ctx, cfg.Model, input, cfg.StreamOptions)
+	if stream == nil {
+		return fail(errors.New("agent: nil model stream"))
+	}
+	for e := range stream {
+		switch e.Type {
+		case ai.EventStart:
+			msg = e.Partial
+			if msg.Model == "" {
+				msg = e.Message
+			}
+			start(msg)
+		case ai.EventDone, ai.EventError:
+			msg = e.Message
+			start(msg)
+			if e.Err != nil {
+				return fail(e.Err)
+			}
+			if e.Type == ai.EventError || msg.StopReason == ai.Error {
+				return fail(errors.New("agent: model request failed"))
+			}
+			if msg.StopReason == ai.Aborted {
+				return fail(context.Canceled)
+			}
+			if msg.StopReason == "" {
+				return fail(errors.New("agent: missing model stop reason"))
+			}
+			return msg, nil
+		default:
+			msg = e.Partial
+			start(msg)
+			emit(Event{Type: MessageUpdate, Message: msg, AssistantMessageEvent: e})
+		}
+		if ctx.Err() != nil {
+			return fail(ctx.Err())
+		}
+	}
+	return fail(errors.New("agent: incomplete model stream"))
+}

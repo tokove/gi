@@ -1,0 +1,136 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/tokove/gi/ai"
+)
+
+var (
+	ErrBusy          = errors.New("agent: already running")
+	ErrNoMessages    = errors.New("agent: no messages to continue")
+	ErrAssistantLast = errors.New("agent: cannot continue from an assistant message")
+	ErrMissingStream = errors.New("agent: missing model stream function")
+)
+
+// Context holds the active conversation and the tools exposed to the model.
+// Treat messages and tool definitions as immutable after handing them off.
+type Context struct {
+	SystemPrompt string
+	Messages     []ai.Message
+	Tools        []Tool
+}
+
+type ToolExecutionMode string
+
+const (
+	Parallel   ToolExecutionMode = "parallel"
+	Sequential ToolExecutionMode = "sequential"
+)
+
+// Tool is an opt-in host function. Execute must respect cancellation and
+// return only after all calls to update have finished. Unless marked
+// Sequential, a tool must be safe to invoke concurrently. Never put secrets
+// in model-visible content. Execution errors yield a generic tool failure.
+type Tool struct {
+	ai.Tool
+	Label         string
+	ExecutionMode ToolExecutionMode
+	Execute       func(ctx context.Context, callID string, args map[string]any, update func(ToolResult)) (ToolResult, error)
+}
+
+// ToolResult passes Content to the model and keeps Details on the host.
+// A batch terminates the loop only when every result requests termination.
+type ToolResult struct {
+	Content   []ai.Content
+	Details   any
+	IsError   bool
+	Terminate bool
+}
+
+// ToolCallContext provides the validated arguments and transcript to hooks.
+// Treat all fields as read-only. The tool receives the validated arguments.
+type ToolCallContext struct {
+	Context          Context
+	AssistantMessage ai.AssistantMessage
+	ToolCall         ai.ToolCall
+	Args             map[string]any
+}
+
+// BeforeToolCallResult lets the host block an invocation before any effect.
+// Reason is sent to the model and must be safe to disclose.
+type BeforeToolCallResult struct {
+	Block     bool
+	Reason    string
+	Terminate bool
+}
+
+// TurnContext describes a completed model response and its paired results.
+type TurnContext struct {
+	Context     Context
+	Message     ai.AssistantMessage
+	ToolResults []ai.ToolResultMessage
+	NewMessages []ai.Message
+}
+
+type TurnDecision string
+
+const (
+	ContinueTurn TurnDecision = "continue"
+	EndTurn      TurnDecision = "end"
+)
+
+// LoopConfig is read-only during a run. A typical Stream is models.StreamSimple.
+// Context transforms receive a copy of the message slice. Neither transform
+// changes history. BeforeToolCall runs in call order after schema validation.
+// AfterToolCall can replace the result and may run concurrently in parallel mode.
+type LoopConfig struct {
+	Model               ai.Model
+	Stream              ai.StreamFunc
+	StreamOptions       ai.SimpleStreamOptions
+	ToolExecution       ToolExecutionMode
+	TransformContext    func(context.Context, []ai.Message) ([]ai.Message, error)
+	ConvertToLLM        func(context.Context, []ai.Message) ([]ai.Message, error)
+	BeforeToolCall      func(context.Context, ToolCallContext) (BeforeToolCallResult, error)
+	AfterToolCall       func(context.Context, ToolCallContext, ToolResult) (ToolResult, error)
+	FinishTurn          func(context.Context, TurnContext) (TurnDecision, error)
+	GetSteeringMessages func() []ai.Message
+	GetFollowUpMessages func() []ai.Message
+}
+
+// EventType distinguishes agent lifecycle events from model stream events.
+type EventType string
+
+const (
+	AgentStart          EventType = "agent_start"
+	AgentEnd            EventType = "agent_end"
+	TurnStart           EventType = "turn_start"
+	TurnEnd             EventType = "turn_end"
+	MessageStart        EventType = "message_start"
+	MessageUpdate       EventType = "message_update"
+	MessageEnd          EventType = "message_end"
+	ToolExecutionStart  EventType = "tool_execution_start"
+	ToolExecutionUpdate EventType = "tool_execution_update"
+	ToolExecutionEnd    EventType = "tool_execution_end"
+)
+
+// Event is a read-only snapshot. MessageUpdate wraps a model event. Tool
+// events carry the original call and any partial or final result. TurnEnd
+// carries ToolResults in model order. AgentEnd contains only new messages.
+type Event struct {
+	Type                  EventType
+	Message               ai.Message
+	AssistantMessageEvent ai.AssistantMessageEvent
+	ToolCall              ai.ToolCall
+	Result                ToolResult
+	Duration              time.Duration
+	ToolResults           []ai.ToolResultMessage
+	Messages              []ai.Message
+	Err                   error
+}
+
+// EventSink receives events synchronously and serially. A slow listener
+// applies backpressure to the run. It must not wait for that run to finish.
+type EventSink func(Event)

@@ -3,7 +3,7 @@
 gi is a Go workspace for building agents inside host applications. It requires Go 1.23 or later.
 
 - [ai](ai/) supports streaming and complete responses, tool calls, and usage reporting. Import only the provider packages your application needs.
-- [agent-core](agent-core/) provides an optional file-backed model catalog. The agent loop is still pending.
+- [agent-core](agent-core/) runs model and tool turns and provides an optional file-backed model catalog.
 
 ## Try a model
 
@@ -90,6 +90,12 @@ For device login, configure `p.OAuth = xai.OAuth(clientID, httpClient)` or `p.OA
 Use `ai.IsContextOverflow(message, model.ContextWindow)` to check for explicit errors and silent truncation. A zero window disables token-based checks. Chat Completions also exposes explicit overflow through `errors.Is(err, ai.ErrContextOverflow)`. The caller decides whether to compact history.
 
 Use `errors.As` with `*openaicompletions.HTTPError` for HTTP status codes. The SDK omits the response body from errors and retries only when `MaxRetries` is positive, on transient HTTP status codes before any stream data. `MaxRetryDelay` limits the wait. Connection errors and interrupted streams are never replayed.
+
+## Agent loop
+
+Use `agent.RunAgentLoop` with `agent.Context`, a slice of prompt messages and `agent.LoopConfig{Model: model, Stream: models.StreamSimple}`. The return value contains new messages only. Use `agent.RunAgentLoopContinue` after restoring a user or tool message. A synchronous event sink observes agent and turn boundaries, messages, model updates and tool progress.
+
+Expose only trusted tools. Arguments are validated against the tool schema before `BeforeToolCall` authorizes each operation. Tools receive a cancellation context. They run in parallel by default, with results recorded in call order. Use `agent.Sequential` on the loop or any tool in a batch to serialize the batch. Return a model-safe `ToolResult` with `IsError` for actionable feedback. Unexpected tool errors and panics become generic failures. The loop does not retry a tool on its own.
 
 ## Verify locally
 
