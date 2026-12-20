@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tokove/gi/agent-core/compaction"
 	"github.com/tokove/gi/ai"
 )
 
@@ -38,6 +39,10 @@ type SessionEntry struct {
 	Summary           string
 	FirstKeptEntryID  string
 	TokensBefore      int
+	// Usage and Details describe the summary, not the original transcript.
+	// Nested file lists, like message content, are read-only.
+	Usage   ai.Usage
+	Details compaction.Details
 }
 
 // SessionManager owns an append-only in-memory conversation. Its zero value
@@ -308,18 +313,21 @@ func (m *SessionManager) AppendCompaction(summary, firstKeptEntryID string, toke
 	if m.attached {
 		return "", ErrBusy
 	}
-	return m.compact(summary, m.index(firstKeptEntryID), tokensBefore)
+	return m.compact(compaction.Result{Summary: summary}, m.index(firstKeptEntryID), tokensBefore)
 }
 
-func (m *SessionManager) compact(summary string, first, tokens int) (string, error) {
+func (m *SessionManager) compact(result compaction.Result, first, tokens int) (string, error) {
 	indexes := m.project(m.leafID).indexes
 	pos := slices.Index(indexes, first)
-	if first < 0 || pos <= 0 || pos == 1 && indexes[0] < 0 || strings.TrimSpace(summary) == "" {
+	if first < 0 || pos <= 0 || pos == 1 && indexes[0] < 0 || strings.TrimSpace(result.Summary) == "" {
 		return "", errors.New("agent: invalid compaction")
 	}
 	switch m.entries[first].Message.(type) {
 	case ai.ToolResultMessage, ai.SystemMessage, ToolStateChanges:
 		return "", errors.New("agent: cannot split a tool call")
 	}
-	return m.append(SessionEntry{Type: SessionCompaction, Summary: summary, FirstKeptEntryID: m.entries[first].ID, TokensBefore: tokens}), nil
+	return m.append(SessionEntry{
+		Type: SessionCompaction, Summary: result.Summary, Usage: result.Usage, Details: result.Details,
+		FirstKeptEntryID: m.entries[first].ID, TokensBefore: tokens,
+	}), nil
 }

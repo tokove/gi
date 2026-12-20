@@ -490,3 +490,63 @@ func TestSessionResetLeafStartsWithOwnSettings(t *testing.T) {
 		t.Fatal(text, err, m.LeafID())
 	}
 }
+
+func TestIncrementalCompaction(t *testing.T) {
+	var m agent.SessionManager
+	appendMessage(t, &m, ai.User("original"))
+	kept := appendMessage(t, &m, ai.User("second"))
+	if _, err := m.AppendCompaction("checkpoint", kept, 100); err != nil {
+		t.Fatal(err)
+	}
+	last := appendMessage(t, &m, ai.User("latest"))
+	calls := 0
+	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			calls++
+			prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
+			if !strings.Contains(prompt, "<previous-summary>\ncheckpoint") || !strings.Contains(prompt, "[User]: second") || strings.Contains(prompt, "[User]: latest") || strings.Contains(prompt, "[User]: original") || strings.Contains(prompt, "Summary of earlier conversation") {
+				t.Fatal(prompt)
+			}
+			return reply(ai.Stop, ai.TextContent{Text: "updated"})
+		},
+	}})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if changed, err := s.Compact(context.Background()); err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	e, _ := m.Entry(m.LeafID())
+	if e.Summary != "updated" || e.FirstKeptEntryID != last || len(a.State().Messages) != 2 {
+		t.Fatal(e)
+	}
+	if changed, err := s.Compact(context.Background()); err != nil || changed || calls != 1 {
+		t.Fatal(changed, err, calls)
+	}
+}
+
+func TestSplitCompactionFailureIsAtomic(t *testing.T) {
+	calls := 0
+	a := agent.New(agent.Options{
+		InitialState: agent.Context{Messages: []ai.Message{ai.User("old"), ai.User("new"), ai.AssistantMessage{Content: []ai.Content{ai.TextContent{Text: "kept"}}}}},
+		LoopConfig: agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			calls++
+			if calls == 1 {
+				return reply(ai.Stop, ai.TextContent{Text: "first"})
+			}
+			return reply(ai.Length, ai.TextContent{Text: "partial"})
+		}},
+	})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m := s.SessionManager()
+	before := m.LeafID()
+	if changed, err := s.Compact(context.Background()); err == nil || changed || calls != 2 || m.LeafID() != before || len(a.State().Messages) != 3 {
+		t.Fatal(changed, err, calls, m.LeafID())
+	}
+}

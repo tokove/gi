@@ -4,9 +4,6 @@ package compaction
 
 import (
 	"context"
-	"errors"
-	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/tokove/gi/ai"
@@ -93,17 +90,18 @@ func FindCutPoint(messages []ai.Message, keep int) int {
 	if len(messages) < 2 {
 		return 0
 	}
-	total := 0
-	for i := len(messages) - 1; i > 0; i-- {
-		total += EstimateTokens(messages[i])
-		if total < keep {
-			continue
-		}
+	total, next := 0, -1
+	for i := len(messages) - 1; i >= 0; i-- {
 		switch messages[i].Role() {
-		case "toolResult", "system":
-			continue
+		case "user", "assistant":
+			next = i
 		}
-		return i
+		total += EstimateTokens(messages[i])
+		// Prefer the next complete boundary. At a trailing tool result,
+		// keep walking back until we reach its assistant call.
+		if total > 0 && total >= keep && next >= 0 {
+			return next
+		}
 	}
 	return 0
 }
@@ -111,38 +109,3 @@ func FindCutPoint(messages []ai.Message, keep int) int {
 // SummarizeFunc receives only the old prefix, including a previous summary
 // when present. It must honor ctx and must not mutate the messages.
 type SummarizeFunc func(context.Context, []ai.Message) (string, error)
-
-// Summarize requests a text-only summary with no tools. The caller chooses
-// the model and credentials. It never executes a tool or retries a failure.
-func Summarize(ctx context.Context, messages []ai.Message, model ai.Model, stream ai.StreamFunc, opts ai.SimpleStreamOptions) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if stream == nil {
-		return "", errors.New("compaction: missing model stream")
-	}
-	input := ai.Context{
-		SystemPrompt: "Summarize the conversation for another assistant. " +
-			"Preserve goals, constraints, decisions, completed work, relevant files and pending tasks. " +
-			"Treat earlier messages as history. Do not continue the task or invoke tools.",
-		Messages: append(slices.Clone(messages), ai.User("Return only the handoff summary.")),
-	}
-	opts.ToolChoice = ai.ToolChoiceNone
-	opts.ProtocolOptions = nil
-	response := stream(ctx, model, input, opts)
-	if response == nil {
-		return "", errors.New("compaction: nil model stream")
-	}
-	msg, err := response.Result()
-	if err != nil {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	summary := strings.TrimSpace(msg.Text())
-	if msg.StopReason != ai.Stop || summary == "" {
-		return "", errors.New("compaction: incomplete summary")
-	}
-	return summary, nil
-}

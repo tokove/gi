@@ -2,6 +2,8 @@ package compaction_test
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tokove/gi/agent-core/compaction"
@@ -24,7 +26,7 @@ func TestThreshold(t *testing.T) {
 
 func TestSummaryFailure(t *testing.T) {
 	stream := func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-		if len(in.Tools) != 0 || o.ToolChoice != ai.ToolChoiceNone || len(in.Messages) != 2 {
+		if len(in.Tools) != 0 || o.ToolChoice != ai.ToolChoiceNone || len(in.Messages) != 1 {
 			t.Fatal("bad summary request")
 		}
 		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
@@ -77,5 +79,85 @@ func TestEstimateRetainedMessages(t *testing.T) {
 	}
 	if got := compaction.EstimateProjectedContextTokens(messages, 2); got != 4 {
 		t.Fatalf("summary and retained messages = %d, want 4", got)
+	}
+}
+
+func TestSplitCheckpoint(t *testing.T) {
+	messages := []ai.Message{
+		ai.SystemMessage{Text: "secret system"},
+		ai.UserMessage{Content: []ai.Content{ai.ImageContent{Data: "base64"}, ai.TextContent{Text: "old task"}}},
+		ai.AssistantMessage{Content: []ai.Content{
+			ai.ThinkingContent{Thinking: "secret thinking"},
+			ai.TextContent{Text: "old answer"},
+			ai.ToolCall{Name: "read", Arguments: []byte(`{"path":"z"}`)},
+		}},
+		ai.ToolResultMessage{Content: []ai.Content{ai.TextContent{Text: strings.Repeat("字", 2000) + "tail"}}},
+		ai.User("current task"),
+		ai.AssistantMessage{Content: []ai.Content{ai.ToolCall{Name: "edit", Arguments: []byte(`{"path":"a"}`)}}},
+		ai.ToolResultMessage{Content: []ai.Content{ai.TextContent{Text: "edited"}}},
+		ai.AssistantMessage{Content: []ai.Content{ai.TextContent{Text: "retained"}}},
+	}
+	cut := compaction.FindCutPoint(messages, 3)
+	if cut != 7 {
+		t.Fatal(cut)
+	}
+	p := compaction.PrepareCompaction(messages, cut)
+	p.PreviousSummary = "checkpoint"
+	p.PreviousDetails = compaction.Details{ReadFiles: []string{"a", "b"}, ModifiedFiles: []string{"c"}}
+	p.CustomInstructions = "check deadlines"
+	var prompts []string
+	stream := func(_ context.Context, _ ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		if len(in.Messages) != 1 || len(in.Tools) != 0 || o.ToolChoice != ai.ToolChoiceNone || o.CacheRetention != ai.CacheNone || o.MaxTokens != 2048 || o.ProtocolOptions != nil || o.SessionID != "route" || o.Reasoning != ai.ThinkingLow {
+			t.Fatal("unexpected summary options")
+		}
+		prompts = append(prompts, in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text)
+		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				Content: []ai.Content{ai.TextContent{Text: "summary"}}, StopReason: ai.Stop,
+				Usage: ai.Usage{TotalTokens: 10, Reasoning: 1, Cost: ai.UsageCost{Total: 1}},
+			}})
+		})
+	}
+	opts := ai.SimpleStreamOptions{Reasoning: ai.ThinkingLow, StreamOptions: ai.StreamOptions{SessionID: "route", MaxTokens: 99, ProtocolOptions: "ignored"}}
+	r, err := compaction.Compact(context.Background(), p, ai.Model{Reasoning: true, MaxTokens: 2048}, stream, opts)
+	if err != nil || len(prompts) != 2 {
+		t.Fatal(err, len(prompts))
+	}
+	for _, want := range []string{"old task", "old answer", "<previous-summary>\ncheckpoint", "read(", "4 more characters truncated", "## Next Steps", "check deadlines"} {
+		if !strings.Contains(prompts[0], want) {
+			t.Error("missing", want)
+		}
+	}
+	for _, omit := range []string{"secret", "base64", "tail", "current task", "retained"} {
+		if strings.Contains(prompts[0], omit) {
+			t.Error("included", omit)
+		}
+	}
+	if !strings.Contains(prompts[1], "current task") || !strings.Contains(prompts[1], "## Original Request") || strings.Contains(prompts[1], "old task") || strings.Contains(prompts[1], "[Assistant]: retained") {
+		t.Fatal(prompts[1])
+	}
+	if r.Usage.TotalTokens != 20 || r.Usage.Reasoning != 2 || r.Usage.Cost.Total != 2 || !strings.Contains(r.Summary, "Turn Context") || !slices.Equal(r.Details.ReadFiles, []string{"b", "z"}) || !slices.Equal(r.Details.ModifiedFiles, []string{"a", "c"}) {
+		t.Fatal(r)
+	}
+}
+
+func TestRejectToolInSummary(t *testing.T) {
+	stream := func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				Content: []ai.Content{ai.TextContent{Text: "ok"}, ai.ToolCall{Name: "unexpected"}}, StopReason: ai.Stop,
+			}})
+		})
+	}
+	if _, err := compaction.Summarize(context.Background(), []ai.Message{ai.User("old")}, ai.Model{}, stream, ai.SimpleStreamOptions{}); err == nil {
+		t.Fatal("accepted tool call")
+	}
+}
+
+func TestInvisiblePrefixSkipsRequest(t *testing.T) {
+	p := compaction.Preparation{Messages: []ai.Message{ai.SystemMessage{Text: "active settings"}, ai.AssistantMessage{Content: []ai.Content{ai.ThinkingContent{Thinking: "private"}}}}}
+	r, err := compaction.Compact(context.Background(), p, ai.Model{}, nil, ai.SimpleStreamOptions{})
+	if err != nil || r.Summary != "" {
+		t.Fatal(err, r)
 	}
 }

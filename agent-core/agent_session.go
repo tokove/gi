@@ -14,7 +14,7 @@ import (
 // AgentSessionConfig binds an idle agent to an optional existing history.
 // Nil Compaction uses Pi's defaults. Pass disabled settings to opt out of
 // automatic summaries. Nil Summarize uses the active model, which can incur
-// a separate model charge when compaction occurs.
+// one or two extra model charges when compaction occurs.
 type AgentSessionConfig struct {
 	Agent          *Agent
 	SessionManager *SessionManager
@@ -305,6 +305,10 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 		}
 	}
 	m.mu.RLock()
+	if i := m.index(m.leafID); i >= 0 && m.entries[i].Type == SessionCompaction {
+		m.mu.RUnlock()
+		return false, nil
+	}
 	projection := m.project(m.leafID)
 	m.mu.RUnlock()
 	messages, indexes := projection.Messages, projection.indexes
@@ -312,20 +316,33 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 	if req != nil && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
 		return false, nil
 	}
-	cut := compaction.FindCutPoint(messages, s.settings.KeepRecentTokens)
+	start := 0
+	if len(indexes) > 0 && indexes[0] < 0 {
+		start = 1
+	}
+	cut := compaction.FindCutPoint(messages[start:], s.settings.KeepRecentTokens)
 	if cut == 0 {
 		return false, nil
 	}
-	prefix := modelMessages(messages[:cut:cut])
-	if len(prefix) == 0 || len(prefix) == 1 && indexes[0] < 0 {
-		return false, nil
-	}
-	var summary string
+	cut += start
+	var result compaction.Result
 	var err error
 	if s.summarize != nil {
-		summary, err = s.summarize(ctx, prefix)
+		if len(modelMessages(messages[start:cut:cut])) == 0 {
+			return false, nil
+		}
+		// Preserve the host callback's original single-call contract.
+		result.Summary, err = s.summarize(ctx, modelMessages(messages[:cut:cut]))
 	} else {
-		summary, err = compaction.Summarize(ctx, prefix, cfg.Model, cfg.Stream, cfg.StreamOptions)
+		p := compaction.PrepareCompaction(messages[start:], cut-start)
+		if start > 0 {
+			previous := projection.Entries[0].SourceEntry
+			p.PreviousSummary, p.PreviousDetails = previous.Summary, previous.Details
+		}
+		result, err = compaction.Compact(ctx, p, cfg.Model, cfg.Stream, cfg.StreamOptions)
+		if err == nil && result.Summary == "" {
+			return false, nil
+		}
 	}
 	if err != nil {
 		return false, err
@@ -337,7 +354,7 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if _, err := m.compact(summary, indexes[cut], tokens); err != nil {
+	if _, err := m.compact(result, indexes[cut], tokens); err != nil {
 		return false, err
 	}
 	a.state.Messages = m.project(m.leafID).Messages
