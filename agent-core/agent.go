@@ -1,0 +1,373 @@
+package agent
+
+import (
+	"context"
+	"slices"
+	"sync"
+
+	"github.com/tokove/gi/ai"
+)
+
+// QueueMode selects how many queued messages enter a turn.
+type QueueMode string
+
+const (
+	OneAtATime QueueMode = "one-at-a-time"
+	All        QueueMode = "all"
+)
+
+// Options configures one independent agent. Queue modes default to
+// OneAtATime. InitialState and LoopConfig are copied on construction.
+// Treat nested message, model, schema and option data as immutable.
+type Options struct {
+	InitialState Context
+	LoopConfig   LoopConfig
+	SteeringMode QueueMode
+	FollowUpMode QueueMode
+}
+
+// State is a snapshot of an agent. Slices are copied. Treat their elements
+// and all nested data as read-only. Err may include sensitive host errors.
+type State struct {
+	Context
+	Model            ai.Model
+	ThinkingLevel    ai.ThinkingLevel
+	IsStreaming      bool
+	StreamingMessage ai.Message
+	PendingToolCalls []string
+	Err              error
+}
+
+type subscription struct{ fn EventSink }
+
+type queue struct {
+	mode     QueueMode
+	messages []ai.Message
+}
+
+func (q *queue) drain() []ai.Message {
+	if len(q.messages) == 0 {
+		return nil
+	}
+	if q.mode == All || len(q.messages) == 1 {
+		out := q.messages
+		q.messages = nil
+		return out
+	}
+	m := q.messages[0]
+	q.messages[0] = nil
+	q.messages = q.messages[1:]
+	return []ai.Message{m}
+}
+
+// Agent owns one conversation. Its methods are safe for concurrent use.
+// Only one prompt or continuation can run at once. Do not copy an Agent.
+type Agent struct {
+	mu                 sync.Mutex
+	state              State
+	cfg                LoopConfig
+	steering, followUp queue
+	listeners          []*subscription
+	cancel             context.CancelFunc
+	done               chan struct{}
+}
+
+// New constructs an idle agent. Supply a Stream in opts.LoopConfig before
+// first use, typically the StreamSimple method of an ai.Models instance.
+func New(opts Options) *Agent {
+	level := opts.LoopConfig.StreamOptions.Reasoning
+	if level == "" {
+		level = ai.ThinkingOff
+		if enabled := opts.LoopConfig.StreamOptions.Thinking; enabled != nil && *enabled {
+			level = ai.ThinkingHigh
+		}
+	}
+	return &Agent{
+		state:    State{Context: snapshot(opts.InitialState), Model: opts.LoopConfig.Model, ThinkingLevel: level},
+		cfg:      opts.LoopConfig,
+		steering: queue{mode: opts.SteeringMode},
+		followUp: queue{mode: opts.FollowUpMode},
+	}
+}
+
+// State returns a snapshot, including completed messages and any partial reply.
+func (a *Agent) State() State {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.state
+	s.Context = snapshot(s.Context)
+	s.PendingToolCalls = slices.Clone(s.PendingToolCalls)
+	return s
+}
+
+// Subscribe installs a synchronous listener. The returned unsubscribe
+// function is idempotent. Changes take effect on the next event.
+// Listeners can inspect state, enqueue input or abort the current run.
+func (a *Agent) Subscribe(fn EventSink) func() {
+	sub := &subscription{fn}
+	a.mu.Lock()
+	a.listeners = append(a.listeners, sub)
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if i := slices.Index(a.listeners, sub); i >= 0 {
+			a.listeners = slices.Delete(a.listeners, i, i+1)
+		}
+	}
+}
+
+func (a *Agent) process(e Event) {
+	a.mu.Lock()
+	switch e.Type {
+	case MessageStart, MessageUpdate:
+		a.state.StreamingMessage = e.Message
+	case MessageEnd:
+		a.state.StreamingMessage = nil
+		a.state.Messages = append(a.state.Messages, e.Message)
+	case ToolExecutionStart:
+		a.state.PendingToolCalls = append(a.state.PendingToolCalls, e.ToolCall.ID)
+	case ToolExecutionEnd:
+		if i := slices.Index(a.state.PendingToolCalls, e.ToolCall.ID); i >= 0 {
+			a.state.PendingToolCalls = slices.Delete(a.state.PendingToolCalls, i, i+1)
+		}
+	case TurnEnd, AgentEnd:
+		a.state.Err = e.Err
+	}
+	listeners := slices.Clone(a.listeners)
+	a.mu.Unlock()
+	for _, sub := range listeners {
+		sub.fn(e)
+	}
+}
+
+// Steer inserts a message before the next model call, after any tool batch.
+func (a *Agent) Steer(m ai.Message) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.steering.messages = append(a.steering.messages, m)
+}
+
+// FollowUp queues input for when the current chain of tool calls finishes.
+func (a *Agent) FollowUp(m ai.Message) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.followUp.messages = append(a.followUp.messages, m)
+}
+
+// PeekQueuedMessages returns steering messages followed by follow-ups.
+func (a *Agent) PeekQueuedMessages() []ai.Message {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append(slices.Clone(a.steering.messages), a.followUp.messages...)
+}
+
+func (a *Agent) HasQueuedMessages() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.steering.messages) > 0 || len(a.followUp.messages) > 0
+}
+
+func (a *Agent) ClearSteeringQueue() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.steering.messages = nil
+}
+
+func (a *Agent) ClearFollowUpQueue() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.followUp.messages = nil
+}
+
+func (a *Agent) ClearAllQueues() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.steering.messages = nil
+	a.followUp.messages = nil
+}
+
+func (a *Agent) drain(q *queue, external func() []ai.Message) []ai.Message {
+	a.mu.Lock()
+	queued := q.drain()
+	a.mu.Unlock()
+	if len(queued) > 0 {
+		return queued
+	}
+	return poll(external)
+}
+
+// Abort cancels the current run, including active model and tool calls.
+// It does not wait or clear the queues.
+func (a *Agent) Abort() {
+	a.mu.Lock()
+	cancel := a.cancel
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// WaitForIdle waits for the run active at entry. Canceling ctx stops only
+// the wait. Never wait from a listener or tool in this agent's own run.
+func (a *Agent) WaitForIdle(ctx context.Context) error {
+	a.mu.Lock()
+	done := a.done
+	a.mu.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Reset drops history, errors and queues, preserving configuration.
+func (a *Agent) Reset() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.done != nil {
+		return ErrBusy
+	}
+	a.state.Messages = nil
+	a.state.Err = nil
+	a.steering.messages = nil
+	a.followUp.messages = nil
+	return nil
+}
+
+// ReplaceMessages installs an existing transcript while idle.
+func (a *Agent) ReplaceMessages(messages []ai.Message) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.done != nil {
+		return ErrBusy
+	}
+	a.state.Messages = slices.Clone(messages)
+	a.state.Err = nil
+	return nil
+}
+
+// SetTools replaces the host's tool allowlist while idle.
+func (a *Agent) SetTools(tools []Tool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.done != nil {
+		return ErrBusy
+	}
+	a.state.Tools = slices.Clone(tools)
+	return nil
+}
+
+// SetModel selects a model for subsequent prompts while idle.
+func (a *Agent) SetModel(model ai.Model) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.done != nil {
+		return ErrBusy
+	}
+	a.state.Model = model
+	a.cfg.Model = model
+	return nil
+}
+
+// SetThinkingLevel changes the requested reasoning effort while idle.
+func (a *Agent) SetThinkingLevel(level ai.ThinkingLevel) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.done != nil {
+		return ErrBusy
+	}
+	a.state.ThinkingLevel = level
+	a.cfg.StreamOptions.Reasoning = level
+	a.cfg.StreamOptions.Thinking = nil
+	return nil
+}
+
+// Prompt submits text and optional images and blocks until the run ends.
+// Use Subscribe for streaming updates and ctx or Abort for cancellation.
+func (a *Agent) Prompt(ctx context.Context, text string, images ...ai.ImageContent) error {
+	m := ai.User(text)
+	for _, image := range images {
+		m.Content = append(m.Content, image)
+	}
+	return a.PromptMessages(ctx, m)
+}
+
+// PromptMessages appends one or more immutable messages and runs the loop.
+func (a *Agent) PromptMessages(ctx context.Context, messages ...ai.Message) error {
+	if len(messages) == 0 {
+		return ErrNoMessages
+	}
+	return a.run(ctx, messages)
+}
+
+// Continue resumes an unfinished transcript. After an assistant reply,
+// queued input is required. Steering takes precedence over follow-ups.
+func (a *Agent) Continue(ctx context.Context) error { return a.run(ctx, nil) }
+
+func (a *Agent) run(ctx context.Context, prompts []ai.Message) (err error) {
+	a.mu.Lock()
+	if a.done != nil {
+		a.mu.Unlock()
+		return ErrBusy
+	}
+	if ctx.Err() != nil {
+		a.mu.Unlock()
+		return ctx.Err()
+	}
+	if a.cfg.Stream == nil {
+		a.mu.Unlock()
+		return ErrMissingStream
+	}
+	skipSteering := false
+	if len(prompts) == 0 {
+		if reason := canContinue(a.state.Messages); reason != nil {
+			if reason == ErrAssistantLast {
+				prompts = a.steering.drain()
+				skipSteering = len(prompts) > 0
+				if !skipSteering {
+					prompts = a.followUp.drain()
+				}
+			}
+			if len(prompts) == 0 {
+				a.mu.Unlock()
+				return reason
+			}
+		}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	a.cancel = cancel
+	a.done = make(chan struct{})
+	a.state.IsStreaming = true
+	a.state.Err = nil
+	input := a.state.Context
+	cfg := a.cfg
+	a.mu.Unlock()
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.state.IsStreaming = false
+		a.state.StreamingMessage = nil
+		a.state.PendingToolCalls = nil
+		a.state.Err = err
+		a.cancel = nil
+		close(a.done)
+		a.done = nil
+	}()
+	steering, followUp := cfg.GetSteeringMessages, cfg.GetFollowUpMessages
+	cfg.GetSteeringMessages = func() []ai.Message {
+		if skipSteering {
+			skipSteering = false
+			return nil
+		}
+		return a.drain(&a.steering, steering)
+	}
+	cfg.GetFollowUpMessages = func() []ai.Message { return a.drain(&a.followUp, followUp) }
+	_, err = runLoop(ctx, prompts, input, cfg, a.process)
+	return err
+}

@@ -3,7 +3,7 @@
 gi is a Go workspace for building agents inside host applications. It requires Go 1.23 or later.
 
 - [ai](ai/) supports streaming and complete responses, tool calls, and usage reporting. Import only the provider packages your application needs.
-- [agent-core](agent-core/) runs model and tool turns and provides an optional file-backed model catalog.
+- [agent-core](agent-core/) provides a stateful agent, runs model and tool turns and provides an optional file-backed model catalog.
 
 ## Try a model
 
@@ -92,6 +92,26 @@ Use `ai.IsContextOverflow(message, model.ContextWindow)` to check for explicit e
 Use `errors.As` with `*openaicompletions.HTTPError` for HTTP status codes. The SDK omits the response body from errors and retries only when `MaxRetries` is positive, on transient HTTP status codes before any stream data. `MaxRetryDelay` limits the wait. Connection errors and interrupted streams are never replayed.
 
 ## Agent loop
+
+Use `agent.New` from `github.com/tokove/gi/agent-core` for a stateful conversation. The host registers providers in `models` and selects `model` before creating the agent.
+
+```go
+a := agent.New(agent.Options{
+	InitialState: agent.Context{SystemPrompt: "Answer concisely."},
+	LoopConfig:   agent.LoopConfig{Model: model, Stream: models.StreamSimple},
+})
+unsubscribe := a.Subscribe(func(e agent.Event) {
+	if e.Type == agent.MessageUpdate && e.AssistantMessageEvent.Type == ai.EventTextDelta {
+		fmt.Print(e.AssistantMessageEvent.Delta)
+	}
+})
+defer unsubscribe()
+if err := a.Prompt(ctx, "Explain Go interfaces."); err != nil {
+	return err
+}
+```
+
+`Prompt` and `Continue` block until completion. A second concurrent prompt returns `agent.ErrBusy`. Use `Steer` to insert instructions before the next model call, `FollowUp` to queue input for after tool activity, and `Abort` to cancel. Make a separate agent for each simultaneous conversation.
 
 Use `agent.RunAgentLoop` with `agent.Context`, a slice of prompt messages and `agent.LoopConfig{Model: model, Stream: models.StreamSimple}`. The return value contains new messages only. Use `agent.RunAgentLoopContinue` after restoring a user or tool message. A synchronous event sink observes agent and turn boundaries, messages, model updates and tool progress.
 
