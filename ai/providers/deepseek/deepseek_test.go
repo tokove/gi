@@ -42,7 +42,16 @@ func TestDeepSeek(t *testing.T) {
 		t.Fatal("missing key should fail before HTTP")
 	}
 	t.Setenv("DEEPSEEK_API_KEY", "fake")
-	reply, err := ms.Complete(ctx, m, ai.Context{Messages: []ai.Message{ai.User("test")}}, opts)
+	stream := ms.Stream(ctx, m, ai.Context{Messages: []ai.Message{ai.User("test")}}, opts)
+	for event := range stream {
+		if event.Type == ai.EventDone {
+			got, err := stream.Result()
+			if err != nil || got.Text() != "OK" || calls != 1 {
+				t.Fatalf("terminal result: %v, %v, requests=%d", got, err, calls)
+			}
+		}
+	}
+	reply, err := stream.Result()
 	if err != nil || reply.Text() != "OK" || reply.Usage.Input != 3 || reply.Usage.CacheRead != 1 || calls != 1 {
 		t.Fatal(reply, err)
 	}

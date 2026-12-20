@@ -14,7 +14,7 @@ cd ai
 go run ./examples/streaming "Explain Go interfaces in two sentences."
 ```
 
-Use `models.Complete` for a single response or iterate over `models.Stream` for incremental events. Both consume the same protocol. Pick one per request. The application owns message history and decides whether to execute tool calls.
+Use `models.Complete` for a single response or iterate over `models.Stream` for incremental events. After iteration, `stream.Result()` returns the cached response without issuing another request. Breaking early stops consumption. The application owns message history and decides whether to execute tool calls.
 
 ## Verify locally
 

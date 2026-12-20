@@ -157,7 +157,7 @@ func (ms *Models) Complete(ctx context.Context, model Model, input Context, opts
 // StreamSimple is suitable for use as a StreamFunc. It releases the registry
 // lock before resolving credentials or invoking application code.
 func (ms *Models) StreamSimple(ctx context.Context, model Model, input Context, opts SimpleStreamOptions) AssistantMessageEventStream {
-	return func(yield func(AssistantMessageEvent) bool) {
+	return NewEventStream(func(yield func(AssistantMessageEvent) bool) {
 		fail := func(err error) {
 			yield(ErrorEvent(AssistantMessage{Model: model.ID, Provider: model.Provider, API: model.API}, err))
 		}
@@ -189,7 +189,7 @@ func (ms *Models) StreamSimple(ctx context.Context, model Model, input Context, 
 			return
 		}
 		stream(ctx, model, input, resolved)(yield)
-	}
+	})
 }
 
 // CompleteSimple consumes StreamSimple with provider-neutral options.

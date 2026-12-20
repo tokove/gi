@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/tokove/gi/ai"
@@ -159,7 +160,18 @@ func (s *responseStream) accept(c chunk) error {
 }
 
 func (s *responseStream) emit(kind ai.EventType, index int, delta string, block ai.Content) error {
-	if !s.yield(ai.AssistantMessageEvent{Type: kind, ContentIndex: index, Delta: delta, Block: block}) {
+	// The slice must outlive subsequent mutations to pending tool calls.
+	// Builder.String shares an immutable prefix, so text snapshots do not copy
+	// the full accumulated text for every token.
+	partial := s.msg
+	partial.Content = slices.Clone(s.msg.Content)
+	switch s.active {
+	case ai.EventTextDelta:
+		partial.Content = append(partial.Content, ai.TextContent{Text: s.text.String()})
+	case ai.EventThinkingDelta:
+		partial.Content = append(partial.Content, ai.ThinkingContent{Thinking: s.text.String()})
+	}
+	if !s.yield(ai.AssistantMessageEvent{Type: kind, ContentIndex: index, Delta: delta, Block: block, Partial: partial}) {
 		return errStopped
 	}
 	return nil
@@ -174,10 +186,10 @@ func (s *responseStream) appendText(kind ai.EventType, delta string) error {
 		if kind == ai.EventThinkingDelta {
 			start = ai.EventThinkingStart
 		}
+		s.active = kind
 		if err := s.emit(start, len(s.msg.Content), "", nil); err != nil {
 			return err
 		}
-		s.active = kind
 	}
 	s.text.WriteString(delta)
 	return s.emit(kind, len(s.msg.Content), delta, nil)
@@ -216,7 +228,7 @@ func (s *responseStream) appendCall(d toolDelta) error {
 		c = &pendingCall{index: len(s.msg.Content)}
 		s.calls[d.Index] = c
 		s.order = append(s.order, c)
-		s.msg.Content = append(s.msg.Content, ai.ToolCall{})
+		s.msg.Content = append(s.msg.Content, ai.ToolCall{ID: d.ID, Name: d.Function.Name, Arguments: json.RawMessage("{}")})
 		if err := s.emit(ai.EventToolCallStart, c.index, "", ai.ToolCall{ID: d.ID, Name: d.Function.Name}); err != nil {
 			return err
 		}
@@ -225,10 +237,18 @@ func (s *responseStream) appendCall(d toolDelta) error {
 		c.id = d.ID
 	}
 	c.name += d.Function.Name
+	c.args.WriteString(d.Function.Arguments)
+	partial := ai.ToolCall{ID: c.id, Name: c.name, Arguments: json.RawMessage("{}")}
+	// Never expose an invalid RawMessage in an intermediate snapshot.
+	if strings.HasSuffix(strings.TrimSpace(c.args.String()), "}") {
+		if raw := json.RawMessage(c.args.String()); jsonObject(raw) {
+			partial.Arguments = raw
+		}
+	}
+	s.msg.Content[c.index] = partial
 	if d.Function.Arguments == "" {
 		return nil
 	}
-	c.args.WriteString(d.Function.Arguments)
 	return s.emit(ai.EventToolCallDelta, c.index, d.Function.Arguments, nil)
 }
 

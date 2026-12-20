@@ -19,7 +19,7 @@ import (
 func API(baseURL string) ai.StreamFunc {
 	endpoint := strings.TrimRight(baseURL, "/") + "/chat/completions"
 	return func(ctx context.Context, model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-		return func(yield func(ai.AssistantMessageEvent) bool) {
+		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
 			s := responseStream{yield: yield, msg: ai.AssistantMessage{
 				Model: model.ID, Provider: model.Provider, API: model.API,
 			}}
@@ -38,7 +38,7 @@ func API(baseURL string) ai.StreamFunc {
 				})
 				yield(ai.ErrorEvent(s.msg, err))
 			}
-		}
+		})
 	}
 }
 
@@ -69,7 +69,7 @@ func (s *responseStream) request(ctx context.Context, endpoint string, model ai.
 		// Error bodies can contain prompt data and authentication details.
 		return fmt.Errorf("chat completions: HTTP %d", res.StatusCode)
 	}
-	if !s.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: s.msg}) {
+	if !s.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: s.msg, Partial: s.msg}) {
 		return errStopped
 	}
 	return s.read(res.Body)

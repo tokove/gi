@@ -1,7 +1,9 @@
 package ai_test
 
 import (
+	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/tokove/gi/ai"
@@ -34,7 +36,7 @@ func TestResult(t *testing.T) {
 		{ai.EventDone, nil},
 		{ai.EventError, cause},
 	} {
-		stream := ai.AssistantMessageEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+		stream := ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
 			if !yield(ai.AssistantMessageEvent{Type: ai.EventStart}) {
 				return
 			}
@@ -47,8 +49,56 @@ func TestResult(t *testing.T) {
 			t.Fatalf("result: %v, %v", got, err)
 		}
 	}
-	truncated := ai.AssistantMessageEventStream(func(func(ai.AssistantMessageEvent) bool) {})
+	truncated := ai.NewEventStream(func(func(ai.AssistantMessageEvent) bool) {})
 	if _, err := truncated.Result(); err == nil {
 		t.Fatal("accepted truncated response")
 	}
+}
+
+func TestStreamEarlyBreak(t *testing.T) {
+	calls := 0
+	s := ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+		calls++
+		if yield(ai.AssistantMessageEvent{Type: ai.EventStart}) {
+			t.Fatal("producer kept running")
+		}
+	})
+	for range s {
+		break
+	}
+	if _, err := s.Result(); !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatal(err, calls)
+	}
+}
+
+func TestStreamConcurrentResult(t *testing.T) {
+	ready, release := make(chan struct{}), make(chan struct{})
+	cause := errors.New("disconnected")
+	s := ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+		close(ready)
+		<-release
+		yield(ai.ErrorEvent(ai.AssistantMessage{Model: "m"}, cause))
+	})
+	var wg sync.WaitGroup
+	read := func() {
+		defer wg.Done()
+		m, err := s.Result()
+		if m.Model != "m" || !errors.Is(err, cause) {
+			t.Error(m, err)
+		}
+	}
+	wg.Add(1)
+	go read()
+	<-ready
+	_, err := s.Result()
+	close(release)
+	wg.Wait()
+	if !errors.Is(err, ai.ErrStreamInUse) {
+		t.Fatal(err)
+	}
+	for range 8 {
+		wg.Add(1)
+		go read()
+	}
+	wg.Wait()
 }

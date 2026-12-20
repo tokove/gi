@@ -68,6 +68,7 @@ data: [DONE]
 	zero, on := 0.0, true
 	opts := ai.SimpleStreamOptions{StreamOptions: ai.StreamOptions{APIKey: "key", Temperature: &zero, MaxTokens: 100}, Thinking: &on}
 	input := ai.Context{SystemPrompt: "policy", Messages: []ai.Message{ai.User("greet")}, Tools: []ai.Tool{{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)}}}
+	var snapshots []ai.AssistantMessage
 	var events []ai.EventType
 	var reply ai.AssistantMessage
 	for e := range stream(context.Background(), testModel, input, opts) {
@@ -75,6 +76,7 @@ data: [DONE]
 			t.Fatal(e.Err)
 		}
 		events = append(events, e.Type)
+		snapshots = append(snapshots, e.Partial)
 		if e.Type == ai.EventDone {
 			reply = e.Message
 		}
@@ -88,6 +90,14 @@ data: [DONE]
 		ai.EventToolCallEnd, ai.EventToolCallEnd, ai.EventDone}
 	if !reflect.DeepEqual(events, want) {
 		t.Fatal(events)
+	}
+	if snapshots[4].Text() != "" || snapshots[5].Text() != "Hi" || snapshots[6].Text() != "Hi!" || snapshots[2].Content[0].(ai.ThinkingContent).Thinking != "think" {
+		t.Fatal("snapshot changed")
+	}
+	early := snapshots[9].Content[2].(ai.ToolCall)
+	late := snapshots[12].Content[2].(ai.ToolCall)
+	if early.Name != "look" || string(early.Arguments) != "{}" || late.Name != "lookup" || string(late.Arguments) != `{"id":9007199254740993}` {
+		t.Fatal(early, late)
 	}
 	if reply.ResponseID != "abc" || reply.ResponseModel != "actual" || reply.StopReason != ai.ToolUse || reply.Text() != "Hi!" {
 		t.Fatal(reply)

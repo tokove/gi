@@ -9,6 +9,7 @@ import (
 	"iter"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 // Model identifies a catalog entry. Provider and API select the service and
@@ -158,17 +159,72 @@ type AssistantMessageEvent struct {
 	ContentIndex int
 	Delta        string
 	Block        Content
-	Message      AssistantMessage
-	Err          error
+	// Partial is the read-only state at this event, including the latest delta.
+	Partial AssistantMessage
+	Message AssistantMessage
+	Err     error
 }
 
-// AssistantMessageEventStream runs synchronously on iteration. Consume it
-// once. Break to release resources early or cancel the request context to
-// interrupt a blocked read. A producer must stop when yield returns false.
+// AssistantMessageEventStream is a lazy synchronous sequence. Streams created
+// by NewEventStream run once. Later iterations receive only the terminal event.
+// Cancel the request context to interrupt a blocked read.
 type AssistantMessageEventStream iter.Seq[AssistantMessageEvent]
 
-// Result consumes the stream and returns the terminal message. Do not call
-// Result after iterating the same stream.
+// ErrStreamInUse indicates that another reader is still consuming the stream.
+var ErrStreamInUse = errors.New("ai: response stream is in use")
+
+// NewEventStream wraps a synchronous producer. It must stop when yield returns
+// false. An early break cancels consumption. A competing reader fails fast,
+// so a callback can never deadlock waiting for its own producer.
+func NewEventStream(produce iter.Seq[AssistantMessageEvent]) AssistantMessageEventStream {
+	var mu sync.Mutex
+	var started bool
+	var final *AssistantMessageEvent
+	return func(yield func(AssistantMessageEvent) bool) {
+		mu.Lock()
+		if started {
+			event := final
+			mu.Unlock()
+			if event == nil {
+				yield(ErrorEvent(AssistantMessage{}, ErrStreamInUse))
+			} else {
+				yield(*event)
+			}
+			return
+		}
+		started = true
+		mu.Unlock()
+
+		var partial AssistantMessage
+		// Publish before calling yield: Result is valid inside a done/error callback.
+		publish := func(e AssistantMessageEvent) {
+			mu.Lock()
+			final = &e
+			mu.Unlock()
+		}
+		produce(func(e AssistantMessageEvent) bool {
+			if e.Type == EventDone || e.Type == EventError {
+				publish(e)
+				yield(e)
+				return false
+			}
+			partial = e.Partial
+			if !yield(e) {
+				publish(ErrorEvent(partial, context.Canceled))
+				return false
+			}
+			return true
+		})
+		if final == nil {
+			e := ErrorEvent(partial, errors.New("ai: stream ended without a terminal event"))
+			publish(e)
+			yield(e)
+		}
+	}
+}
+
+// Result starts an unread stream or returns its cached terminal result.
+// The returned message, like its events, is read-only.
 func (s AssistantMessageEventStream) Result() (AssistantMessage, error) {
 	for e := range s {
 		switch e.Type {
