@@ -1,1 +1,29 @@
 # gi
+
+gi is a Go workspace for building agents inside host applications. It requires Go 1.23 or later.
+
+- [ai](ai/) supports streaming and complete responses, tool calls, and usage reporting. The first provider is DeepSeek via OpenAI-compatible Chat Completions.
+- [agent-core](agent-core/) is reserved for the agent loop. Only the module definition is in place.
+
+## Try a model
+
+Set `DEEPSEEK_API_KEY` in your environment. The [streaming example](ai/examples/streaming/main.go) makes one paid request and prints only the visible text. Press Ctrl+C to cancel.
+
+```sh
+cd ai
+go run ./examples/streaming "Explain Go interfaces in two sentences."
+```
+
+Use `models.Complete` for a single response or iterate over `models.Stream` for incremental events. Both consume the same protocol. Pick one per request. The application owns message history and decides whether to execute tool calls.
+
+## Verify locally
+
+Run these commands from `ai/`. The normal suite uses fakes and local HTTP servers.
+
+```sh
+go test ./...
+go vet ./...
+go test -race ./...
+```
+
+With credentials configured, `GI_LIVE_DEEPSEEK=1 go test -count=1 -run '^TestLive$' ./providers/deepseek` opts into a paid smoke test.
