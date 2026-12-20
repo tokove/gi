@@ -61,11 +61,25 @@ func EstimateTokens(m ai.Message) int {
 // EstimateContextTokens uses the most recent reported total, then estimates
 // messages added since that response.
 func EstimateContextTokens(messages []ai.Message) int {
+	return EstimateProjectedContextTokens(messages, 0)
+}
+
+// EstimateProjectedContextTokens uses reported usage only from messages at
+// or after usageStart. Earlier totals refer to a different context. Until a
+// fresh total arrives, estimate the whole active transcript including its summary.
+func EstimateProjectedContextTokens(messages []ai.Message, usageStart int) int {
 	total := 0
 	for i := len(messages) - 1; i >= 0; i-- {
 		m := messages[i]
-		if a, ok := m.(ai.AssistantMessage); ok && a.StopReason != ai.Error && a.StopReason != ai.Aborted && a.Usage.TotalTokens > 0 {
-			return total + a.Usage.TotalTokens
+		if a, ok := m.(ai.AssistantMessage); ok && i >= usageStart && a.StopReason != ai.Error && a.StopReason != ai.Aborted {
+			u := a.Usage
+			reported := u.TotalTokens
+			if reported == 0 {
+				reported = u.Input + u.Output + u.CacheRead + u.CacheWrite
+			}
+			if reported > 0 {
+				return total + reported
+			}
 		}
 		total += EstimateTokens(m)
 	}

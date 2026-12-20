@@ -123,7 +123,7 @@ Expose only trusted tools. Arguments are validated against the tool schema befor
 
 `agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: history})` attaches one idle agent to an in-memory `*agent.SessionManager`. A nil manager starts a new history. Use `session.Prompt` or `session.Continue`. Only completed messages are appended. Call `session.Close()` before attaching the manager to another agent. The host owns durable conversation storage.
 
-Automatic compaction can issue an extra model request. The defaults reserve 16,384 tokens and aim to retain the most recent 20,000 tokens. Supply `Compaction: &compaction.Settings{Enabled: false}` to disable automatic summaries, or set `Summarize` to a host callback. `session.Compact(ctx)` explicitly requests compaction. Original entries remain available through `history.Entries()`. The active transcript uses the newest summary and retained messages with tool calls and results kept together.
+Automatic compaction can issue an extra model request. The defaults reserve 16,384 tokens and aim to retain the most recent 20,000 tokens. Supply `Compaction: &compaction.Settings{Enabled: false}` to disable automatic summaries, or set `Summarize` to a host callback. `session.Compact(ctx)` explicitly requests compaction. Original entries remain available through `history.Entries()`. The active transcript uses the newest summary and retained messages with tool calls and results kept together. After compaction the session estimates this transcript until the model reports fresh usage. The original usage remains available in history.
 
 ### Local tools
 

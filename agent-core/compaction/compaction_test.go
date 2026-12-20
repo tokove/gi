@@ -49,3 +49,33 @@ func TestSystemUpdateInsideToolBatch(t *testing.T) {
 		t.Fatal("split tool call", got)
 	}
 }
+
+func TestEstimateContextTokensUsage(t *testing.T) {
+	usage := ai.Usage{Input: 10, Output: 4, CacheRead: 3, CacheWrite: 2, Reasoning: 2}
+	messages := []ai.Message{
+		ai.User("old"),
+		ai.AssistantMessage{StopReason: ai.Stop, Usage: usage},
+		ai.AssistantMessage{StopReason: ai.Aborted, Usage: ai.Usage{TotalTokens: 800}},
+		ai.AssistantMessage{StopReason: ai.Error, Usage: ai.Usage{TotalTokens: 900}},
+		ai.User("next"),
+	}
+	if got := compaction.EstimateContextTokens(messages); got != 20 {
+		t.Errorf("fallback usage plus trailing message = %d, want 20", got)
+	}
+	usage.TotalTokens = 23
+	messages[1] = ai.AssistantMessage{StopReason: ai.Stop, Usage: usage}
+	if got := compaction.EstimateContextTokens(messages); got != 24 {
+		t.Errorf("reported total plus trailing message = %d, want 24", got)
+	}
+}
+
+func TestEstimateRetainedMessages(t *testing.T) {
+	messages := []ai.Message{
+		ai.User("recap"),
+		ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: 900}, Content: []ai.Content{ai.TextContent{Text: "kept"}}},
+		ai.User("new"),
+	}
+	if got := compaction.EstimateProjectedContextTokens(messages, 2); got != 4 {
+		t.Fatalf("summary and retained messages = %d, want 4", got)
+	}
+}

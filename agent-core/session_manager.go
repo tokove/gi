@@ -68,15 +68,14 @@ func (m *SessionManager) AppendMessage(message ai.Message) (string, error) {
 func (m *SessionManager) BuildSessionContext() []ai.Message {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	messages, _ := m.active()
+	messages, _, _ := m.active()
 	return messages
 }
 
 // active maps each projected message to its original entry index. A
 // synthesized summary has no message entry and cannot be a retention point.
-func (m *SessionManager) active() ([]ai.Message, []int) {
-	var messages []ai.Message
-	var indexes []int
+// usageStart marks the first message whose usage can describe this context.
+func (m *SessionManager) active() (messages []ai.Message, indexes []int, usageStart int) {
 	if m.summary != "" {
 		messages = append(messages, ai.UserMessage{Content: []ai.Content{
 			ai.TextContent{Text: "Summary of earlier conversation:\n" + m.summary},
@@ -84,12 +83,16 @@ func (m *SessionManager) active() ([]ai.Message, []int) {
 		indexes = append(indexes, -1)
 	}
 	for i := m.first; i < len(m.entries); i++ {
-		if e := m.entries[i]; e.Message != nil {
+		e := m.entries[i]
+		if e.Summary != "" {
+			usageStart = len(messages)
+		}
+		if e.Message != nil {
 			messages = append(messages, e.Message)
 			indexes = append(indexes, i)
 		}
 	}
-	return messages, indexes
+	return messages, indexes, usageStart
 }
 
 // AppendCompaction records a summary on a detached manager. The first

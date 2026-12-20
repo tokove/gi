@@ -64,7 +64,7 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 			m.append(SessionEntry{Message: msg})
 		}
 	} else {
-		a.state.Messages, _ = m.active()
+		a.state.Messages, _, _ = m.active()
 		a.state.Err = nil
 	}
 	a.attached = true
@@ -184,9 +184,9 @@ func (s *AgentSession) compact(ctx context.Context, manual bool) (bool, error) {
 	cfg := a.cfg
 	a.mu.Unlock()
 	m.mu.RLock()
-	messages, indexes := m.active()
+	messages, indexes, usageStart := m.active()
 	m.mu.RUnlock()
-	tokens := compaction.EstimateContextTokens(messages)
+	tokens := compaction.EstimateProjectedContextTokens(messages, usageStart)
 	if !manual && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
 		return false, nil
 	}
@@ -215,6 +215,6 @@ func (s *AgentSession) compact(ctx context.Context, manual bool) (bool, error) {
 	if _, err := m.compact(summary, indexes[cut], tokens); err != nil {
 		return false, err
 	}
-	a.state.Messages, _ = m.active()
+	a.state.Messages, _, _ = m.active()
 	return true, nil
 }
