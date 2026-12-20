@@ -12,6 +12,7 @@ import (
 	"github.com/tokove/gi/ai/providers/anthropic"
 	"github.com/tokove/gi/ai/providers/google"
 	"github.com/tokove/gi/ai/providers/groq"
+	"github.com/tokove/gi/ai/providers/mistral"
 	"github.com/tokove/gi/ai/providers/openai"
 	"github.com/tokove/gi/ai/providers/openrouter"
 	"github.com/tokove/gi/ai/providers/xai"
@@ -28,6 +29,7 @@ func TestCatalogs(t *testing.T) {
 		{anthropic.New, "ANTHROPIC_API_KEY", 16},
 		{google.New, "GEMINI_API_KEY", 24},
 		{groq.New, "GROQ_API_KEY", 4},
+		{mistral.New, "MISTRAL_API_KEY", 22},
 		{xai.New, "XAI_API_KEY", 4},
 		{openrouter.New, "OPENROUTER_API_KEY", 412},
 	} {

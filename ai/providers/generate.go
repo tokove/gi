@@ -41,6 +41,7 @@ func main() {
 	defer gz.Close()
 	archive := tar.NewReader(gz)
 	wanted := map[string][]string{
+		"mistral":    {"mistral-conversations"},
 		"openai":     {"openai-responses"},
 		"anthropic":  {"anthropic-messages"},
 		"google":     {"google-generative-ai"},

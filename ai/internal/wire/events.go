@@ -161,9 +161,13 @@ func ReadSSE(r io.Reader, fn func([]byte) error) error {
 }
 
 func (o *Output) emit(kind ai.EventType, delta string) error {
+	return o.EmitAt(kind, len(o.Msg.Content)-1, delta)
+}
+
+// EmitAt publishes an immutable update for an interleaved content block.
+func (o *Output) EmitAt(kind ai.EventType, i int, delta string) error {
 	p := o.Msg
 	p.Content = slices.Clone(o.Msg.Content)
-	i := len(p.Content) - 1
 	if !o.yield(ai.AssistantMessageEvent{Type: kind, ContentIndex: i, Delta: delta, Block: p.Content[i], Partial: p}) {
 		return ErrStopped
 	}

@@ -26,6 +26,7 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 | `deepseek` | `DEEPSEEK_API_KEY` | Chat Completions |
 | `google` | `GEMINI_API_KEY` | Gemini GenerateContent |
 | `groq` | `GROQ_API_KEY` | Chat Completions |
+| `mistral` | `MISTRAL_API_KEY` | Mistral Conversations |
 | `openai` | `OPENAI_API_KEY` | OpenAI Responses |
 | `openrouter` | `OPENROUTER_API_KEY` | Chat Completions or Anthropic Messages, selected by model |
 | `xai` | `XAI_API_KEY` | OpenAI Responses |
@@ -34,7 +35,7 @@ Except for DeepSeek, these chat catalogs are [snapshots from Pi AI](ai/THIRD_PAR
 
 Use `GetProvider(id)` or `GetProviders()` to inspect registrations. `GetModels()` lists all catalogs in registration order. `GetModels(id)` lists just one. Changes via `SetProvider`, `DeleteProvider` and `ClearProviders` take effect at the next provider lookup.
 
-The streaming adapters under `ai/api/` accept a trusted base URL. Use `openaicompletions.API` and `openairesponses.API` with the versioned root, `anthropicmessages.API` with the host root, and `googlegenerative.API` with the versioned Gemini root. Each adapter normalizes text, reasoning, tool calls and token usage. `ai.GetSupportedThinkingLevels` reports the model's allowed efforts and `ai.ClampThinkingLevel` selects a supported level for portable calls.
+The streaming adapters under `ai/api/` accept a trusted base URL. Use `openaicompletions.API` and `openairesponses.API` with the versioned root, `anthropicmessages.API` and `mistralconversations.API` with the host root, and `googlegenerative.API` with the versioned Gemini root. Each adapter normalizes text, reasoning, tool calls and token usage. `ai.GetSupportedThinkingLevels` reports the model's allowed efforts and `ai.ClampThinkingLevel` selects a supported level for portable calls.
 
 Custom providers bind both functions in `ai.ProviderStreams` for each API. Use `models.Stream` or `models.Complete` with native protocol options, such as `ai.StreamOptions{ProtocolOptions: openaicompletions.Options{ReasoningEffort: "high"}}`. For a portable request use `models.StreamSimple` or `models.CompleteSimple` with `ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh}`.
 
