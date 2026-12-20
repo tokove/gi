@@ -129,7 +129,7 @@ Automatic compaction can issue an extra model request. The defaults reserve 16,3
 
 Pass `tools.ReadOnly(cwd)` (read, grep, find, ls), `tools.Coding(cwd)` (read, bash, edit, write), or individual tools such as `tools.PowerShell(cwd)` in `agent.Context.Tools`. Import `github.com/tokove/gi/agent-core/tools`. No tool is enabled automatically.
 
-The working directory is a path base, not a sandbox. Absolute paths, parent paths and symlinks can reach other files. Shell commands inherit host privileges and environment. Authorize calls with `BeforeToolCall`, isolate untrusted work outside the SDK and coordinate writers across agents. On Unix cancellation signals the shell process group. Elsewhere it stops the direct child.
+The working directory is a path base, not a sandbox. Absolute paths, parent paths and symlinks can reach other files. Shell commands inherit host privileges and environment. Authorize calls with `BeforeToolCall` and isolate untrusted work outside the SDK. The built-in `write` and `edit` tools queue changes to the same resolved path across agents in one process. Coordinate other writers separately, including shell commands and other processes. On Unix cancellation signals the shell process group. Elsewhere it stops the direct child.
 
 Search uses Go regexes and glob patterns with common directory ignore rules. Exact edit batches reject ambiguous and overlapping matches before writing. Shell output keeps only the bounded tail in memory. Pi's fuzzy edits, image resizing, full shell output files and exact fd/rg behavior remain outside this implementation.
 

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tokove/gi/agent-core"
 	"github.com/tokove/gi/ai"
@@ -132,5 +133,114 @@ func TestBash(t *testing.T) {
 	out.Write([]byte(strings.Repeat("x\n", maxLines+10) + "last"))
 	if got := out.text(); !strings.HasSuffix(got, "last") || strings.Count(got, "\n") != maxLines {
 		t.Fatal(len(got))
+	}
+}
+
+// Only one editor can replace the original marker. Independent tools must
+// re-read the file after an earlier mutation, even across different agents.
+func TestConcurrentEdits(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "shared")
+	original := strings.Repeat("x", 256<<10) + "marker"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const editors = 8
+	start := make(chan struct{})
+	results := make(chan bool, editors)
+	for range editors {
+		go func() {
+			tool := Edit(dir)
+			args := map[string]any{"path": "shared", "edits": []any{map[string]any{"oldText": "marker", "newText": "edited"}}}
+			<-start
+			r, err := tool.Execute(context.Background(), "id", args, nil)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- !r.IsError
+		}()
+	}
+	close(start)
+	successes := 0
+	for range editors {
+		if <-results {
+			successes++
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("%d editors replaced the same marker", successes)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != strings.Replace(original, "marker", "edited", 1) {
+		t.Fatal("unexpected file contents", err)
+	}
+}
+
+func TestMutationWaitCancellation(t *testing.T) {
+	dir := t.TempDir()
+	invoke(t, Write(dir), `{"path":"shared","content":"original"}`, false)
+	path := filepath.Join(dir, "shared")
+	release, err := lockFile(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	// An unrelated writer can proceed while the first path is held.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	r, err := Write(dir).Execute(ctx, "other", map[string]any{"path": "other", "content": "ok"}, nil)
+	if err != nil || r.IsError {
+		t.Fatal(r, err)
+	}
+	for _, tc := range []struct {
+		tool agent.Tool
+		args map[string]any
+	}{
+		{Write(dir), map[string]any{"path": "shared", "content": "overwritten"}},
+		{Edit(dir), map[string]any{"path": "shared", "edits": []any{map[string]any{"oldText": "original", "newText": "edited"}}}},
+	} {
+		wait, stop := context.WithTimeout(ctx, 25*time.Millisecond)
+		_, err := tc.tool.Execute(wait, "id", tc.args, nil)
+		stop()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%s did not wait: %v", tc.tool.Name, err)
+		}
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "original" {
+		t.Fatalf("canceled writer modified file: %q %v", data, err)
+	}
+	key, err := mutationKey(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutationMu.Lock()
+	count := len(mutations[key])
+	mutationMu.Unlock()
+	if count != 1 {
+		t.Fatalf("got %d writers after cancellation", count)
+	}
+}
+
+func TestMutationKeyThroughDirectoryLink(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "alias")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skip(err)
+	}
+	before, err := mutationKey(filepath.Join(link, "new", "file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, Write(dir), `{"path":"new/file","content":"ok"}`, false)
+	actual := filepath.Join(dir, "new", "file")
+	fileLink := filepath.Join(dir, "file-link")
+	if err := os.Symlink(actual, fileLink); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{actual, fileLink, filepath.Join(link, "new", "file")} {
+		if after, err := mutationKey(path); err != nil || before != after {
+			t.Fatalf("%q became %q: %v", before, after, err)
+		}
 	}
 }

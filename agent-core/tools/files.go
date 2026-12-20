@@ -97,13 +97,19 @@ func Read(cwd string) agent.Tool {
 }
 
 // Write creates parent directories and overwrites the requested file.
-// File mutations run sequentially within a batch. Hosts coordinate shared worktrees.
+// Write and Edit serialize changes to the same path across agents in this process.
+// A canceled waiter leaves the queue without touching the file.
 func Write(cwd string) agent.Tool {
 	tool := local("write", "Create or overwrite a file, creating missing directories.", `{
 		"type":"object","required":["path","content"],"properties":{
 		"path":{"type":"string","minLength":1},"content":{"type":"string"}}}`,
 		func(ctx context.Context, args map[string]any, _ func(agent.ToolResult)) (agent.ToolResult, error) {
 			path := resolve(cwd, args)
+			release, err := lockFile(ctx, path)
+			if err != nil {
+				return agent.ToolResult{}, err
+			}
+			defer release()
 			data := []byte(args["content"].(string))
 			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 				return failure("Cannot create parent directory."), nil
@@ -120,7 +126,8 @@ func Write(cwd string) agent.Tool {
 	return tool
 }
 
-// Edit validates all replacements against the original file before writing.
+// Edit holds the same per-path lock as Write while reading, validating all
+// replacements against the original file, and writing the result.
 func Edit(cwd string) agent.Tool {
 	tool := local("edit", "Replace unique, non-overlapping occurrences of oldText in the original file with newText.", `{
 		"type":"object","required":["path","edits"],"properties":{
@@ -129,6 +136,11 @@ func Edit(cwd string) agent.Tool {
 		"oldText":{"type":"string","minLength":1},"newText":{"type":"string"}}}}}}`,
 		func(ctx context.Context, args map[string]any, _ func(agent.ToolResult)) (agent.ToolResult, error) {
 			path := resolve(cwd, args)
+			release, err := lockFile(ctx, path)
+			if err != nil {
+				return agent.ToolResult{}, err
+			}
+			defer release()
 			info, err := os.Stat(path)
 			if err != nil || !info.Mode().IsRegular() {
 				return failure("Expected a regular file."), nil
