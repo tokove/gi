@@ -358,7 +358,7 @@ func TestTurnAndRequestUpdates(t *testing.T) {
 	if strings.Join(order, ",") != "turn_start,prepare,stream,turn_end,next,turn_start,prepare,stream,turn_end" {
 		t.Fatal(order)
 	}
-	if a.State().Model.ID != "base" || a.State().ThinkingLevel != ai.ThinkingHigh || len(a.PeekQueuedMessages()) != 1 || len(session.SessionManager().Entries()) != 5 {
+	if a.State().Model.ID != "base" || a.State().ThinkingLevel != ai.ThinkingHigh || len(a.PeekQueuedMessages()) != 1 || len(session.SessionManager().BuildSessionContext()) != 5 {
 		t.Fatal(a.State())
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/tokove/gi/agent-core/compaction"
@@ -17,22 +18,26 @@ import (
 type AgentSessionConfig struct {
 	Agent          *Agent
 	SessionManager *SessionManager
-	Compaction     *compaction.Settings
-	Summarize      compaction.SummarizeFunc
+	// Models opts into restoring the recorded model from a host catalog.
+	// With nil Models the agent's configured model takes precedence.
+	Models     *ai.Models
+	Compaction *compaction.Settings
+	Summarize  compaction.SummarizeFunc
 }
 
 // AgentSession coordinates history and compaction around a single Agent.
 // A session does not own a second execution loop. Use independent pairs
 // for simultaneous conversations. Call Close to detach the agent.
 type AgentSession struct {
-	mu        sync.Mutex
-	agent     *Agent
-	manager   *SessionManager
-	settings  compaction.Settings
-	summarize compaction.SummarizeFunc
-	previous  func(context.Context, PrepareRequestContext) (RequestUpdate, error)
-	listener  *subscription
-	closed    bool
+	mu           sync.Mutex
+	agent        *Agent
+	manager      *SessionManager
+	settings     compaction.Settings
+	summarize    compaction.SummarizeFunc
+	previous     func(context.Context, PrepareRequestContext) (RequestUpdate, error)
+	listener     *subscription
+	closed       bool
+	pendingLevel bool // guarded by agent.mu
 }
 
 // NewAgentSession restores an existing transcript or seeds an empty manager
@@ -56,21 +61,53 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 	defer a.mu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if a.done != nil || a.attached || m.attached {
+	if a.done != nil || a.onSelection != nil || m.attached {
 		return nil, ErrBusy
 	}
-	if len(m.entries) == 0 {
-		for _, msg := range a.state.Messages {
-			m.append(SessionEntry{Message: msg})
+	if m.leafID == "" {
+		if len(m.entries) == 0 {
+			for _, msg := range a.state.Messages {
+				m.append(SessionEntry{Message: msg})
+			}
+		} else {
+			// ResetLeaf selected an empty root in an existing tree.
+			a.state.Messages = nil
+			a.state.Err = nil
 		}
+		model := a.state.Model
+		if model.Provider != "" && model.ID != "" {
+			m.appendModel(model.Provider, model.ID)
+		}
+		m.appendLevel(a.state.ThinkingLevel)
 	} else {
-		a.state.Messages = m.project(m.leafID).Messages
+		p := m.project(m.leafID)
+		if cfg.Models != nil && p.ModelID != "" {
+			model, err := cfg.Models.GetModel(p.Provider, p.ModelID)
+			if err != nil {
+				return nil, err
+			}
+			opts := a.cfg.StreamOptions
+			if model.Provider != a.state.Model.Provider && (opts.APIKey != "" || len(opts.Headers) != 0) {
+				return nil, errors.New("agent: cannot restore a different provider with explicit request credentials or headers")
+			}
+			a.state.Model, a.cfg.Model = model, model
+		}
+		if p.hasLevel {
+			a.setThinkingLevel(p.ThinkingLevel)
+		} else {
+			// Histories created from messages alone have no recorded preference.
+			m.appendLevel(a.state.ThinkingLevel)
+		}
+		a.state.Messages = p.Messages
 		a.state.Err = nil
 	}
-	a.attached = true
+	a.onSelection = s.recordSelection
 	m.attached = true
 	s.listener = &subscription{fn: func(e Event) {
-		if e.Type == MessageEnd {
+		switch e.Type {
+		case AgentStart:
+			s.recordBranchLevel()
+		case MessageEnd:
 			m.mu.Lock()
 			m.append(SessionEntry{Message: e.Message})
 			m.mu.Unlock()
@@ -80,6 +117,77 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 	s.previous = a.cfg.PrepareRequest
 	a.cfg.PrepareRequest = s.prepare
 	return s, nil
+}
+
+// recordSelection runs with the idle agent locked. Always lock agent before manager.
+func (s *AgentSession) recordSelection(model ai.Model, level ai.ThinkingLevel) {
+	a, m := s.agent, s.manager
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current := a.state.Model
+	if model.Provider != "" && model.ID != "" && (model.Provider != current.Provider || model.ID != current.ID) {
+		m.appendModel(model.Provider, model.ID)
+	}
+	if level != a.state.ThinkingLevel {
+		m.appendLevel(level)
+		s.pendingLevel = false
+	}
+}
+
+// Navigation keeps the live selection. Record a different level only when
+// the host actually starts a run on the selected branch.
+func (s *AgentSession) recordBranchLevel() {
+	a, m := s.agent, s.manager
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s.pendingLevel {
+		m.mu.Lock()
+		m.appendLevel(a.state.ThinkingLevel)
+		m.mu.Unlock()
+		s.pendingLevel = false
+	}
+}
+
+// NavigateTree changes the active transcript of an idle session, keeping
+// live model, reasoning, instructions and tools. A user target selects its
+// parent and returns the original text for editing. Other targets select
+// the entry itself. Pending input must be handled before switching branches.
+func (s *AgentSession) NavigateTree(id string) (string, error) {
+	if !s.mu.TryLock() {
+		return "", ErrBusy
+	}
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", ErrSessionClosed
+	}
+	a, m := s.agent, s.manager
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.done != nil || len(a.steering.messages) != 0 || len(a.followUp.messages) != 0 {
+		return "", ErrBusy
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := m.index(id)
+	if i < 0 {
+		return "", errors.New("agent: unknown session entry")
+	}
+	e := m.entries[i]
+	var text strings.Builder
+	if user, ok := e.Message.(ai.UserMessage); ok {
+		id = e.ParentID
+		for _, block := range user.Content {
+			if t, ok := block.(ai.TextContent); ok {
+				text.WriteString(t.Text)
+			}
+		}
+	}
+	m.leafID = id
+	p := m.project(id)
+	s.pendingLevel = p.ThinkingLevel != a.state.ThinkingLevel
+	a.state.Messages = p.Messages
+	a.state.Err = nil
+	return text.String(), nil
 }
 
 // SessionManager returns the history, including entries no longer in context.
@@ -106,7 +214,7 @@ func (s *AgentSession) Close() error {
 	defer m.mu.Unlock()
 	a.cfg.PrepareRequest = s.previous
 	a.listeners = slices.DeleteFunc(a.listeners, func(sub *subscription) bool { return sub == s.listener })
-	a.attached = false
+	a.onSelection = nil
 	m.attached = false
 	s.closed = true
 	return nil

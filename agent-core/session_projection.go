@@ -12,11 +12,15 @@ type ProjectedSessionEntry struct {
 // SessionProjection is a snapshot in context order, with the latest summary
 // first. Messages flattens Entries. Treat nested data as immutable.
 type SessionProjection struct {
-	Entries  []ProjectedSessionEntry
-	Messages []ai.Message
+	// Settings come from the entire path, including compacted entries.
+	Provider, ModelID string
+	ThinkingLevel     ai.ThinkingLevel
+	Entries           []ProjectedSessionEntry
+	Messages          []ai.Message
 	// A synthetic compaction summary has no valid retention index.
 	indexes    []int
 	usageStart int
+	hasLevel   bool
 }
 
 // BuildSessionProjection applies compaction and the latest edit for each
@@ -30,12 +34,22 @@ func (m *SessionManager) BuildSessionProjection() SessionProjection {
 // project is called with m.mu held. Insertion indexes also give the order
 // of events on any single branch, even when timestamps coincide.
 func (m *SessionManager) project(leaf string) SessionProjection {
+	p := SessionProjection{ThinkingLevel: ai.ThinkingOff}
 	path := m.path(leaf)
 	latest, invalidated := -1, -1
 	edits := make(map[string][]ai.Content)
 	for _, i := range path {
 		e := m.entries[i]
 		switch e.Type {
+		case SessionModelChange:
+			p.Provider, p.ModelID = e.Provider, e.ModelID
+		case SessionMessage:
+			if msg, ok := e.Message.(ai.AssistantMessage); ok && msg.Provider != "" && msg.Model != "" {
+				p.Provider, p.ModelID = msg.Provider, msg.Model
+			}
+		case SessionThinkingLevelChange:
+			p.ThinkingLevel = e.ThinkingLevel
+			p.hasLevel = true
 		case SessionCompaction:
 			latest = i
 			invalidated = i
@@ -44,7 +58,6 @@ func (m *SessionManager) project(leaf string) SessionProjection {
 			invalidated = i
 		}
 	}
-	var p SessionProjection
 	if latest >= 0 {
 		summary := m.entries[latest]
 		p.add(summary, summaryMessage(summary, "Summary of earlier conversation:\n"), -1)

@@ -79,7 +79,7 @@ func run(ctx context.Context, out io.Writer) error {
 	if err := session.Prompt(ctx, "How many P1 units are in stock?"); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "\nRecorded %d messages (including tool declarations).\n", len(session.SessionManager().Entries()))
+	fmt.Fprintf(out, "\nRecorded %d messages (including tool declarations).\n", len(session.SessionManager().BuildSessionContext()))
 	return nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/tokove/gi/agent-core"
 	"github.com/tokove/gi/agent-core/compaction"
 	"github.com/tokove/gi/ai"
+	"github.com/tokove/gi/ai/api/openaicompletions"
 )
 
 func TestSessionRestore(t *testing.T) {
@@ -51,7 +52,7 @@ func TestSessionRestore(t *testing.T) {
 	if err := s.Prompt(ctx, "first"); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Entries()) != 5 {
+	if len(m.Entries()) != 6 {
 		t.Fatal("stream deltas should not be recorded", m.Entries())
 	}
 	if err := s.Close(); err != nil {
@@ -63,7 +64,7 @@ func TestSessionRestore(t *testing.T) {
 	if err := a.Prompt(ctx, "detached"); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Entries()) != 5 {
+	if len(m.Entries()) != 6 {
 		t.Fatal("subscriber not removed")
 	}
 	opts.InitialState.SystemPrompt = "new"
@@ -76,7 +77,7 @@ func TestSessionRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := m.Entries()
-	if len(entries) != 7 || entries[6].ParentID != entries[5].ID {
+	if len(entries) != 8 || entries[7].ParentID != entries[6].ID {
 		t.Fatal(entries)
 	}
 }
@@ -127,12 +128,12 @@ func TestSessionAutoCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := m.Entries()
-	if len(entries) != 7 || entries[4].Summary != "recap" || entries[4].FirstKeptEntryID != entries[3].ID || entries[4].TokensBefore != 92 {
+	if len(entries) != 8 || entries[2].Type != agent.SessionThinkingLevelChange || entries[5].Summary != "recap" || entries[5].FirstKeptEntryID != entries[4].ID || entries[5].TokensBefore != 92 {
 		t.Fatal(entries)
 	}
 	// The old declaration is outside the retained prefix, so the loop
 	// declares the active tool again after compaction.
-	for _, i := range []int{2, 5} {
+	for _, i := range []int{3, 6} {
 		if change, ok := entries[i].Message.(agent.ToolStateChanges); !ok || len(change.ToolsAdded) != 1 || change.ToolsAdded[0].Name != "lookup" {
 			t.Fatal(entries[i])
 		}
@@ -143,14 +144,14 @@ func TestSessionAutoCompaction(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.AppendCompaction("new summary", entries[6].ID, 123); err != nil {
+	if _, err := m.AppendCompaction("new summary", entries[7].ID, 123); err != nil {
 		t.Fatal(err)
 	}
 	active := m.BuildSessionContext()
 	if len(active) != 2 || !strings.Contains(active[0].(ai.UserMessage).Content[0].(ai.TextContent).Text, "new summary") {
 		t.Fatal(active)
 	}
-	if len(m.Entries()) != 8 {
+	if len(m.Entries()) != 9 {
 		t.Fatal("lost original entries")
 	}
 }
@@ -185,7 +186,7 @@ func TestCompactPreservesToolBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := m.Entries()
-	if entries[4].FirstKeptEntryID != entries[1].ID {
+	if entries[5].FirstKeptEntryID != entries[1].ID {
 		t.Fatal(entries)
 	}
 	if _, err := m.AppendCompaction("bad", entries[2].ID, 42); err == nil {
@@ -224,11 +225,14 @@ func TestCancelCompaction(t *testing.T) {
 	if err := s.Prompt(ctx, "overlap"); !errors.Is(err, agent.ErrBusy) {
 		t.Fatal(err)
 	}
+	if _, err := s.NavigateTree("1"); !errors.Is(err, agent.ErrBusy) {
+		t.Fatal(err)
+	}
 	a.Abort()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if len(s.SessionManager().Entries()) != 2 || len(a.State().Messages) != 2 {
+	if len(s.SessionManager().Entries()) != 3 || len(a.State().Messages) != 2 {
 		t.Fatal("canceled compaction changed history")
 	}
 }
@@ -247,7 +251,7 @@ func TestFailedSummaryKeepsHistory(t *testing.T) {
 	}
 	defer s.Close()
 	changed, err := s.Compact(context.Background())
-	if changed || !errors.Is(err, cause) || len(s.SessionManager().Entries()) != 2 || len(a.State().Messages) != 2 {
+	if changed || !errors.Is(err, cause) || len(s.SessionManager().Entries()) != 3 || len(a.State().Messages) != 2 {
 		t.Fatal("failed summary changed history", changed, err)
 	}
 }
@@ -303,5 +307,186 @@ func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
 	}
 	if entries[1].Message.(ai.AssistantMessage).Usage.TotalTokens != 90 {
 		t.Fatal("original usage was changed")
+	}
+}
+
+func TestSessionRestoreSelection(t *testing.T) {
+	m := &agent.SessionManager{}
+	if _, err := m.AppendModelChange("local", "first"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.AppendThinkingLevelChange(ai.ThinkingLow); err != nil {
+		t.Fatal(err)
+	}
+	appendMessage(t, m, ai.User("old"))
+	appendMessage(t, m, ai.AssistantMessage{Provider: "local", Model: "second", StopReason: ai.Stop})
+	kept := appendMessage(t, m, ai.User("kept"))
+	if _, err := m.AppendCompaction("summary", kept, 100); err != nil {
+		t.Fatal(err)
+	}
+	p := m.BuildSessionProjection()
+	if p.Provider != "local" || p.ModelID != "second" || p.ThinkingLevel != ai.ThinkingLow || len(p.Messages) != 2 {
+		t.Fatal(p)
+	}
+
+	models := ai.NewModels()
+	called := false
+	cfg := agent.LoopConfig{
+		Model:         ai.Model{Provider: "original", ID: "base"},
+		StreamOptions: ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh},
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			called = true
+			if model.ID != "second" || model.ContextWindow != 100000 || o.Reasoning != ai.ThinkingLow || len(in.Messages) != 2 {
+				t.Fatal(model, o, in)
+			}
+			return reply(ai.Stop)
+		},
+	}
+	a := agent.New(agent.Options{LoopConfig: cfg})
+	opts := agent.AgentSessionConfig{Agent: a, SessionManager: m, Models: models}
+	if _, err := agent.NewAgentSession(opts); err == nil {
+		t.Fatal("missing model accepted")
+	}
+	if state := a.State(); state.Model.ID != "base" || len(state.Messages) != 0 || state.ThinkingLevel != ai.ThinkingHigh {
+		t.Fatal("partial restore", state)
+	}
+	if err := models.SetProvider(ai.Provider{
+		ID: "local", API: openaicompletions.API("https://example.invalid"),
+		Models: []ai.Model{{ID: "second", API: "test", ContextWindow: 100000}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.StreamOptions.APIKey = "test-only"
+	if _, err := agent.NewAgentSession(agent.AgentSessionConfig{
+		Agent: agent.New(agent.Options{LoopConfig: cfg}), SessionManager: m, Models: models,
+	}); err == nil {
+		t.Fatal("restored a different provider with an explicit key")
+	}
+	s, err := agent.NewAgentSession(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if a.State().Model.ID != "second" || a.State().ThinkingLevel != ai.ThinkingLow {
+		t.Fatal(a.State())
+	}
+	if err := s.Continue(context.Background()); err != nil || !called {
+		t.Fatal(err, called)
+	}
+}
+
+func TestSessionNavigateTree(t *testing.T) {
+	first := ai.Model{Provider: "local", ID: "first"}
+	second := ai.Model{Provider: "local", ID: "second"}
+	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+		Model: first,
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			if len(in.Messages) != 1 {
+				t.Fatal(in)
+			}
+			return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+				yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+					Provider: model.Provider, Model: model.ID, StopReason: ai.Stop,
+				}})
+			})
+		},
+	}})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := s.SessionManager()
+	parent := m.LeafID()
+	if _, err := m.AppendThinkingLevelChange(ai.ThinkingHigh); !errors.Is(err, agent.ErrBusy) {
+		t.Fatal(err)
+	}
+	if _, err := m.AppendModelChange("p", "id"); !errors.Is(err, agent.ErrBusy) {
+		t.Fatal(err)
+	}
+	if err := a.PromptMessages(context.Background(), ai.UserMessage{Content: []ai.Content{
+		ai.TextContent{Text: "edit"}, ai.ImageContent{}, ai.TextContent{Text: " me"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	original := m.LeafID()
+	entry, _ := m.Entry(original)
+	if err := a.SetModel(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetThinkingLevel(ai.ThinkingHigh); err != nil {
+		t.Fatal(err)
+	}
+	selected := m.LeafID()
+	if p := m.BuildSessionProjection(); p.ModelID != "second" || p.ThinkingLevel != ai.ThinkingHigh {
+		t.Fatal(p)
+	}
+	a.Steer(ai.User("pending"))
+	if _, err := s.NavigateTree(original); !errors.Is(err, agent.ErrBusy) || !a.HasQueuedMessages() {
+		t.Fatal("queued input lost", err)
+	}
+	a.ClearAllQueues()
+	if _, err := s.NavigateTree("missing"); err == nil || m.LeafID() != selected {
+		t.Fatal("invalid target changed leaf", err)
+	}
+	text, err := s.NavigateTree(entry.ParentID)
+	if err != nil || text != "edit me" || m.LeafID() != parent {
+		t.Fatal(text, err, m.LeafID())
+	}
+	if state := a.State(); len(state.Messages) != 0 || state.Model.ID != "second" || state.ThinkingLevel != ai.ThinkingHigh {
+		t.Fatal(state)
+	}
+	if err := s.Prompt(context.Background(), "edited"); err != nil {
+		t.Fatal(err)
+	}
+	if p := m.BuildSessionProjection(); p.ModelID != "second" || p.ThinkingLevel != ai.ThinkingHigh || len(p.Messages) != 2 {
+		t.Fatal(p)
+	}
+	if _, err := s.NavigateTree(original); err != nil || m.LeafID() != original || len(a.State().Messages) != 2 {
+		t.Fatal(err, a.State())
+	}
+	if p := m.BuildSessionProjection(); p.ModelID != "first" || p.ThinkingLevel != ai.ThinkingOff {
+		t.Fatal("modified original branch", p)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.NavigateTree(original); !errors.Is(err, agent.ErrSessionClosed) {
+		t.Fatal(err)
+	}
+	if err := a.SetModel(first); err != nil || m.LeafID() != original {
+		t.Fatal(err)
+	}
+	b := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Model: second}})
+	resumed, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: b, SessionManager: m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.Close()
+	if b.State().Model.ID != "second" || b.State().ThinkingLevel != ai.ThinkingOff {
+		t.Fatal(b.State())
+	}
+}
+
+func TestSessionResetLeafStartsWithOwnSettings(t *testing.T) {
+	var m agent.SessionManager
+	old := appendMessage(t, &m, ai.User("other branch"))
+	if err := m.ResetLeaf(); err != nil {
+		t.Fatal(err)
+	}
+	a := agent.New(agent.Options{
+		InitialState: agent.Context{Messages: []ai.Message{ai.User("stale")}},
+		LoopConfig:   agent.LoopConfig{Model: ai.Model{Provider: "local", ID: "new"}},
+	})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	p := m.BuildSessionProjection()
+	if len(a.State().Messages) != 0 || len(p.Messages) != 0 || p.ModelID != "new" || len(m.GetBranch(old)) != 1 {
+		t.Fatal(p)
+	}
+	if text, err := s.NavigateTree(old); err != nil || text != "other branch" || m.LeafID() != "" {
+		t.Fatal(text, err, m.LeafID())
 	}
 }

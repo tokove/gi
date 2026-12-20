@@ -129,9 +129,13 @@ Use `agent.RunToolCall(ctx, call, opts)` for individual or nested calls. Supply 
 
 ### Optional session history
 
-`agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: history})` attaches one idle agent to an in-memory `*agent.SessionManager`. A nil manager starts a new history. Use `session.Prompt` or `session.Continue`. Only completed messages are appended. Call `session.Close()` before attaching the manager to another agent. The host owns durable conversation storage.
+`agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: history})` attaches one idle agent to an in-memory `*agent.SessionManager`. A nil manager starts a new history. Use `session.Prompt` or `session.Continue`. The history records completed messages and changes to the selected model and thinking level. Call `session.Close()` before attaching the manager to another agent. The host owns durable conversation storage.
 
 Use `history.GetBranch("")` for the active path and `history.Tree()` for all roots. With the manager detached, `history.Branch(id)` makes that entry the parent of the next append. `history.ResetLeaf()` starts an independent root. The previous branches remain accessible by ID. Each path uses only its own compactions.
+
+Use `session.NavigateTree(id)` when the agent is idle and has no queued input. Selecting a user message returns its text for editing and moves to its parent. Other targets become the new leaf. Navigation preserves the live model, reasoning level, system prompt and allowed tools.
+
+On reopening, the session restores the recorded thinking level. Pass `Models: models` in `AgentSessionConfig` to resolve the latest model ID from a trusted `*ai.Models` catalog. Without a catalog the agent keeps its configured model. A missing catalog entry or a provider change with explicit request credentials or headers fails before attachment. History records provider and model IDs only. Use `a.SetModel` and `a.SetThinkingLevel` while idle to record changes.
 
 Use `history.BuildSessionProjection()` to inspect the messages contributed by each active entry. On a detached manager, `AppendContextEdit(id, content)` replaces model-facing content without rewriting the original message. A nil slice hides a message. Keep tool calls paired with their results. Edits invalidate prior token totals. `BranchWithSummary(parentID, summary)` starts a branch with a summary supplied by the host.
 

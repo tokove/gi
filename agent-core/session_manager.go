@@ -15,25 +15,29 @@ import (
 type SessionEntryType string
 
 const (
-	SessionMessage       SessionEntryType = "message"
-	SessionCompaction    SessionEntryType = "compaction"
-	SessionContextEdit   SessionEntryType = "context_edit"
-	SessionBranchSummary SessionEntryType = "branch_summary"
+	SessionModelChange         SessionEntryType = "model_change"
+	SessionThinkingLevelChange SessionEntryType = "thinking_level_change"
+	SessionMessage             SessionEntryType = "message"
+	SessionCompaction          SessionEntryType = "compaction"
+	SessionContextEdit         SessionEntryType = "context_edit"
+	SessionBranchSummary       SessionEntryType = "branch_summary"
 )
 
 // SessionEntry is one immutable history record. IDs are
 // stable within this history. A compaction preserves all earlier entries.
 type SessionEntry struct {
-	Type             SessionEntryType
-	TargetID         string
-	Replacement      []ai.Content
-	FromID           string
-	ID, ParentID     string
-	Timestamp        int64
-	Message          ai.Message
-	Summary          string
-	FirstKeptEntryID string
-	TokensBefore     int
+	Type              SessionEntryType
+	Provider, ModelID string
+	ThinkingLevel     ai.ThinkingLevel
+	TargetID          string
+	Replacement       []ai.Content
+	FromID            string
+	ID, ParentID      string
+	Timestamp         int64
+	Message           ai.Message
+	Summary           string
+	FirstKeptEntryID  string
+	TokensBefore      int
 }
 
 // SessionManager owns an append-only in-memory conversation. Its zero value
@@ -196,6 +200,40 @@ func (m *SessionManager) AppendMessage(message ai.Message) (string, error) {
 		return "", errors.New("agent: missing session message")
 	}
 	return m.append(SessionEntry{Message: message}), nil
+}
+
+// AppendModelChange records only the model identity on a detached manager.
+func (m *SessionManager) AppendModelChange(provider, modelID string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attached {
+		return "", ErrBusy
+	}
+	if provider == "" || modelID == "" {
+		return "", errors.New("agent: missing provider or model ID")
+	}
+	return m.appendModel(provider, modelID), nil
+}
+
+func (m *SessionManager) appendModel(provider, modelID string) string {
+	return m.append(SessionEntry{Type: SessionModelChange, Provider: provider, ModelID: modelID})
+}
+
+// AppendThinkingLevelChange records a reasoning preference on a detached manager.
+func (m *SessionManager) AppendThinkingLevelChange(level ai.ThinkingLevel) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attached {
+		return "", ErrBusy
+	}
+	if level == "" {
+		return "", errors.New("agent: missing thinking level")
+	}
+	return m.appendLevel(level), nil
+}
+
+func (m *SessionManager) appendLevel(level ai.ThinkingLevel) string {
+	return m.append(SessionEntry{Type: SessionThinkingLevelChange, ThinkingLevel: level})
 }
 
 // BranchWithSummary selects a new parent and appends a host-supplied summary

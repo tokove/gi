@@ -70,7 +70,8 @@ type Agent struct {
 	listeners          []*subscription
 	cancel             context.CancelFunc
 	done               chan struct{}
-	attached           bool
+	// While attached, record idle selection changes under mu before applying them.
+	onSelection func(ai.Model, ai.ThinkingLevel)
 }
 
 // New constructs an idle agent. Supply a Stream in opts.LoopConfig before
@@ -228,7 +229,7 @@ func (a *Agent) WaitForIdle(ctx context.Context) error {
 func (a *Agent) Reset() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.done != nil || a.attached {
+	if a.done != nil || a.onSelection != nil {
 		return ErrBusy
 	}
 	a.state.Messages = declareToolChanges(Context{Tools: a.state.Tools}, nil)
@@ -242,7 +243,7 @@ func (a *Agent) Reset() error {
 func (a *Agent) ReplaceMessages(messages []ai.Message) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.done != nil || a.attached {
+	if a.done != nil || a.onSelection != nil {
 		return ErrBusy
 	}
 	a.state.Messages = slices.Clone(messages)
@@ -268,6 +269,9 @@ func (a *Agent) SetModel(model ai.Model) error {
 	if a.done != nil {
 		return ErrBusy
 	}
+	if a.onSelection != nil {
+		a.onSelection(model, a.state.ThinkingLevel)
+	}
 	a.state.Model = model
 	a.cfg.Model = model
 	return nil
@@ -280,10 +284,20 @@ func (a *Agent) SetThinkingLevel(level ai.ThinkingLevel) error {
 	if a.done != nil {
 		return ErrBusy
 	}
+	if level == "" {
+		level = ai.ThinkingOff
+	}
+	if a.onSelection != nil {
+		a.onSelection(a.state.Model, level)
+	}
+	a.setThinkingLevel(level)
+	return nil
+}
+
+func (a *Agent) setThinkingLevel(level ai.ThinkingLevel) {
 	a.state.ThinkingLevel = level
 	a.cfg.StreamOptions.Reasoning = level
 	a.cfg.StreamOptions.Thinking = nil
-	return nil
 }
 
 // Prompt submits text and optional images and blocks until the run ends.
