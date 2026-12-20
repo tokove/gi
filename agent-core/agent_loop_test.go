@@ -275,3 +275,142 @@ func TestModelFailure(t *testing.T) {
 		t.Fatal(events)
 	}
 }
+
+func TestTurnAndRequestUpdates(t *testing.T) {
+	ctx := context.Background()
+	var order []string
+	var a *agent.Agent
+	enabled := true
+	requests := 0
+	cfg := agent.LoopConfig{
+		Model:         ai.Model{ID: "base"},
+		StreamOptions: ai.SimpleStreamOptions{Thinking: &enabled},
+		PrepareRequest: func(_ context.Context, r agent.PrepareRequestContext) (agent.RequestUpdate, error) {
+			order = append(order, "prepare")
+			if requests == 0 {
+				if r.Model.ID != "base" || r.ThinkingLevel != ai.ThinkingHigh || len(r.Context.Messages) != 1 {
+					t.Fatal(r)
+				}
+				return agent.RequestUpdate{Model: &ai.Model{ID: "first"}, ThinkingLevel: ai.ThinkingLow}, nil
+			}
+			if r.Model.ID != "next" || r.ThinkingLevel != ai.ThinkingOff || r.Context.SystemPrompt != "temporary" {
+				t.Fatal(r)
+			}
+			return agent.RequestUpdate{}, nil
+		},
+		PrepareNextTurn: func(_ context.Context, turn agent.TurnContext) (agent.TurnUpdate, error) {
+			order = append(order, "next")
+			if requests != 1 || len(turn.NewMessages) != 2 || turn.Message.Text() != "answer" {
+				t.Fatal(turn)
+			}
+			turn.Context.SystemPrompt = "temporary"
+			a.Steer(ai.User("late"))
+			a.Steer(ai.User("later"))
+			return agent.TurnUpdate{Context: &turn.Context, Model: &ai.Model{ID: "next"}, ThinkingLevel: ai.ThinkingOff, Messages: []ai.Message{ai.User("prepared")}}, nil
+		},
+		FinishTurn: func(_ context.Context, turn agent.TurnContext) (agent.TurnDecision, error) {
+			if requests == 1 {
+				return agent.ContinueTurn, nil
+			}
+			return agent.EndTurn, nil
+		},
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			requests++
+			order = append(order, "stream")
+			if opts.Thinking != nil {
+				t.Fatal("stale thinking switch")
+			}
+			switch requests {
+			case 1:
+				if model.ID != "first" || opts.Reasoning != ai.ThinkingLow {
+					t.Fatal(model, opts)
+				}
+			case 2:
+				if model.ID != "next" || opts.Reasoning != ai.ThinkingOff || len(in.Messages) != 4 {
+					t.Fatal(model, in)
+				}
+				for i, want := range []string{"prepared", "late"} {
+					if in.Messages[i+2].(ai.UserMessage).Content[0].(ai.TextContent).Text != want {
+						t.Fatal(in)
+					}
+				}
+			default:
+				t.Fatal("extra request")
+			}
+			return reply(ai.Stop, ai.TextContent{Text: "answer"})
+		},
+	}
+	a = agent.New(agent.Options{LoopConfig: cfg})
+	a.Subscribe(func(e agent.Event) {
+		if e.Type == agent.TurnStart || e.Type == agent.TurnEnd {
+			order = append(order, string(e.Type))
+		}
+	})
+	session, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := session.Prompt(ctx, "start"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(order, ",") != "turn_start,prepare,stream,turn_end,next,turn_start,prepare,stream,turn_end" {
+		t.Fatal(order)
+	}
+	if a.State().Model.ID != "base" || a.State().ThinkingLevel != ai.ThinkingHigh || len(a.PeekQueuedMessages()) != 1 || len(session.SessionManager().Entries()) != 5 {
+		t.Fatal(a.State())
+	}
+}
+
+func TestPreparationStopsBeforeNextRequest(t *testing.T) {
+	for _, stage := range []string{"request", "next", "cancel"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			cause := errors.New("prepare failed")
+			calls, starts, ends := 0, 0, 0
+			cfg := agent.LoopConfig{
+				PrepareRequest: func(context.Context, agent.PrepareRequestContext) (agent.RequestUpdate, error) {
+					if stage == "request" {
+						return agent.RequestUpdate{}, cause
+					}
+					return agent.RequestUpdate{}, nil
+				},
+				PrepareNextTurn: func(context.Context, agent.TurnContext) (agent.TurnUpdate, error) {
+					if stage == "cancel" {
+						cancel()
+						return agent.TurnUpdate{}, nil
+					}
+					return agent.TurnUpdate{}, cause
+				},
+				FinishTurn: func(context.Context, agent.TurnContext) (agent.TurnDecision, error) { return agent.ContinueTurn, nil },
+				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+					calls++
+					if calls > 1 {
+						t.Fatal("extra request")
+					}
+					return reply(ai.Stop)
+				},
+			}
+			want := cause
+			if stage == "cancel" {
+				want = context.Canceled
+			}
+			_, err := agent.RunAgentLoop(ctx, []ai.Message{ai.User("go")}, agent.Context{}, cfg, func(e agent.Event) {
+				switch e.Type {
+				case agent.TurnStart:
+					starts++
+				case agent.TurnEnd:
+					ends++
+				case agent.AgentEnd:
+					if !errors.Is(e.Err, want) {
+						t.Error(e.Err)
+					}
+				}
+			})
+			if !errors.Is(err, want) || starts != 1 || ends != 1 || (stage == "request") != (calls == 0) {
+				t.Fatal(err, starts, ends, calls)
+			}
+		})
+	}
+}

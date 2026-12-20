@@ -117,6 +117,8 @@ if err := a.Prompt(ctx, "Explain Go interfaces."); err != nil {
 
 Use `agent.RunAgentLoop` with `agent.Context`, a slice of prompt messages and `agent.LoopConfig{Model: model, Stream: models.StreamSimple}`. The return value contains new messages only. Use `agent.RunAgentLoopContinue` after restoring a user or tool message. A synchronous event sink observes agent and turn boundaries, messages, model updates and tool progress.
 
+Use `LoopConfig.PrepareNextTurn` to update the next turn after `turn_end` when execution continues. Its messages precede steering or follow-up input and are recorded normally. `PrepareRequest` now takes `agent.PrepareRequestContext` and returns `(agent.RequestUpdate, error)`. Migrate an existing context replacement by reading `req.Context` and returning `agent.RequestUpdate{Context: &replacement}`. Both hooks can change the model or thinking level for the rest of the run. Zero updates preserve the current values. Use `ai.ThinkingOff` to disable reasoning.
+
 Expose only trusted tools. Arguments are validated against the tool schema before `BeforeToolCall` authorizes each operation. Tools receive a cancellation context. They run in parallel by default, with results recorded in call order. Use `agent.Sequential` on the loop or any tool in a batch to serialize the batch. Return a model-safe `ToolResult` with `IsError` for actionable feedback. Unexpected tool errors and panics become generic failures. The loop does not retry a tool on its own.
 
 ### Optional session history

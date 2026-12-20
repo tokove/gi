@@ -53,6 +53,29 @@ func poll(fn func() []ai.Message) []ai.Message {
 	return fn()
 }
 
+func thinkingLevel(opts ai.SimpleStreamOptions) ai.ThinkingLevel {
+	if opts.Reasoning != "" {
+		return opts.Reasoning
+	}
+	if opts.Thinking != nil && *opts.Thinking {
+		return ai.ThinkingHigh
+	}
+	return ai.ThinkingOff
+}
+
+func applyUpdate(current *Context, cfg *LoopConfig, update RequestUpdate) {
+	if update.Context != nil {
+		*current = snapshot(*update.Context)
+	}
+	if update.Model != nil {
+		cfg.Model = *update.Model
+	}
+	if update.ThinkingLevel != "" {
+		cfg.StreamOptions.Reasoning = update.ThinkingLevel
+		cfg.StreamOptions.Thinking = nil
+	}
+}
+
 func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig, emit EventSink) (added []ai.Message, err error) {
 	if cfg.Stream == nil {
 		return nil, ErrMissingStream
@@ -85,11 +108,14 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 			deliver(m)
 		}
 		if cfg.PrepareRequest != nil {
-			current, err = cfg.PrepareRequest(ctx, snapshot(current))
-			if err != nil {
-				emit(Event{Type: TurnEnd, Err: err})
-				return added, err
+			update, hookErr := cfg.PrepareRequest(ctx, PrepareRequestContext{
+				Context: snapshot(current), Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions),
+			})
+			if hookErr != nil {
+				emit(Event{Type: TurnEnd, Err: hookErr})
+				return added, hookErr
 			}
+			applyUpdate(&current, &cfg, update)
 		}
 		msg, modelErr := streamAssistantResponse(ctx, current, cfg, emit)
 		record(msg)
@@ -104,13 +130,16 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 		}
 		var decision TurnDecision
 		err = modelErr
-		if cfg.FinishTurn != nil {
-			turn := TurnContext{
+		var turn TurnContext
+		if cfg.FinishTurn != nil || cfg.PrepareNextTurn != nil {
+			turn = TurnContext{
 				Context:     snapshot(current),
 				Message:     msg,
 				ToolResults: slices.Clone(results),
 				NewMessages: slices.Clone(added),
 			}
+		}
+		if cfg.FinishTurn != nil {
 			var hookErr error
 			decision, hookErr = cfg.FinishTurn(ctx, turn)
 			if err == nil {
@@ -133,6 +162,24 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 		}
 		if !more && len(pending) == 0 && decision != ContinueTurn {
 			return added, nil
+		}
+		if cfg.PrepareNextTurn != nil {
+			update, hookErr := cfg.PrepareNextTurn(ctx, turn)
+			if hookErr != nil {
+				return added, hookErr
+			}
+			if ctx.Err() != nil {
+				return added, ctx.Err()
+			}
+			applyUpdate(&current, &cfg, RequestUpdate{
+				Context: update.Context, Model: update.Model, ThinkingLevel: update.ThinkingLevel,
+			})
+			// Preparation may block while the user queues steering. Preserve a
+			// previously drained batch, including one-at-a-time queue semantics.
+			if len(pending) == 0 {
+				pending = poll(cfg.GetSteeringMessages)
+			}
+			pending = slices.Concat(update.Messages, pending)
 		}
 		emit(Event{Type: TurnStart})
 	}

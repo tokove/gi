@@ -75,6 +75,32 @@ type TurnContext struct {
 	NewMessages []ai.Message
 }
 
+// PrepareRequestContext describes the active request after pending messages
+// have been delivered. Nested data is read-only.
+type PrepareRequestContext struct {
+	Context       Context
+	Model         ai.Model
+	ThinkingLevel ai.ThinkingLevel
+}
+
+// RequestUpdate overrides options for the remainder of this run. Nil fields
+// and an empty thinking level keep the current values. Use ai.ThinkingOff
+// to explicitly disable reasoning.
+type RequestUpdate struct {
+	Context       *Context
+	Model         *ai.Model
+	ThinkingLevel ai.ThinkingLevel
+}
+
+// TurnUpdate also allows the host to inject messages before queued input.
+// These messages receive the usual events and become part of history.
+type TurnUpdate struct {
+	Context       *Context
+	Model         *ai.Model
+	ThinkingLevel ai.ThinkingLevel
+	Messages      []ai.Message
+}
+
 type TurnDecision string
 
 const (
@@ -91,8 +117,10 @@ type LoopConfig struct {
 	Stream        ai.StreamFunc
 	StreamOptions ai.SimpleStreamOptions
 	ToolExecution ToolExecutionMode
-	// PrepareRequest may replace the active context before transforms run.
-	PrepareRequest      func(context.Context, Context) (Context, error)
+	// PrepareNextTurn runs after turn_end only when another turn is scheduled.
+	PrepareNextTurn func(context.Context, TurnContext) (TurnUpdate, error)
+	// PrepareRequest runs on every request, before the context transforms.
+	PrepareRequest      func(context.Context, PrepareRequestContext) (RequestUpdate, error)
 	TransformContext    func(context.Context, []ai.Message) ([]ai.Message, error)
 	ConvertToLLM        func(context.Context, []ai.Message) ([]ai.Message, error)
 	BeforeToolCall      func(context.Context, ToolCallContext) (BeforeToolCallResult, error)

@@ -30,7 +30,7 @@ type AgentSession struct {
 	manager   *SessionManager
 	settings  compaction.Settings
 	summarize compaction.SummarizeFunc
-	previous  func(context.Context, Context) (Context, error)
+	previous  func(context.Context, PrepareRequestContext) (RequestUpdate, error)
 	listener  *subscription
 	closed    bool
 }
@@ -136,20 +136,26 @@ func (s *AgentSession) Continue(ctx context.Context) error {
 	return s.agent.Continue(ctx)
 }
 
-func (s *AgentSession) prepare(ctx context.Context, current Context) (Context, error) {
+func (s *AgentSession) prepare(ctx context.Context, req PrepareRequestContext) (RequestUpdate, error) {
+	var update RequestUpdate
 	if s.settings.Enabled {
-		changed, err := s.compact(ctx, false)
+		changed, err := s.compact(ctx, &req)
 		if err != nil {
-			return current, err
+			return RequestUpdate{}, err
 		}
 		if changed {
-			current.Messages = s.manager.BuildSessionContext()
+			req.Context.Messages = s.manager.BuildSessionContext()
+			update.Context = &req.Context
 		}
 	}
 	if s.previous != nil {
-		return s.previous(ctx, current)
+		prior, err := s.previous(ctx, req)
+		if prior.Context == nil {
+			prior.Context = update.Context
+		}
+		return prior, err
 	}
-	return current, nil
+	return update, nil
 }
 
 // Compact explicitly summarizes an older prefix. It returns false without
@@ -172,10 +178,10 @@ func (s *AgentSession) Compact(ctx context.Context) (changed bool, err error) {
 	ctx = a.begin(ctx)
 	a.mu.Unlock()
 	defer func() { a.finish(err) }()
-	return s.compact(ctx, true)
+	return s.compact(ctx, nil)
 }
 
-func (s *AgentSession) compact(ctx context.Context, manual bool) (bool, error) {
+func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -183,11 +189,18 @@ func (s *AgentSession) compact(ctx context.Context, manual bool) (bool, error) {
 	a.mu.Lock()
 	cfg := a.cfg
 	a.mu.Unlock()
+	if req != nil {
+		cfg.Model = req.Model
+		if req.ThinkingLevel != thinkingLevel(cfg.StreamOptions) {
+			cfg.StreamOptions.Reasoning = req.ThinkingLevel
+			cfg.StreamOptions.Thinking = nil
+		}
+	}
 	m.mu.RLock()
 	messages, indexes, usageStart := m.active()
 	m.mu.RUnlock()
 	tokens := compaction.EstimateProjectedContextTokens(messages, usageStart)
-	if !manual && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
+	if req != nil && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
 		return false, nil
 	}
 	cut := compaction.FindCutPoint(messages, s.settings.KeepRecentTokens)

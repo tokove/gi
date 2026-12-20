@@ -76,13 +76,7 @@ type Agent struct {
 // New constructs an idle agent. Supply a Stream in opts.LoopConfig before
 // first use, typically the StreamSimple method of an ai.Models instance.
 func New(opts Options) *Agent {
-	level := opts.LoopConfig.StreamOptions.Reasoning
-	if level == "" {
-		level = ai.ThinkingOff
-		if enabled := opts.LoopConfig.StreamOptions.Thinking; enabled != nil && *enabled {
-			level = ai.ThinkingHigh
-		}
-	}
+	level := thinkingLevel(opts.LoopConfig.StreamOptions)
 	return &Agent{
 		state:    State{Context: snapshot(opts.InitialState), Model: opts.LoopConfig.Model, ThinkingLevel: level},
 		cfg:      opts.LoopConfig,
