@@ -93,6 +93,8 @@ Use `errors.As` with `*openaicompletions.HTTPError` for HTTP status codes. The S
 
 ## Agent loop
 
+Run `go run ./examples/tools` from `agent-core/` for a [local two-turn tool example](agent-core/examples/tools/main.go). It uses a scripted HTTP server and requires no credentials.
+
 Use `agent.New` from `github.com/tokove/gi/agent-core` for a stateful conversation. The host registers providers in `models` and selects `model` before creating the agent.
 
 ```go
@@ -125,7 +127,7 @@ Automatic compaction can issue an extra model request. The defaults reserve 16,3
 
 ## Verify locally
 
-Run these commands from `ai/`. The normal suite uses fakes and local HTTP servers.
+Run these commands from both `ai/` and `agent-core/`. The normal suite uses fakes and local HTTP servers.
 
 ```sh
 go test ./...
@@ -133,4 +135,4 @@ go vet ./...
 go test -race ./...
 ```
 
-With credentials configured, `GI_LIVE_DEEPSEEK=1 go test -count=1 -run '^TestLive$' ./providers/deepseek` opts into a paid smoke test.
+From `ai/` with credentials configured, `GI_LIVE_DEEPSEEK=1 go test -count=1 -run '^TestLive$' ./providers/deepseek` opts into a paid smoke test.
