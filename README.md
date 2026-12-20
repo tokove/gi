@@ -44,6 +44,14 @@ Message timestamps use Unix milliseconds. Set timestamps on host-created message
 
 Set `SimpleStreamOptions.ToolChoice` to `ai.ToolChoiceAuto` or `ai.ToolChoiceNone`. Chat Completions also accepts native `openaicompletions.Options{ToolChoice: "required"}` or `openaicompletions.Options{ToolName: "lookup"}` on endpoints that support them.
 
+### Credentials
+
+`ai.NewModels()` gives each registry an independent in-memory credential store. Supply your own `auth.CredentialStore` through `models.Credentials` before sharing the registry. Use `Modify` to save a credential and `Delete` to sign out. An environment key may still be available after deletion.
+
+`models.GetAvailable(ctx)` checks configured credentials without refreshing OAuth or querying remote access. `models.GetAuth(ctx, id)` resolves credentials for a request. Explicit request credentials take precedence over defaults, stored credentials and environment keys. Keep these values out of logs.
+
+A provider may implement `OAuth.ToAuth` and `OAuth.Refresh`. Refresh is serialized per provider. Cancellation stops waiting for another writer. Once rotation starts, it has an independent 15-second timeout so a successful replacement can be saved before returning cancellation.
+
 ### Usage and errors
 
 `message.Usage.Cost` estimates USD from catalog prices per million tokens. DeepSeek uses the [published peak rates](https://api-docs.deepseek.com/quick_start/pricing/) and excludes off-peak discounts. A zero estimate can mean pricing is unavailable. Use your provider's statement for billing.

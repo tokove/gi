@@ -5,32 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"sync"
+
+	"github.com/tokove/gi/ai/auth"
 )
 
 // Provider binds a catalog to a single protocol or to a set keyed by API.
 // Protocol functions own their endpoint. They and APIKey must be safe to call
-// concurrently and respect cancellation. A nil APIKey permits anonymous calls.
+// concurrently and respect cancellation. Omit both APIKey and OAuth
+// to permit anonymous calls.
 type Provider struct {
 	ID       string
 	Models   []Model
 	API      ProviderStreams
 	APIs     map[string]ProviderStreams
 	APIKey   func(context.Context) (string, error)
+	OAuth    auth.OAuthProvider
 	Defaults StreamOptions
 }
 
 // Models is an application-owned registry. Its zero value is ready for use.
 // Lookups and replacements are concurrent-safe. Do not copy it after use.
 type Models struct {
+	// Credentials is optionally supplied by the host before first use.
+	// NewModels installs an independent in-memory store. Do not replace it
+	// while the registry is in use.
+	Credentials auth.CredentialStore
+
 	mu        sync.RWMutex
 	providers map[string]Provider
 	order     []string
 }
 
-func NewModels() *Models { return &Models{} }
+func NewModels() *Models {
+	return &Models{Credentials: &auth.InMemoryCredentialStore{}}
+}
 
 func cloneModel(m Model) Model {
 	m.Input = slices.Clone(m.Input)
@@ -188,31 +198,13 @@ func (ms *Models) GetModel(provider, id string) (Model, error) {
 	return Model{}, fmt.Errorf("ai: unknown model %q for provider %q", id, provider)
 }
 
-func (p Provider) options(ctx context.Context, model Model, opts StreamOptions) (StreamOptions, error) {
-	headers := make(http.Header)
-	for _, src := range []http.Header{p.Defaults.Headers, model.Headers, opts.Headers} {
-		for key, values := range src {
-			headers[http.CanonicalHeaderKey(key)] = slices.Clone(values)
-		}
+func (ms *Models) options(ctx context.Context, p Provider, model Model, opts StreamOptions) (StreamOptions, error) {
+	resolved, err := ms.resolveAuth(ctx, p, model, opts, false)
+	if err != nil {
+		return StreamOptions{}, err
 	}
-	// Explicit request credentials take precedence over inherited headers.
-	if opts.APIKey != "" && opts.Headers.Get("Authorization") == "" {
-		headers.Del("Authorization")
-	}
-	opts.Headers = headers
-	if opts.APIKey == "" {
-		opts.APIKey = p.Defaults.APIKey
-	}
-	if opts.APIKey == "" && headers.Get("Authorization") == "" && p.APIKey != nil {
-		key, err := p.APIKey(ctx)
-		if err != nil {
-			return StreamOptions{}, fmt.Errorf("ai: resolving credentials for %q: %w", p.ID, err)
-		}
-		if key == "" {
-			return StreamOptions{}, fmt.Errorf("ai: missing API key for %q", p.ID)
-		}
-		opts.APIKey = key
-	}
+	opts.APIKey = resolved.APIKey
+	opts.Headers = resolved.Headers
 	if opts.Temperature == nil && p.Defaults.Temperature != nil {
 		temp := *p.Defaults.Temperature
 		opts.Temperature = &temp
@@ -293,7 +285,7 @@ func (ms *Models) dispatch(ctx context.Context, model Model, opts StreamOptions,
 			fail(fmt.Errorf("ai: provider %q has no protocol %q", model.Provider, model.API))
 			return
 		}
-		resolved, err := p.options(ctx, model, opts)
+		resolved, err := ms.options(ctx, p, model, opts)
 		if err != nil {
 			fail(err)
 			return

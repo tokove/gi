@@ -1,0 +1,168 @@
+// Package auth defines provider credentials owned by the host application.
+package auth
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+)
+
+type Type string
+
+const (
+	APIKey Type = "api_key"
+	OAuth  Type = "oauth"
+)
+
+// Credential is a value snapshot. Never log it. OAuth access tokens with
+// zero Expires do not expire. Key is only used for APIKey credentials.
+type Credential struct {
+	Type            Type
+	Key             string
+	Access, Refresh string
+	Expires         time.Time
+}
+
+// CredentialInfo identifies a configured provider without exposing secrets.
+type CredentialInfo struct {
+	ProviderID string
+	Type       Type
+}
+
+// CredentialStore holds one credential per provider. Implementations must be
+// safe for concurrent callers. A missing entry reads as the zero value.
+// Modify serializes read, update and commit with other writes for the same
+// provider. It honors cancellation while waiting. Once update starts, commit
+// a successful result even if the caller cancels during token rotation.
+// Returning an error leaves the old value unchanged.
+type CredentialStore interface {
+	Read(ctx context.Context, providerID string) (Credential, error)
+	List(ctx context.Context) ([]CredentialInfo, error)
+	Modify(ctx context.Context, providerID string, update func(Credential) (Credential, error)) (Credential, error)
+	Delete(ctx context.Context, providerID string) error
+}
+
+// InMemoryCredentialStore is ready to use at its zero value.
+// Do not copy it after first use.
+type InMemoryCredentialStore struct {
+	mu      sync.RWMutex
+	values  map[string]Credential
+	writers map[string]chan struct{}
+}
+
+func (s *InMemoryCredentialStore) Read(ctx context.Context, id string) (Credential, error) {
+	if err := ctx.Err(); err != nil {
+		return Credential{}, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.values[id], nil
+}
+
+func (s *InMemoryCredentialStore) List(ctx context.Context) ([]CredentialInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ids := make([]string, 0, len(s.values))
+	for id := range s.values {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	out := make([]CredentialInfo, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, CredentialInfo{ProviderID: id, Type: s.values[id].Type})
+	}
+	return out, nil
+}
+
+// acquire reserves one provider until release. The global lock is never
+// held across a host callback or a wait for another writer.
+func (s *InMemoryCredentialStore) acquire(ctx context.Context, id string) (func(), error) {
+	if id == "" {
+		return nil, errors.New("auth: empty provider ID")
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		if done := s.writers[id]; done != nil {
+			s.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-done:
+				continue
+			}
+		}
+		if s.writers == nil {
+			s.writers = make(map[string]chan struct{})
+			s.values = make(map[string]Credential)
+		}
+		done := make(chan struct{})
+		s.writers[id] = done
+		s.mu.Unlock()
+		return func() {
+			s.mu.Lock()
+			delete(s.writers, id)
+			close(done)
+			s.mu.Unlock()
+		}, nil
+	}
+}
+
+// Modify calls update at most once. The callback must not write the same
+// provider recursively. It may read the store or update other providers.
+func (s *InMemoryCredentialStore) Modify(ctx context.Context, id string, update func(Credential) (Credential, error)) (Credential, error) {
+	release, err := s.acquire(ctx, id)
+	if err != nil {
+		return Credential{}, err
+	}
+	defer release()
+	current, err := s.Read(ctx, id)
+	if err != nil {
+		return Credential{}, err
+	}
+	next, err := update(current)
+	if err != nil {
+		return Credential{}, err
+	}
+	if !((next.Type == APIKey && next.Key != "") || (next.Type == OAuth && next.Access != "")) {
+		return Credential{}, errors.New("auth: invalid credential")
+	}
+	s.mu.Lock()
+	s.values[id] = next
+	s.mu.Unlock()
+	return next, nil
+}
+
+func (s *InMemoryCredentialStore) Delete(ctx context.Context, id string) error {
+	release, err := s.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	s.mu.Lock()
+	delete(s.values, id)
+	s.mu.Unlock()
+	return nil
+}
+
+// ModelAuth contains resolved request credentials. Do not log or persist it.
+type ModelAuth struct {
+	APIKey  string
+	Headers http.Header
+}
+
+// OAuthProvider adapts the service's token format to a model request.
+// Functions are called concurrently and must respect their contexts.
+// Refresh may be nil for permanent access tokens.
+type OAuthProvider struct {
+	Refresh func(context.Context, Credential) (Credential, error)
+	ToAuth  func(context.Context, Credential) (ModelAuth, error)
+}

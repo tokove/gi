@@ -1,0 +1,159 @@
+package ai_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tokove/gi/ai"
+	"github.com/tokove/gi/ai/auth"
+)
+
+func save(t *testing.T, ms *ai.Models, id string, c auth.Credential) {
+	t.Helper()
+	_, err := ms.Credentials.Modify(context.Background(), id, func(auth.Credential) (auth.Credential, error) { return c, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGetAvailable(t *testing.T) {
+	ctx := context.Background()
+	ms := ai.NewModels()
+	p := ai.Provider{
+		ID:     "p",
+		API:    binding(fake("ok")),
+		Models: []ai.Model{{ID: "m", API: "a"}},
+		APIKey: func(context.Context) (string, error) { return "", nil },
+	}
+	if err := ms.SetProvider(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ms.GetAuth(ctx, "p"); !errors.Is(err, ai.ErrMissingCredentials) {
+		t.Fatal(err)
+	}
+	available, err := ms.GetAvailable(ctx)
+	if err != nil || len(available) != 0 {
+		t.Fatal(available, err)
+	}
+	save(t, ms, "p", auth.Credential{Type: auth.APIKey, Key: "saved"})
+	got, err := ms.GetAuth(ctx, "p")
+	if err != nil || got.APIKey != "saved" {
+		t.Fatal("missing stored key", err)
+	}
+	available, err = ms.GetAvailable(ctx, "p")
+	if err != nil || len(available) != 1 {
+		t.Fatal(available, err)
+	}
+	other := ai.NewModels()
+	if err := other.SetProvider(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.GetAuth(ctx, "p"); !errors.Is(err, ai.ErrMissingCredentials) {
+		t.Fatal("shared credential", err)
+	}
+}
+
+func TestExplicitCredentials(t *testing.T) {
+	ms := ai.NewModels()
+	ctx := context.Background()
+	model := ai.Model{Provider: "p", API: "a", ID: "m", Headers: http.Header{"X-Api-Key": {"inherited"}}}
+	var seen ai.StreamOptions
+	p := ai.Provider{
+		ID:       "p",
+		Defaults: ai.StreamOptions{APIKey: "default"},
+		API: binding(func(ctx context.Context, m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			seen = opts.StreamOptions
+			return fake("ok")(ctx, m, in, opts)
+		}),
+	}
+	if err := ms.SetProvider(p); err != nil {
+		t.Fatal(err)
+	}
+	opts := ai.StreamOptions{Headers: http.Header{"authorization": {"Bearer explicit"}}}
+	if _, err := ms.Complete(ctx, model, ai.Context{}, opts); err != nil {
+		t.Fatal(err)
+	}
+	if seen.APIKey != "" || seen.Headers.Get("X-Api-Key") != "" || seen.Headers.Get("Authorization") != "Bearer explicit" {
+		t.Fatal("request header did not replace inherited credentials")
+	}
+	if _, err := ms.Complete(ctx, model, ai.Context{}, ai.StreamOptions{APIKey: "explicit"}); err != nil {
+		t.Fatal(err)
+	}
+	if seen.APIKey != "explicit" || seen.Headers.Get("X-Api-Key") != "" {
+		t.Fatal("inherited credential shadowed explicit key")
+	}
+}
+
+func TestOAuthRefresh(t *testing.T) {
+	ms := ai.NewModels()
+	ctx := context.Background()
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	p := ai.Provider{
+		ID: "p", API: binding(fake("ok")),
+		Models: []ai.Model{{ID: "m", API: "a"}},
+		OAuth: auth.OAuthProvider{
+			Refresh: func(ctx context.Context, c auth.Credential) (auth.Credential, error) {
+				if calls.Add(1) == 1 {
+					close(entered)
+				}
+				select {
+				case <-ctx.Done():
+					return auth.Credential{}, ctx.Err()
+				case <-release:
+				}
+				c.Access = "new"
+				c.Refresh = "rotated"
+				c.Expires = time.Now().Add(time.Hour)
+				return c, nil
+			},
+			ToAuth: func(ctx context.Context, c auth.Credential) (auth.ModelAuth, error) {
+				return auth.ModelAuth{APIKey: c.Access}, nil
+			},
+		},
+	}
+	if err := ms.SetProvider(p); err != nil {
+		t.Fatal(err)
+	}
+	save(t, ms, "p", auth.Credential{Type: auth.OAuth, Access: "old", Expires: time.Now().Add(time.Minute)})
+	if available, err := ms.GetAvailable(ctx); err != nil || len(available) != 1 || calls.Load() != 0 {
+		t.Fatal("listing triggered refresh", err)
+	}
+
+	first, cancel := context.WithCancel(ctx)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := ms.GetAuth(first, "p"); result <- err }()
+	select {
+	case <-entered:
+	case err := <-result:
+		t.Fatalf("no refresh: %v", err)
+	}
+	cancel()
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, err := ms.GetAuth(ctx, "p")
+			if err != nil || got.APIKey != "new" {
+				t.Error("incorrect refreshed token", err)
+			}
+		}()
+	}
+	close(release)
+	wg.Wait()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	stored, err := ms.Credentials.Read(ctx, "p")
+	if err != nil || stored.Refresh != "rotated" || calls.Load() != 1 {
+		t.Fatal("unexpected token rotation count", calls.Load(), err)
+	}
+}
