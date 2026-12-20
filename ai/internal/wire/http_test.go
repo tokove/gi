@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,5 +52,21 @@ func TestCancelRetry(t *testing.T) {
 	_, err := Post(ctx, ai.Model{}, h.URL, nil, nil, ai.StreamOptions{MaxRetries: 1})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
+	}
+}
+
+func TestQuotaFailureIsTerminal(t *testing.T) {
+	var calls atomic.Int32
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, `{"error":{"code":"insufficient_quota","message":"sensitive"}}`)
+	}))
+	defer h.Close()
+	_, err := Post(context.Background(), ai.Model{}, h.URL, nil, nil, ai.StreamOptions{MaxRetries: 2})
+	var status *HTTPError
+	if !errors.As(err, &status) || status.StatusCode != 429 || calls.Load() != 1 || strings.Contains(err.Error(), "sensitive") || ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.Error}, err) {
+		t.Fatal(err, calls.Load())
 	}
 }

@@ -48,6 +48,16 @@ func Post(ctx context.Context, model ai.Model, endpoint string, body []byte, hea
 		if res.StatusCode >= 200 && res.StatusCode < 300 {
 			return res.Body, nil
 		}
+		if res.StatusCode == http.StatusTooManyRequests {
+			// A quota failure often shares the same status as transient throttling.
+			// Classify it here so neither retry layer needs the provider body.
+			data, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+			msg := ai.AssistantMessage{StopReason: ai.Error, ErrorMessage: "rate limit: " + string(data)}
+			if !ai.IsRetryableAssistantError(msg, nil) {
+				res.Body.Close()
+				return nil, fmt.Errorf("%w: quota exceeded", &HTTPError{StatusCode: res.StatusCode})
+			}
+		}
 		if delay, ok := retryDelay(res, attempt, opts); ok {
 			res.Body.Close()
 			timer := time.NewTimer(delay)

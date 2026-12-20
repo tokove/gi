@@ -50,3 +50,9 @@ func IsContextOverflow(m AssistantMessage, contextWindow int) bool {
 	}
 	return false
 }
+
+// IsRecoverableLength reports truncation below the intended output limit,
+// before any provider adjustment for remaining context space.
+func IsRecoverableLength(m AssistantMessage, desiredMaxOutput int) bool {
+	return m.StopReason == Length && desiredMaxOutput > 0 && m.Usage.Output < desiredMaxOutput
+}

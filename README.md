@@ -89,7 +89,7 @@ For device login, configure `p.OAuth = xai.OAuth(clientID, httpClient)` or `p.OA
 
 Use `ai.IsContextOverflow(message, model.ContextWindow)` to check for explicit errors and silent truncation. A zero window disables token-based checks. Chat Completions also exposes explicit overflow through `errors.Is(err, ai.ErrContextOverflow)`. The caller decides whether to compact history.
 
-Use `errors.As` with `*openaicompletions.HTTPError` for HTTP status codes. The SDK omits the response body from errors and retries only when `MaxRetries` is positive, on transient HTTP status codes before any stream data. `MaxRetryDelay` limits the wait. Connection errors and interrupted streams are never replayed.
+Use `errors.As` with `*openaicompletions.HTTPError` for HTTP status codes. The SDK omits the response body from errors and retries only when `MaxRetries` is positive, on transient HTTP status codes before any stream data. `MaxRetryDelay` limits the wait. The HTTP layer skips recognized quota failures and does not replay interrupted streams. For a caller-controlled assistant request, `ai.RetryAssistantCall` applies an independent `ai.RetryPolicy` with cancellable exponential backoff. Pass only a function that can safely be repeated.
 
 ## Agent loop
 
