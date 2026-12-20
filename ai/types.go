@@ -51,6 +51,8 @@ type ImageContent struct{ Data, MIMEType string }
 type ToolCall struct {
 	ID, Name  string
 	Arguments json.RawMessage
+	// ArgumentsError marks malformed input. Never execute a call with this field set.
+	ArgumentsError string
 }
 
 func (TextContent) content()     {}

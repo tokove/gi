@@ -263,11 +263,18 @@ func (s *responseStream) finish() error {
 		return errors.New("chat completions: missing tool call")
 	}
 	for _, c := range s.order {
-		args := json.RawMessage(c.args.String())
-		if c.id == "" || c.name == "" || !jsonObject(args) {
+		if c.id == "" || c.name == "" {
 			return fmt.Errorf("chat completions: incomplete tool call at index %d", c.index)
 		}
-		block := ai.ToolCall{ID: c.id, Name: c.name, Arguments: args}
+		block := ai.ToolCall{ID: c.id, Name: c.name, Arguments: json.RawMessage("{}")}
+		if text := c.args.String(); strings.TrimSpace(text) != "" {
+			if args := json.RawMessage(text); jsonObject(args) {
+				block.Arguments = args
+			} else {
+				// Preserve the call and its ID so the host can return a tool error.
+				block.ArgumentsError = "expected a JSON object"
+			}
+		}
 		s.msg.Content[c.index] = block
 		if err := s.emit(ai.EventToolCallEnd, c.index, "", block); err != nil {
 			return err

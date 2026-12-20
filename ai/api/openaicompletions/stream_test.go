@@ -146,7 +146,7 @@ func TestFailures(t *testing.T) {
 		{200, "data: " + `{"error":{"message":"secret"}}` + "\n\n", ""},
 		{200, "data: [DONE]\n\n", ""},
 		{200, "data: " + `{"choices":[{"delta":{"content":"part"}}]}` + "\n\n", "part"},
-		{200, "data: " + `{"choices":[{"delta":{"tool_calls":[{"id":"x","function":{"name":"y","arguments":"{"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n", ""},
+		{200, "data: " + `{"choices":[{"delta":{"tool_calls":[{"function":{"name":"y","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n", ""},
 	} {
 		stream := serve(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); io.WriteString(w, tc.data) })
 		msg, err := stream(context.Background(), testModel, ai.Context{}, ai.SimpleStreamOptions{}).Result()
@@ -194,5 +194,25 @@ func TestStopReading(t *testing.T) {
 				t.Fatal("response not closed")
 			}
 		})
+	}
+}
+
+func TestMalformedToolDoesNotDiscardSiblings(t *testing.T) {
+	stream := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"x","function":{"name":"a","arguments":"{secret"}},{"index":1,"id":"y","function":{"name":"b","arguments":"{}"}},{"index":2,"id":"z","function":{"name":"c"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`)
+	})
+	m, err := stream(context.Background(), testModel, ai.Context{}, ai.SimpleStreamOptions{}).Result()
+	if err != nil || m.StopReason != ai.ToolUse || len(m.Content) != 3 {
+		t.Fatal(m, err)
+	}
+	for i, b := range m.Content {
+		call := b.(ai.ToolCall)
+		if (call.ArgumentsError != "") != (i == 0) || string(call.Arguments) != "{}" || strings.Contains(call.ArgumentsError, "secret") {
+			t.Error(call)
+		}
 	}
 }
