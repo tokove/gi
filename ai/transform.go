@@ -18,7 +18,13 @@ func TransformMessages(messages []Message, target Model, normalizeID func(string
 	closeCalls := func() {
 		for _, call := range pending {
 			if !answered[call.ID] {
-				out = append(out, ToolResultMessage{ToolCallID: call.ID, ToolName: call.Name, IsError: true, Timestamp: time.Now().UnixMilli(), Content: []Content{TextContent{Text: "No result provided"}}})
+				out = append(out, ToolResultMessage{
+					ToolCallID: call.ID,
+					ToolName:   call.Name,
+					IsError:    true,
+					Timestamp:  time.Now().UnixMilli(),
+					Content:    []Content{TextContent{Text: "No result provided"}},
+				})
 			}
 		}
 		out = append(out, held...)

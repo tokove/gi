@@ -1,8 +1,9 @@
 package ai_test
 
 import (
-	"github.com/tokove/gi/ai"
 	"testing"
+
+	"github.com/tokove/gi/ai"
 )
 
 func TestTransformMessages(t *testing.T) {
@@ -10,7 +11,13 @@ func TestTransformMessages(t *testing.T) {
 		ai.ThinkingContent{ThinkingSignature: "secret"}, ai.TextContent{Text: "answer", TextSignature: "signature"},
 		ai.ToolCall{ID: "a", ThoughtSignature: "secret"}, ai.ToolCall{ID: "b"},
 	}}
-	input := []ai.Message{from, ai.SystemMessage{Text: "next"}, ai.ToolResultMessage{ToolCallID: "b"}, ai.UserMessage{Content: []ai.Content{ai.ImageContent{}, ai.ImageContent{}}}, ai.AssistantMessage{StopReason: ai.Aborted}}
+	input := []ai.Message{
+		from,
+		ai.SystemMessage{Text: "next"},
+		ai.ToolResultMessage{ToolCallID: "b"},
+		ai.UserMessage{Content: []ai.Content{ai.ImageContent{}, ai.ImageContent{}}},
+		ai.AssistantMessage{StopReason: ai.Aborted},
+	}
 	out := ai.TransformMessages(input, ai.Model{ID: "two"}, func(id string) string { return "_" + id })
 	if len(out) != 5 {
 		t.Fatal(out)
@@ -19,7 +26,12 @@ func TestTransformMessages(t *testing.T) {
 	if len(blocks) != 3 || blocks[0].(ai.TextContent).TextSignature != "" || blocks[1].(ai.ToolCall).ThoughtSignature != "" {
 		t.Fatal(blocks)
 	}
-	if out[1].(ai.ToolResultMessage).ToolCallID != "_b" || out[2].(ai.ToolResultMessage).ToolCallID != "_a" || !out[2].(ai.ToolResultMessage).IsError || out[3].Role() != "system" || len(out[4].(ai.UserMessage).Content) != 1 {
+	result := out[1].(ai.ToolResultMessage)
+	missing := out[2].(ai.ToolResultMessage)
+	if result.ToolCallID != "_b" || missing.ToolCallID != "_a" || !missing.IsError {
+		t.Fatal(result, missing)
+	}
+	if out[3].Role() != "system" || len(out[4].(ai.UserMessage).Content) != 1 {
 		t.Fatal(out)
 	}
 	same := ai.TransformMessages(input, ai.Model{ID: "one", API: "api", Provider: "p"}, nil)

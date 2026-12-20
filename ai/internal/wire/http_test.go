@@ -3,13 +3,14 @@ package wire
 import (
 	"context"
 	"errors"
-	"github.com/tokove/gi/ai"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tokove/gi/ai"
 )
 
 func TestRetry(t *testing.T) {
@@ -38,10 +39,14 @@ func TestRetry(t *testing.T) {
 		}
 	}
 }
+
 func TestCancelRetry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Retry-After", "30"); w.WriteHeader(429) }))
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
 	defer h.Close()
 	_, err := Post(ctx, ai.Model{}, h.URL, nil, nil, ai.StreamOptions{MaxRetries: 1})
 	if !errors.Is(err, context.DeadlineExceeded) {
