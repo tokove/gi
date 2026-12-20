@@ -35,15 +35,22 @@ type Models struct {
 	// NewModels installs an independent in-memory store. Do not replace it
 	// while the registry is in use.
 	Credentials auth.CredentialStore
+	// ModelsStore holds dynamic catalogs by provider. Configure it before
+	// first use. A nil store disables caching.
+	ModelsStore ModelsStore
 
 	mu        sync.RWMutex
 	providers map[string]Provider
 	order     []string
 	refreshes map[string]*catalogRefresh
+	writes    map[string]chan struct{}
 }
 
 func NewModels() *Models {
-	return &Models{Credentials: &auth.InMemoryCredentialStore{}}
+	return &Models{
+		Credentials: &auth.InMemoryCredentialStore{},
+		ModelsStore: &InMemoryModelsStore{},
+	}
 }
 
 func cloneModel(m Model) Model {

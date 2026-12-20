@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/tokove/gi/ai/auth"
 )
@@ -16,11 +17,15 @@ type RefreshModelsContext struct {
 	Auth       auth.ModelAuth
 	HTTPClient *http.Client
 	Force      bool
+	// Stored is a detached snapshot from the previous successful refresh.
+	Stored *ModelsStoreEntry
 }
 
 // ModelsRefreshOptions selects dynamic providers. A nil Providers slice
 // selects all of them. Static and unknown IDs are ignored.
 type ModelsRefreshOptions struct {
+	// Offline restores cached models without resolving credentials or fetching.
+	Offline   bool
 	Providers []string
 	Force     bool
 }
@@ -77,7 +82,7 @@ func (ms *Models) Refresh(ctx context.Context, opts ModelsRefreshOptions) Models
 		go func() {
 			defer wg.Done()
 			defer cancel()
-			updated, err := ms.fetchCatalog(child, p, state.baseline, opts.Force)
+			err := ms.refreshCatalog(child, p, state, opts)
 			ms.mu.Lock()
 			defer ms.mu.Unlock()
 			if ms.refreshes[id] != state {
@@ -89,10 +94,7 @@ func (ms *Models) Refresh(ctx context.Context, opts ModelsRefreshOptions) Models
 			}
 			if err != nil {
 				result.Errors[id] = err
-				return
 			}
-			p.Models = updated
-			ms.providers[id] = p
 		}()
 	}
 	ms.mu.Unlock()
@@ -101,19 +103,112 @@ func (ms *Models) Refresh(ctx context.Context, opts ModelsRefreshOptions) Models
 	return result
 }
 
-func (ms *Models) fetchCatalog(ctx context.Context, p Provider, baseline []Model, force bool) ([]Model, error) {
+func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalogRefresh, options ModelsRefreshOptions) error {
+	var stored *ModelsStoreEntry
+	if ms.ModelsStore != nil {
+		var err error
+		stored, err = ms.ModelsStore.Read(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		if stored != nil {
+			// A cache entry must not introduce credentials or request headers.
+			for i := range stored.Models {
+				stored.Models[i].Headers = nil
+			}
+			restored, err := mergeCatalog(p, state.baseline, stored.Models)
+			if err != nil {
+				return err
+			}
+			if !ms.publishCatalog(ctx, p, state, restored) {
+				return nil
+			}
+		}
+	}
+	if options.Offline || ctx.Err() != nil {
+		return ctx.Err()
+	}
 	credentials, err := ms.resolveAuth(ctx, p, Model{}, StreamOptions{}, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	opts := RefreshModelsContext{Auth: credentials, HTTPClient: p.Defaults.HTTPClient, Force: force}
+	opts := RefreshModelsContext{
+		Auth:       credentials,
+		HTTPClient: p.Defaults.HTTPClient,
+		Force:      options.Force,
+		Stored:     stored,
+	}
 	dynamic, err := p.FetchModels(ctx, opts)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return err
 	}
+	updated, err := mergeCatalog(p, state.baseline, dynamic)
+	if err != nil {
+		return err
+	}
+	if ms.ModelsStore != nil {
+		entry := ModelsStoreEntry{Models: slices.Clone(dynamic), CheckedAt: time.Now().UnixMilli()}
+		for i := range entry.Models {
+			entry.Models[i].Provider = p.ID
+			entry.Models[i].Headers = nil
+		}
+		if err := ms.saveCatalog(ctx, p.ID, state, entry); err != nil {
+			return err
+		}
+	}
+	ms.publishCatalog(ctx, p, state, updated)
+	return nil
+}
+
+func (ms *Models) publishCatalog(ctx context.Context, p Provider, state *catalogRefresh, models []Model) bool {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if ms.refreshes[p.ID] != state || ctx.Err() != nil {
+		return false
+	}
+	p.Models = models
+	ms.providers[p.ID] = p
+	return true
+}
+
+// Order writes across replacement and re-registration without holding the
+// registry lock while the host performs I/O. Recheck after each wait.
+func (ms *Models) saveCatalog(ctx context.Context, id string, state *catalogRefresh, e ModelsStoreEntry) error {
+	for {
+		ms.mu.Lock()
+		if ctx.Err() != nil || ms.refreshes[id] != state {
+			ms.mu.Unlock()
+			return ctx.Err()
+		}
+		if done := ms.writes[id]; done != nil {
+			ms.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-done:
+				continue
+			}
+		}
+		if ms.writes == nil {
+			ms.writes = make(map[string]chan struct{})
+		}
+		done := make(chan struct{})
+		ms.writes[id] = done
+		ms.mu.Unlock()
+		defer func() {
+			ms.mu.Lock()
+			delete(ms.writes, id)
+			close(done)
+			ms.mu.Unlock()
+		}()
+		return ms.ModelsStore.Write(ctx, id, e)
+	}
+}
+
+func mergeCatalog(p Provider, baseline, dynamic []Model) ([]Model, error) {
 	p.Models = dynamic
 	if err := validateCatalog(p); err != nil {
 		return nil, err

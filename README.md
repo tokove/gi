@@ -48,6 +48,8 @@ Set `SimpleStreamOptions.ToolChoice` to `ai.ToolChoiceAuto` or `ai.ToolChoiceNon
 
 `models.Refresh(ctx, ai.ModelsRefreshOptions{})` calls only providers with a `FetchModels` function. The callback gets the provider's resolved credentials and HTTP client. Each valid response overlays that provider's original catalog by model ID. A failed refresh keeps the last good snapshot. Inspect the returned `Errors` by provider and `Aborted` for caller cancellation.
 
+Each `ai.NewModels()` starts with an independent `ai.InMemoryModelsStore`. Set `models.ModelsStore` to a host-owned `ai.ModelsStore` before use to reuse catalogs across restarts. Scope the store to one account. Refresh restores the cached dynamic snapshot before credential lookup. Pass `ai.ModelsRefreshOptions{Offline: true}` to skip authentication and network access. Model headers are excluded from these snapshots. A store write must succeed before the new catalog becomes visible.
+
 To restrict OpenRouter to the models allowed for a key, keep a separate copy of its original catalog and start the dynamic provider with an empty baseline. Call `Refresh` after registration and after account changes.
 
 ```go
