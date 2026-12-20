@@ -23,13 +23,20 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 | Package under `ai/providers` | Default credential | Protocol |
 | --- | --- | --- |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Messages |
+| `cerebras` | `CEREBRAS_API_KEY` | Chat Completions |
 | `deepseek` | `DEEPSEEK_API_KEY` | Chat Completions |
 | `google` | `GEMINI_API_KEY` | Gemini GenerateContent |
 | `groq` | `GROQ_API_KEY` | Chat Completions |
+| `huggingface` | `HF_TOKEN` | Chat Completions |
+| `meta` | `META_API_KEY` | OpenAI Responses |
+| `minimax` | `MINIMAX_API_KEY` | Anthropic Messages |
 | `mistral` | `MISTRAL_API_KEY` | Mistral Conversations |
+| `nvidia` | `NVIDIA_API_KEY` | Chat Completions |
 | `openai` | `OPENAI_API_KEY` | OpenAI Responses |
 | `openrouter` | `OPENROUTER_API_KEY` | Chat Completions or Anthropic Messages, selected by model |
+| `together` | `TOGETHER_API_KEY` | Chat Completions |
 | `xai` | `XAI_API_KEY` | OpenAI Responses |
+| `zai` | `ZAI_API_KEY` | Chat Completions |
 
 Except for DeepSeek, these chat catalogs are [snapshots from Pi AI](ai/THIRD_PARTY_NOTICES.md). Availability and prices can change. The offline tests check request construction and simulated responses. They do not establish access to a particular hosted model.
 

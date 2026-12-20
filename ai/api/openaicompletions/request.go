@@ -31,6 +31,7 @@ type Options struct {
 type Compat struct {
 	PromptCache bool
 	// ThinkingFormat "deepseek" uses an explicit thinking switch.
+	// "zai" and "together" enable reasoning through provider-specific fields.
 	// "openrouter" sends the effort in the reasoning object.
 	// The zero value uses OpenAI's reasoning_effort field alone.
 	ThinkingFormat         string
@@ -170,12 +171,22 @@ func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Comp
 			effort = "none"
 		}
 		body["reasoning"] = map[string]string{"effort": effort}
-	} else if native.ReasoningEffort != "" {
+	} else if native.ReasoningEffort != "" && !model.DisableReasoningEffort {
 		body["reasoning_effort"] = native.ReasoningEffort
 	}
-	if model.Reasoning && compat.ThinkingFormat == "deepseek" {
+	enabled := native.ReasoningEffort != "" && native.ReasoningEffort != "none"
+	switch {
+	case model.Reasoning && compat.ThinkingFormat == "together":
+		body["reasoning"] = map[string]bool{"enabled": enabled}
+	case model.Reasoning && compat.ThinkingFormat == "zai":
+		if enabled {
+			body["thinking"] = map[string]any{"type": "enabled", "clear_thinking": false}
+		} else {
+			body["thinking"] = map[string]string{"type": "disabled"}
+		}
+	case model.Reasoning && compat.ThinkingFormat == "deepseek":
 		mode := "enabled"
-		if native.ReasoningEffort == "" || native.ReasoningEffort == "none" {
+		if !enabled {
 			mode = "disabled"
 			delete(body, "reasoning_effort")
 		}
@@ -191,6 +202,9 @@ func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Comp
 			tools = append(tools, map[string]any{"type": "function", "function": fn})
 		}
 		body["tools"] = tools
+		if compat.ThinkingFormat == "zai" {
+			body["tool_stream"] = true
+		}
 	}
 	return json.Marshal(body)
 }

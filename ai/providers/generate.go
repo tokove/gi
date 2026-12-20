@@ -41,13 +41,20 @@ func main() {
 	defer gz.Close()
 	archive := tar.NewReader(gz)
 	wanted := map[string][]string{
-		"mistral":    {"mistral-conversations"},
-		"openai":     {"openai-responses"},
-		"anthropic":  {"anthropic-messages"},
-		"google":     {"google-generative-ai"},
-		"xai":        {"openai-responses"},
-		"groq":       {"openai-completions"},
-		"openrouter": {"anthropic-messages", "openai-completions"},
+		"cerebras":    {"openai-completions"},
+		"huggingface": {"openai-completions"},
+		"meta":        {"openai-responses"},
+		"minimax":     {"anthropic-messages"},
+		"nvidia":      {"openai-completions"},
+		"together":    {"openai-completions"},
+		"zai":         {"openai-completions"},
+		"mistral":     {"mistral-conversations"},
+		"openai":      {"openai-responses"},
+		"anthropic":   {"anthropic-messages"},
+		"google":      {"google-generative-ai"},
+		"xai":         {"openai-responses"},
+		"groq":        {"openai-completions"},
+		"openrouter":  {"anthropic-messages", "openai-completions"},
 	}
 	for {
 		h, err := archive.Next()
@@ -77,7 +84,7 @@ func main() {
 				if compat, ok := m["compat"].(map[string]any); ok {
 					for k := range compat {
 						switch k {
-						case "forceAdaptiveThinking", "supportsTemperature", "supportsLongCacheRetention":
+						case "forceAdaptiveThinking", "supportsTemperature", "supportsLongCacheRetention", "supportsReasoningEffort":
 						default:
 							delete(compat, k)
 						}

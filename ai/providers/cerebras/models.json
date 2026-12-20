@@ -1,0 +1,4 @@
+[
+	{"api":"openai-completions","contextWindow":131072,"cost":{"cacheRead":0.35,"cacheWrite":0,"input":0.35,"output":0.75},"id":"gpt-oss-120b","input":["text"],"maxTokens":40960,"name":"GPT OSS 120B","provider":"cerebras","reasoning":true,"thinkingLevelMap":{"high":"high","low":"low","max":null,"medium":"medium","minimal":null,"off":null,"xhigh":null}},
+	{"api":"openai-completions","contextWindow":131072,"cost":{"cacheRead":0.99,"cacheWrite":0,"input":0.99,"output":1.49},"id":"qwen-3.8-27b","input":["text","image"],"maxTokens":40960,"name":"Qwen3.8 27B","provider":"cerebras","reasoning":true,"thinkingLevelMap":{"high":"high","low":"low","max":null,"medium":"medium","minimal":null,"off":"none","xhigh":null}}
+]

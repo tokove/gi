@@ -20,6 +20,7 @@ type Model struct {
 	Reasoning                 bool
 	AdaptiveThinking          bool
 	DisableTemperature        bool
+	DisableReasoningEffort    bool
 	DisableLongCacheRetention bool
 	Input                     []string
 	Cost                      ModelCost
