@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/tokove/gi/agent-core/compaction"
@@ -146,48 +145,6 @@ func (s *AgentSession) recordBranchLevel() {
 		m.mu.Unlock()
 		s.pendingLevel = false
 	}
-}
-
-// NavigateTree changes the active transcript of an idle session, keeping
-// live model, reasoning, instructions and tools. A user target selects its
-// parent and returns the original text for editing. Other targets select
-// the entry itself. Pending input must be handled before switching branches.
-func (s *AgentSession) NavigateTree(id string) (string, error) {
-	if !s.mu.TryLock() {
-		return "", ErrBusy
-	}
-	defer s.mu.Unlock()
-	if s.closed {
-		return "", ErrSessionClosed
-	}
-	a, m := s.agent, s.manager
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.done != nil || len(a.steering.messages) != 0 || len(a.followUp.messages) != 0 {
-		return "", ErrBusy
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	i := m.index(id)
-	if i < 0 {
-		return "", errors.New("agent: unknown session entry")
-	}
-	e := m.entries[i]
-	var text strings.Builder
-	if user, ok := e.Message.(ai.UserMessage); ok {
-		id = e.ParentID
-		for _, block := range user.Content {
-			if t, ok := block.(ai.TextContent); ok {
-				text.WriteString(t.Text)
-			}
-		}
-	}
-	m.leafID = id
-	p := m.project(id)
-	s.pendingLevel = p.ThinkingLevel != a.state.ThinkingLevel
-	a.state.Messages = p.Messages
-	a.state.Err = nil
-	return text.String(), nil
 }
 
 // SessionManager returns the history, including entries no longer in context.

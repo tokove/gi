@@ -60,7 +60,7 @@ func (m *SessionManager) project(leaf string) SessionProjection {
 	}
 	if latest >= 0 {
 		summary := m.entries[latest]
-		p.add(summary, summaryMessage(summary, "Summary of earlier conversation:\n"), -1)
+		p.add(summary, projectMessage(summary, nil), -1)
 		first := m.index(summary.FirstKeptEntryID)
 		for len(path) > 0 && path[0] < first {
 			path = path[1:]
@@ -71,14 +71,11 @@ func (m *SessionManager) project(leaf string) SessionProjection {
 			continue
 		}
 		e := m.entries[i]
-		message := e.Message
-		if e.Type == SessionBranchSummary {
-			message = summaryMessage(e, "Summary of previous branch:\n")
+		if e.Type == SessionCompaction {
+			p.add(e, nil, i)
+			continue
 		}
-		if replacement, ok := edits[e.ID]; ok {
-			message = replaceContent(message, replacement)
-		}
-		p.add(e, message, i)
+		p.add(e, projectMessage(e, edits), i)
 	}
 	// The summary is displayed first, but was created after retained messages.
 	// Ignore totals reported before the last edit or compaction.
@@ -99,6 +96,21 @@ func (p *SessionProjection) add(e SessionEntry, message ai.Message, index int) {
 		p.indexes = append(p.indexes, index)
 	}
 	p.Entries = append(p.Entries, entry)
+}
+
+// projectMessage also serves branch summaries, where all compaction
+// checkpoints on the discarded path are relevant in chronological order.
+func projectMessage(e SessionEntry, edits map[string][]ai.Content) ai.Message {
+	switch e.Type {
+	case SessionBranchSummary:
+		return summaryMessage(e, "Summary of previous branch:\n")
+	case SessionCompaction:
+		return summaryMessage(e, "Summary of earlier conversation:\n")
+	}
+	if replacement, ok := edits[e.ID]; ok {
+		return replaceContent(e.Message, replacement)
+	}
+	return e.Message
 }
 
 func summaryMessage(e SessionEntry, prefix string) ai.UserMessage {

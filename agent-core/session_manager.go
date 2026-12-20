@@ -255,9 +255,13 @@ func (m *SessionManager) BranchWithSummary(parentID, summary string) (string, er
 	if strings.TrimSpace(summary) == "" {
 		return "", errors.New("agent: empty branch summary")
 	}
+	return m.branchWithSummary(parentID, compaction.Result{Summary: summary}), nil
+}
+
+func (m *SessionManager) branchWithSummary(parentID string, result compaction.Result) string {
 	from := m.leafID
 	m.leafID = parentID
-	return m.append(SessionEntry{Type: SessionBranchSummary, FromID: from, Summary: summary}), nil
+	return m.append(SessionEntry{Type: SessionBranchSummary, FromID: from, Summary: result.Summary, Usage: result.Usage, Details: result.Details})
 }
 
 // AppendContextEdit changes the model-facing content of a message on the
