@@ -10,6 +10,9 @@ import (
 )
 
 func TestTranscript(t *testing.T) {
+	if ai.User("hello").Timestamp <= 0 {
+		t.Fatal("user timestamp missing")
+	}
 	reply := ai.AssistantMessage{Content: []ai.Content{
 		ai.ThinkingContent{Thinking: "private"},
 		ai.TextContent{Text: "Hello"},

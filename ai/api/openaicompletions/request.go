@@ -25,6 +25,10 @@ func (e *HTTPError) Error() string {
 // Options are protocol-specific settings for ai.StreamOptions.ProtocolOptions.
 type Options struct {
 	ReasoningEffort string
+	// ToolChoice supports auto, none, or required. Set ToolName instead to
+	// request a specific function from the current tool list.
+	ToolChoice string
+	ToolName   string
 }
 
 // Compat captures endpoint differences without looking up a vendor by name.
@@ -84,7 +88,14 @@ func (compat Compat) API(baseURL string) ai.ProviderStreams {
 				effort = string(level)
 			}
 		}
-		resolved.ProtocolOptions = Options{ReasoningEffort: effort}
+		switch opts.ToolChoice {
+		case "", ai.ToolChoiceAuto, ai.ToolChoiceNone:
+		default:
+			return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+				yield(ai.ErrorEvent(ai.AssistantMessage{Model: model.ID, Provider: model.Provider, API: model.API}, errors.New("chat completions: invalid portable tool choice")))
+			})
+		}
+		resolved.ProtocolOptions = Options{ReasoningEffort: effort, ToolChoice: string(opts.ToolChoice)}
 		return raw(ctx, model, input, resolved)
 	}
 	return ai.ProviderStreams{Stream: raw, StreamSimple: simple}
@@ -161,6 +172,26 @@ func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Comp
 		if !ok {
 			return nil, errors.New("chat completions: expected openaicompletions.Options")
 		}
+	}
+	switch native.ToolChoice {
+	case "":
+		if native.ToolName != "" {
+			found := slices.ContainsFunc(input.Tools, func(t ai.Tool) bool { return t.Name == native.ToolName })
+			if !found {
+				return nil, fmt.Errorf("chat completions: unknown tool %q", native.ToolName)
+			}
+			body["tool_choice"] = map[string]any{"type": "function", "function": map[string]string{"name": native.ToolName}}
+		}
+	case "auto", "none", "required":
+		if native.ToolName != "" {
+			return nil, errors.New("chat completions: choose a policy or a named tool")
+		}
+		if native.ToolChoice == "required" && len(input.Tools) == 0 {
+			return nil, errors.New("chat completions: required tool choice needs tools")
+		}
+		body["tool_choice"] = native.ToolChoice
+	default:
+		return nil, errors.New("chat completions: invalid tool choice")
 	}
 	if native.ReasoningEffort != "" {
 		body["reasoning_effort"] = native.ReasoningEffort

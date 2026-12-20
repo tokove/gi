@@ -22,6 +22,10 @@ Custom providers bind both functions in `ai.ProviderStreams` for each API. Use `
 
 For streaming updates read `event.Partial` as a read-only snapshot. Use only final tool calls for execution. Check `ai.ValidateToolCall(input.Tools, call)` and authorize the operation in the host before invoking a tool.
 
+Message timestamps use Unix milliseconds. Set timestamps on host-created messages. `ai.User` and model streams populate them automatically. `ToolResultMessage.Details` stays with the host.
+
+Set `SimpleStreamOptions.ToolChoice` to `ai.ToolChoiceAuto` or `ai.ToolChoiceNone`. Chat Completions also accepts native `openaicompletions.Options{ToolChoice: "required"}` or `openaicompletions.Options{ToolName: "lookup"}` on endpoints that support them.
+
 ### Usage and errors
 
 `message.Usage.Cost` estimates USD from catalog prices per million tokens. DeepSeek uses the [published peak rates](https://api-docs.deepseek.com/quick_start/pricing/) and excludes off-peak discounts. A zero estimate can mean pricing is unavailable. Use your provider's statement for billing.

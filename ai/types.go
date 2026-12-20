@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Model identifies a catalog entry. Provider and API select the service and
@@ -34,7 +35,8 @@ type Context struct {
 }
 
 // Message is one turn of the transcript, represented by a value of one of
-// the four message types below.
+// the four message types below. Timestamps are Unix milliseconds. Zero
+// means unknown for messages supplied by the host.
 type Message interface {
 	Role() string
 }
@@ -64,10 +66,17 @@ func (ThinkingContent) content() {}
 func (ImageContent) content()    {}
 func (ToolCall) content()        {}
 
-type SystemMessage struct{ Text string }
-type UserMessage struct{ Content []Content }
+type SystemMessage struct {
+	Text      string
+	Timestamp int64
+}
+type UserMessage struct {
+	Content   []Content
+	Timestamp int64
+}
 
 type AssistantMessage struct {
+	Timestamp                 int64
 	Content                   []Content
 	API, Provider, Model      string
 	ResponseID, ResponseModel string
@@ -76,6 +85,10 @@ type AssistantMessage struct {
 }
 
 type ToolResultMessage struct {
+	Timestamp int64
+	// Details carries JSON-compatible data for the host only. The caller
+	// owns it and must not mutate it while the message is in use.
+	Details              any
 	ToolCallID, ToolName string
 	Content              []Content
 	IsError              bool
@@ -88,7 +101,7 @@ func (ToolResultMessage) Role() string { return "toolResult" }
 
 // User constructs a single text message.
 func User(text string) UserMessage {
-	return UserMessage{Content: []Content{TextContent{Text: text}}}
+	return UserMessage{Timestamp: time.Now().UnixMilli(), Content: []Content{TextContent{Text: text}}}
 }
 
 // Text returns only the visible response, excluding reasoning and tool calls.
@@ -160,12 +173,22 @@ const (
 	ThinkingMax     ThinkingLevel = "max"
 )
 
+// ToolChoice is the portable tool selection policy. The zero value leaves
+// the decision to the protocol. It does not grant execution permission.
+type ToolChoice string
+
+const (
+	ToolChoiceAuto ToolChoice = "auto"
+	ToolChoiceNone ToolChoice = "none"
+)
+
 // SimpleStreamOptions accepts a normalized reasoning level. Reasoning takes
 // precedence over the optional boolean. ProtocolOptions belongs to Stream.
 type SimpleStreamOptions struct {
 	StreamOptions
-	Thinking  *bool
-	Reasoning ThinkingLevel
+	Thinking   *bool
+	Reasoning  ThinkingLevel
+	ToolChoice ToolChoice
 }
 
 type EventType string
@@ -229,7 +252,8 @@ func NewEventStream(produce iter.Seq[AssistantMessageEvent]) AssistantMessageEve
 		started = true
 		mu.Unlock()
 
-		var partial AssistantMessage
+		startedAt := time.Now().UnixMilli()
+		partial := AssistantMessage{Timestamp: startedAt}
 		// Publish before calling yield: Result is valid inside a done/error callback.
 		publish := func(e AssistantMessageEvent) {
 			mu.Lock()
@@ -237,10 +261,18 @@ func NewEventStream(produce iter.Seq[AssistantMessageEvent]) AssistantMessageEve
 			mu.Unlock()
 		}
 		produce(func(e AssistantMessageEvent) bool {
+			if e.Type == EventStart || e.Type == EventDone || e.Type == EventError {
+				if e.Message.Timestamp == 0 {
+					e.Message.Timestamp = startedAt
+				}
+			}
 			if e.Type == EventDone || e.Type == EventError {
 				publish(e)
 				yield(e)
 				return false
+			}
+			if e.Partial.Timestamp == 0 {
+				e.Partial.Timestamp = startedAt
 			}
 			partial = e.Partial
 			if !yield(e) {

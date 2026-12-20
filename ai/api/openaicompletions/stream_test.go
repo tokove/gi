@@ -91,6 +91,14 @@ data: [DONE]
 	if !reflect.DeepEqual(events, want) {
 		t.Fatal(events)
 	}
+	if reply.Timestamp <= 0 {
+		t.Fatal("missing timestamp")
+	}
+	for _, snapshot := range snapshots[:len(snapshots)-1] {
+		if snapshot.Timestamp != reply.Timestamp {
+			t.Fatalf("timestamp changed: %d vs %d", snapshot.Timestamp, reply.Timestamp)
+		}
+	}
 	if snapshots[4].Text() != "" || snapshots[5].Text() != "Hi" || snapshots[6].Text() != "Hi!" || snapshots[2].Content[0].(ai.ThinkingContent).Thinking != "think" {
 		t.Fatal("snapshot changed")
 	}
@@ -114,6 +122,9 @@ data: [DONE]
 func TestToolReplay(t *testing.T) {
 	stream := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(b), "local-only") || strings.Contains(string(b), "timestamp") {
+			t.Error("host metadata reached model")
+		}
 		for _, want := range []string{`"role":"assistant"`, `"reasoning_content":"plan"`, `"tool_calls":[`, `"role":"tool"`, `"tool_call_id":"abc"`, `"content":"result"`} {
 			if !strings.Contains(string(b), want) {
 				t.Errorf("missing %s", want)
@@ -128,7 +139,7 @@ data: [DONE]
 	in := ai.Context{Messages: []ai.Message{
 		ai.User("question"),
 		ai.AssistantMessage{Model: "chat", Provider: "test", Content: []ai.Content{ai.ThinkingContent{Thinking: "plan"}, ai.ToolCall{ID: "abc", Name: "test", Arguments: json.RawMessage("{}")}}},
-		ai.ToolResultMessage{ToolCallID: "abc", Content: []ai.Content{ai.TextContent{Text: "result"}}},
+		ai.ToolResultMessage{ToolCallID: "abc", Timestamp: 123, Details: map[string]any{"local-only": true}, Content: []ai.Content{ai.TextContent{Text: "result"}}},
 	}}
 	msg, err := stream(context.Background(), testModel, in, ai.SimpleStreamOptions{}).Result()
 	if err != nil || msg.Text() != "done" {
@@ -288,5 +299,60 @@ data: [DONE]
 	}
 	if u.Cost.Input != 10e-6 || u.Cost.Output != 20e-6 || u.Cost.CacheRead != 1e-6 || u.Cost.CacheWrite != 9e-6 || u.Cost.Total < 39.999e-6 || u.Cost.Total > 40.001e-6 {
 		t.Fatal(u.Cost)
+	}
+}
+
+func TestToolChoice(t *testing.T) {
+	bodies := make(chan json.RawMessage, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Choice json.RawMessage `json:"tool_choice"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		bodies <- body.Choice
+		io.WriteString(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`)
+	}))
+	defer server.Close()
+	api := openaicompletions.API(server.URL)
+	in := ai.Context{Tools: []ai.Tool{{Name: "lookup", Parameters: json.RawMessage("{}")}}}
+	ctx := context.Background()
+	for _, choice := range []ai.ToolChoice{"", ai.ToolChoiceAuto, ai.ToolChoiceNone} {
+		_, err := api.StreamSimple(ctx, testModel, in, ai.SimpleStreamOptions{ToolChoice: choice}).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := <-bodies
+		if choice == "" && got != nil || choice != "" && string(got) != fmt.Sprintf("%q", choice) {
+			t.Fatalf("got %s for %q", got, choice)
+		}
+	}
+	for _, tc := range []struct {
+		opts openaicompletions.Options
+		want string
+	}{
+		{openaicompletions.Options{ToolChoice: "required"}, `"required"`},
+		{openaicompletions.Options{ToolName: "lookup"}, `{"function":{"name":"lookup"},"type":"function"}`},
+	} {
+		_, err := api.Stream(ctx, testModel, in, ai.StreamOptions{ProtocolOptions: tc.opts}).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := <-bodies; string(got) != tc.want {
+			t.Fatalf("got %s, want %s", got, tc.want)
+		}
+	}
+	for _, opts := range []openaicompletions.Options{{ToolName: "missing"}, {ToolName: "lookup", ToolChoice: "auto"}, {ToolChoice: "invalid"}} {
+		if _, err := api.Stream(ctx, testModel, in, ai.StreamOptions{ProtocolOptions: opts}).Result(); err == nil {
+			t.Error("invalid choice accepted")
+		}
+	}
+	if _, err := api.StreamSimple(ctx, testModel, in, ai.SimpleStreamOptions{ToolChoice: "required"}).Result(); err == nil || len(bodies) > 0 {
+		t.Error("sent invalid request")
 	}
 }
