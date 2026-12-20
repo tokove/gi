@@ -1,0 +1,35 @@
+package ai_test
+
+import (
+	"github.com/tokove/gi/ai"
+	"testing"
+)
+
+func TestTransformMessages(t *testing.T) {
+	from := ai.AssistantMessage{Model: "one", API: "api", Provider: "p", Content: []ai.Content{
+		ai.ThinkingContent{ThinkingSignature: "secret"}, ai.TextContent{Text: "answer", TextSignature: "signature"},
+		ai.ToolCall{ID: "a", ThoughtSignature: "secret"}, ai.ToolCall{ID: "b"},
+	}}
+	input := []ai.Message{from, ai.SystemMessage{Text: "next"}, ai.ToolResultMessage{ToolCallID: "b"}, ai.UserMessage{Content: []ai.Content{ai.ImageContent{}, ai.ImageContent{}}}, ai.AssistantMessage{StopReason: ai.Aborted}}
+	out := ai.TransformMessages(input, ai.Model{ID: "two"}, func(id string) string { return "_" + id })
+	if len(out) != 5 {
+		t.Fatal(out)
+	}
+	blocks := out[0].(ai.AssistantMessage).Content
+	if len(blocks) != 3 || blocks[0].(ai.TextContent).TextSignature != "" || blocks[1].(ai.ToolCall).ThoughtSignature != "" {
+		t.Fatal(blocks)
+	}
+	if out[1].(ai.ToolResultMessage).ToolCallID != "_b" || out[2].(ai.ToolResultMessage).ToolCallID != "_a" || !out[2].(ai.ToolResultMessage).IsError || out[3].Role() != "system" || len(out[4].(ai.UserMessage).Content) != 1 {
+		t.Fatal(out)
+	}
+	same := ai.TransformMessages(input, ai.Model{ID: "one", API: "api", Provider: "p"}, nil)
+	if same[0].(ai.AssistantMessage).Content[0].(ai.ThinkingContent).ThinkingSignature != "secret" || from.Content[2].(ai.ToolCall).ID != "a" {
+		t.Fatal("modified history")
+	}
+}
+func TestCostTier(t *testing.T) {
+	m := ai.Model{CostTiers: []ai.CostTier{{InputTokensAbove: 100, ModelCost: ai.ModelCost{Output: 2}}}}
+	if ai.CalculateCost(m, ai.Usage{Input: 95, CacheRead: 6, Output: 1000000}).Total != 2 {
+		t.Fatal("wrong rate")
+	}
+}

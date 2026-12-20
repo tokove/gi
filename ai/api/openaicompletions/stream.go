@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tokove/gi/ai"
+	"github.com/tokove/gi/ai/internal/wire"
 )
 
 var errStopped = errors.New("consumer stopped")
@@ -128,7 +129,7 @@ func (s *responseStream) read(r io.Reader) error {
 			return errors.New("chat completions: invalid stream JSON")
 		}
 		if c.Error != nil {
-			if overflowResponse(s.model.Provider, *c.Error) {
+			if wire.OverflowResponse(s.model.Provider, *c.Error) {
 				return ai.ErrContextOverflow
 			}
 			return errors.New("chat completions: upstream stream error")

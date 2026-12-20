@@ -34,6 +34,7 @@ func NewModels() *Models { return &Models{} }
 
 func cloneModel(m Model) Model {
 	m.Input = slices.Clone(m.Input)
+	m.CostTiers = slices.Clone(m.CostTiers)
 	m.ThinkingLevelMap = maps.Clone(m.ThinkingLevelMap)
 	m.Headers = m.Headers.Clone()
 	return m
@@ -216,6 +217,15 @@ func (p Provider) options(ctx context.Context, model Model, opts StreamOptions) 
 		temp := *p.Defaults.Temperature
 		opts.Temperature = &temp
 	}
+	if opts.CacheRetention == "" {
+		opts.CacheRetention = p.Defaults.CacheRetention
+	}
+	if opts.SessionID == "" {
+		opts.SessionID = p.Defaults.SessionID
+	}
+	if opts.MaxRetryDelay == 0 {
+		opts.MaxRetryDelay = p.Defaults.MaxRetryDelay
+	}
 	if opts.MaxTokens == 0 {
 		opts.MaxTokens = p.Defaults.MaxTokens
 	}
@@ -305,6 +315,13 @@ func (ms *Models) CompleteSimple(ctx context.Context, model Model, input Context
 // of output and must not be billed a second time.
 func CalculateCost(model Model, usage Usage) UsageCost {
 	rates := model.Cost
+	threshold := -1
+	for _, tier := range model.CostTiers {
+		if usage.Input+usage.CacheRead+usage.CacheWrite > tier.InputTokensAbove && tier.InputTokensAbove > threshold {
+			threshold = tier.InputTokensAbove
+			rates = tier.ModelCost
+		}
+	}
 	c := UsageCost{
 		Input:      float64(usage.Input) * rates.Input / 1e6,
 		Output:     float64(usage.Output) * rates.Output / 1e6,

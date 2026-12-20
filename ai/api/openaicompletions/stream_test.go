@@ -138,7 +138,7 @@ data: [DONE]
 	})
 	in := ai.Context{Messages: []ai.Message{
 		ai.User("question"),
-		ai.AssistantMessage{Model: "chat", Provider: "test", Content: []ai.Content{ai.ThinkingContent{Thinking: "plan"}, ai.ToolCall{ID: "abc", Name: "test", Arguments: json.RawMessage("{}")}}},
+		ai.AssistantMessage{Model: "chat", Provider: "test", API: testModel.API, Content: []ai.Content{ai.ThinkingContent{Thinking: "plan"}, ai.ToolCall{ID: "abc", Name: "test", Arguments: json.RawMessage("{}")}}},
 		ai.ToolResultMessage{ToolCallID: "abc", Timestamp: 123, Details: map[string]any{"local-only": true}, Content: []ai.Content{ai.TextContent{Text: "result"}}},
 	}}
 	msg, err := stream(context.Background(), testModel, in, ai.SimpleStreamOptions{}).Result()

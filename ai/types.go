@@ -20,6 +20,7 @@ type Model struct {
 	Reasoning               bool
 	Input                   []string
 	Cost                    ModelCost
+	CostTiers               []CostTier
 	// ThinkingLevelMap translates normalized levels to protocol effort names.
 	ThinkingLevelMap         map[ThinkingLevel]string
 	Headers                  http.Header
@@ -46,8 +47,11 @@ type Content interface {
 	content()
 }
 
-type TextContent struct{ Text string }
-type ThinkingContent struct{ Thinking string }
+type TextContent struct{ Text, TextSignature string }
+type ThinkingContent struct {
+	Thinking, ThinkingSignature string
+	Redacted                    bool
+}
 
 // ImageContent carries base64-encoded image data without a URL prefix.
 type ImageContent struct{ Data, MIMEType string }
@@ -55,8 +59,9 @@ type ImageContent struct{ Data, MIMEType string }
 // ToolCall preserves the original JSON, including large integers. The caller
 // must validate arguments against the tool schema before executing the tool.
 type ToolCall struct {
-	ID, Name  string
-	Arguments json.RawMessage
+	ID, Name         string
+	Arguments        json.RawMessage
+	ThoughtSignature string
 	// ArgumentsError marks malformed input. Never execute a call with this field set.
 	ArgumentsError string
 }
@@ -129,6 +134,12 @@ type ModelCost struct {
 	Input, Output, CacheRead, CacheWrite float64
 }
 
+// CostTier overrides rates when the input exceeds InputTokensAbove.
+type CostTier struct {
+	InputTokensAbove int
+	ModelCost
+}
+
 // UsageCost holds estimated USD amounts. An unpriced model has zero estimates.
 type UsageCost struct {
 	Input, Output, CacheRead, CacheWrite, Total float64
@@ -154,14 +165,29 @@ const (
 // StreamOptions overrides provider defaults for one call. A nil Temperature
 // leaves sampling to the service. Do not log options containing credentials.
 type StreamOptions struct {
-	APIKey      string
-	MaxTokens   int
-	Temperature *float64
-	HTTPClient  *http.Client
-	Headers     http.Header
+	// MaxRetries opts into retries of transient HTTP status codes before
+	// streaming begins. Zero disables retries. MaxRetryDelay defaults to 60s.
+	MaxRetries     int
+	MaxRetryDelay  time.Duration
+	SessionID      string
+	CacheRetention CacheRetention
+	APIKey         string
+	MaxTokens      int
+	Temperature    *float64
+	HTTPClient     *http.Client
+	Headers        http.Header
 	// ProtocolOptions is the selected protocol's typed options value for Stream.
 	ProtocolOptions any
 }
+
+// CacheRetention selects provider prompt caching when available.
+type CacheRetention string
+
+const (
+	CacheNone  CacheRetention = "none"
+	CacheShort CacheRetention = "short"
+	CacheLong  CacheRetention = "long"
+)
 
 // ThinkingLevel is a provider-neutral request for reasoning effort.
 type ThinkingLevel string
@@ -189,9 +215,10 @@ const (
 // precedence over the optional boolean. ProtocolOptions belongs to Stream.
 type SimpleStreamOptions struct {
 	StreamOptions
-	Thinking   *bool
-	Reasoning  ThinkingLevel
-	ToolChoice ToolChoice
+	Thinking        *bool
+	ThinkingBudgets map[ThinkingLevel]int
+	Reasoning       ThinkingLevel
+	ToolChoice      ToolChoice
 }
 
 type EventType string

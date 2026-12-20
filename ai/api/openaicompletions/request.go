@@ -7,21 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/tokove/gi/ai"
+	"github.com/tokove/gi/ai/internal/wire"
 )
 
 // HTTPError allows callers to distinguish a rate limit from an auth failure
 // without exposing the service's response body.
-type HTTPError struct{ StatusCode int }
-
-func (e *HTTPError) Error() string {
-	return fmt.Sprintf("chat completions: HTTP %d", e.StatusCode)
-}
+type HTTPError = wire.HTTPError
 
 // Options are protocol-specific settings for ai.StreamOptions.ProtocolOptions.
 type Options struct {
@@ -34,6 +29,7 @@ type Options struct {
 
 // Compat captures endpoint differences without looking up a vendor by name.
 type Compat struct {
+	PromptCache bool
 	// ThinkingFormat "deepseek" uses an explicit thinking switch.
 	// The zero value uses OpenAI's reasoning_effort field alone.
 	ThinkingFormat         string
@@ -107,66 +103,15 @@ func (s *responseStream) request(ctx context.Context, endpoint string, model ai.
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	response, err := wire.Post(ctx, model, endpoint, body, wire.Bearer(opts.APIKey), opts)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("Content-Type", "application/json")
-	if opts.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+opts.APIKey)
-	}
-	for key, values := range opts.Headers {
-		req.Header[http.CanonicalHeaderKey(key)] = slices.Clone(values)
-	}
-	client := opts.HTTPClient
-	if client == nil {
-		client = http.DefaultClient
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		// Error bodies can contain prompt data and authentication details.
-		statusErr := &HTTPError{StatusCode: res.StatusCode}
-		if res.StatusCode == http.StatusRequestEntityTooLarge {
-			return fmt.Errorf("%w: %w", statusErr, ai.ErrContextOverflow)
-		}
-		if res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests {
-			data, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
-			if overflowResponse(model.Provider, data) {
-				return fmt.Errorf("%w: %w", statusErr, ai.ErrContextOverflow)
-			}
-		}
-		return statusErr
-	}
+	defer response.Close()
 	if !s.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: s.msg, Partial: s.msg}) {
 		return errStopped
 	}
-	return s.read(res.Body)
-}
-
-// Inspect only the error envelope. Never retain or return the provider body.
-func overflowResponse(provider string, data []byte) bool {
-	var envelope struct {
-		Error json.RawMessage `json:"error"`
-	}
-	if json.Unmarshal(data, &envelope) == nil && len(envelope.Error) > 0 {
-		data = envelope.Error
-	}
-	var fields struct {
-		Code          json.RawMessage
-		Type, Message string
-	}
-	var diagnostic string
-	if json.Unmarshal(data, &fields) == nil {
-		diagnostic = strings.TrimSpace(fields.Message + " " + fields.Type + " " + string(fields.Code))
-	} else if json.Unmarshal(data, &diagnostic) != nil {
-		diagnostic = string(data)
-	}
-	return ai.IsContextOverflow(ai.AssistantMessage{Provider: provider, StopReason: ai.Error, ErrorMessage: diagnostic}, 0)
+	return s.read(response)
 }
 
 func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Compat) ([]byte, error) {
@@ -174,7 +119,7 @@ func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Comp
 	if input.SystemPrompt != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": input.SystemPrompt})
 	}
-	for i, m := range input.Messages {
+	for i, m := range ai.TransformMessages(input.Messages, model, nil) {
 		msg, err := encodeMessage(m, model, compat)
 		if err != nil {
 			return nil, fmt.Errorf("message %d: %w", i, err)
@@ -186,6 +131,12 @@ func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Comp
 	}
 	if !compat.DisableStreamUsage {
 		body["stream_options"] = map[string]bool{"include_usage": true}
+	}
+	if opts.CacheRetention != ai.CacheNone && opts.SessionID != "" && compat.PromptCache {
+		body["prompt_cache_key"] = opts.SessionID
+		if opts.CacheRetention == ai.CacheLong {
+			body["prompt_cache_retention"] = "24h"
+		}
 	}
 	if opts.Temperature != nil {
 		body["temperature"] = *opts.Temperature

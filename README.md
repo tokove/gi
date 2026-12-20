@@ -34,7 +34,7 @@ Set `SimpleStreamOptions.ToolChoice` to `ai.ToolChoiceAuto` or `ai.ToolChoiceNon
 
 Use `ai.IsContextOverflow(message, model.ContextWindow)` to check for explicit errors and silent truncation. A zero window disables token-based checks. Chat Completions also exposes explicit overflow through `errors.Is(err, ai.ErrContextOverflow)`. The caller decides whether to compact history.
 
-Use `errors.As` with `*openaicompletions.HTTPError` for HTTP status codes. The SDK omits the response body from errors and never retries a model call automatically.
+Use `errors.As` with `*openaicompletions.HTTPError` for HTTP status codes. The SDK omits the response body from errors and retries only when `MaxRetries` is positive, on transient HTTP status codes before any stream data. `MaxRetryDelay` limits the wait. Connection errors and interrupted streams are never replayed.
 
 ## Verify locally
 

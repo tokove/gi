@@ -1,7 +1,7 @@
 # gi
 
 gi is a lightweight, composable Go SDK for running agents inside a host application.
-Use [Pi](https://github.com/earendil-works/pi) as the design baseline. Port only the features gi needs from Pi. Follow Pi's concepts, names, and behavior, adapting them to idiomatic Go.
+Use [Pi](https://github.com/earendil-works/pi) as the design baseline. Aim for complete SDK coverage of Pi AI and Pi Agent Core. Track outstanding gaps against upstream sources as the port progresses. Follow Pi's concepts, names, and behavior, adapting them to idiomatic Go.
 Before proposing or adding a feature or abstraction, verify its counterpart in Pi's source. If none exists, leave it out.
 Review the whole proposal before presenting it. Check each package's purpose, dependency direction, and consistency with prior decisions. Call out deliberate differences from Pi and anything still unverified.
 Keep design work separate from implementation. Leave source files and directories unchanged during design reviews.
