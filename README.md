@@ -125,6 +125,14 @@ Expose only trusted tools. Arguments are validated against the tool schema befor
 
 Automatic compaction can issue an extra model request. The defaults reserve 16,384 tokens and aim to retain the most recent 20,000 tokens. Supply `Compaction: &compaction.Settings{Enabled: false}` to disable automatic summaries, or set `Summarize` to a host callback. `session.Compact(ctx)` explicitly requests compaction. Original entries remain available through `history.Entries()`. The active transcript uses the newest summary and retained messages with tool calls and results kept together.
 
+### Local tools
+
+Pass `tools.ReadOnly(cwd)` (read, grep, find, ls), `tools.Coding(cwd)` (read, bash, edit, write), or individual tools such as `tools.PowerShell(cwd)` in `agent.Context.Tools`. Import `github.com/tokove/gi/agent-core/tools`. No tool is enabled automatically.
+
+The working directory is a path base, not a sandbox. Absolute paths, parent paths and symlinks can reach other files. Shell commands inherit host privileges and environment. Authorize calls with `BeforeToolCall`, isolate untrusted work outside the SDK and coordinate writers across agents. On Unix cancellation signals the shell process group. Elsewhere it stops the direct child.
+
+Search uses Go regexes and glob patterns with common directory ignore rules. Exact edit batches reject ambiguous and overlapping matches before writing. Shell output keeps only the bounded tail in memory. Pi's fuzzy edits, image resizing, full shell output files and exact fd/rg behavior remain outside this implementation.
+
 ## Verify locally
 
 Run these commands from both `ai/` and `agent-core/`. The normal suite uses fakes and local HTTP servers.

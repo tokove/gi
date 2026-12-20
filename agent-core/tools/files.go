@@ -1,0 +1,205 @@
+package tools
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/tokove/gi/agent-core"
+	"github.com/tokove/gi/ai"
+)
+
+// Read reads text by 1-based line number or returns an image attachment.
+func Read(cwd string) agent.Tool {
+	return local("read", "Read text or an image. Text starts at offset (1-based) and is limited to 2000 lines or 50 KiB.", `{
+		"type":"object","required":["path"],"properties":{
+		"path":{"type":"string","minLength":1},
+		"offset":{"type":"integer","minimum":1,"maximum":2147483647},
+		"limit":{"type":"integer","minimum":1,"maximum":2147483647}}}`,
+		func(ctx context.Context, args map[string]any, _ func(agent.ToolResult)) (agent.ToolResult, error) {
+			path := resolve(cwd, args)
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				return failure("Expected a regular file."), nil
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				return failure("Cannot open file."), nil
+			}
+			defer file.Close()
+			reader := bufio.NewReader(file)
+			head, _ := reader.Peek(512)
+			mime := http.DetectContentType(head)
+			switch mime {
+			case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp":
+				data, err := io.ReadAll(reader)
+				if err != nil {
+					return agent.ToolResult{}, err
+				}
+				r := result("Read image file [" + mime + "]")
+				r.Content = append(r.Content, ai.ImageContent{MIMEType: mime, Data: base64.StdEncoding.EncodeToString(data)})
+				return r, ctx.Err()
+			}
+			offset, limit := number(args, "offset", 1), min(maxLines, number(args, "limit", maxLines))
+			var out strings.Builder
+			for n := 1; ; n++ {
+				if err := ctx.Err(); err != nil {
+					return agent.ToolResult{}, err
+				}
+				line, err := reader.ReadSlice('\n')
+				if err == bufio.ErrBufferFull {
+					data := bytes.Clone(line)
+					for err == bufio.ErrBufferFull {
+						if ctx.Err() != nil {
+							return agent.ToolResult{}, ctx.Err()
+						}
+						line, err = reader.ReadSlice('\n')
+						if len(data) <= maxBytes {
+							data = append(data, line...)
+						}
+					}
+					line = data
+				}
+				if err != nil && err != io.EOF {
+					return failure("Cannot read file."), nil
+				}
+				if n >= offset {
+					line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+					if n-offset >= limit || out.Len()+len(line)+min(1, n-offset) > maxBytes {
+						if n == offset {
+							return result(fmt.Sprintf("[Line %d exceeds 50 KiB.]", n)), nil
+						}
+						fmt.Fprintf(&out, "\n\n[Use offset=%d to continue.]", n)
+						break
+					}
+					if n > offset {
+						out.WriteByte('\n')
+					}
+					out.Write(line)
+				}
+				if err == io.EOF {
+					if n < offset {
+						return failure("Offset is beyond end of file."), nil
+					}
+					break
+				}
+			}
+			return result(strings.ToValidUTF8(out.String(), "\uFFFD")), nil
+		})
+}
+
+// Write creates parent directories and overwrites the requested file.
+// File mutations run sequentially within a batch. Hosts coordinate shared worktrees.
+func Write(cwd string) agent.Tool {
+	tool := local("write", "Create or overwrite a file, creating missing directories.", `{
+		"type":"object","required":["path","content"],"properties":{
+		"path":{"type":"string","minLength":1},"content":{"type":"string"}}}`,
+		func(ctx context.Context, args map[string]any, _ func(agent.ToolResult)) (agent.ToolResult, error) {
+			path := resolve(cwd, args)
+			data := []byte(args["content"].(string))
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				return failure("Cannot create parent directory."), nil
+			}
+			if err := ctx.Err(); err != nil {
+				return agent.ToolResult{}, err
+			}
+			if err := os.WriteFile(path, data, 0644); err != nil {
+				return failure("Cannot write file."), nil
+			}
+			return result(fmt.Sprintf("Successfully wrote %d bytes.", len(data))), nil
+		})
+	tool.ExecutionMode = agent.Sequential
+	return tool
+}
+
+// Edit validates all replacements against the original file before writing.
+func Edit(cwd string) agent.Tool {
+	tool := local("edit", "Replace unique, non-overlapping occurrences of oldText in the original file with newText.", `{
+		"type":"object","required":["path","edits"],"properties":{
+		"path":{"type":"string","minLength":1},"edits":{"type":"array","minItems":1,
+		"items":{"type":"object","required":["oldText","newText"],"properties":{
+		"oldText":{"type":"string","minLength":1},"newText":{"type":"string"}}}}}}`,
+		func(ctx context.Context, args map[string]any, _ func(agent.ToolResult)) (agent.ToolResult, error) {
+			path := resolve(cwd, args)
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				return failure("Expected a regular file."), nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return failure("Cannot read file to edit."), nil
+			}
+			source := strings.TrimPrefix(string(data), "\uFEFF")
+			normalize := func(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
+			original := normalize(source)
+			type change struct {
+				start, end int
+				text       string
+			}
+			var changes []change
+			for _, item := range args["edits"].([]any) {
+				if ctx.Err() != nil {
+					return agent.ToolResult{}, ctx.Err()
+				}
+				edit := item.(map[string]any)
+				old := normalize(edit["oldText"].(string))
+				start := strings.Index(original, old)
+				if start < 0 {
+					return failure("oldText was not found. Read the file and try again."), nil
+				}
+				if strings.LastIndex(original, old) != start {
+					return failure("oldText must be unique. Include more context."), nil
+				}
+				changes = append(changes, change{start, start + len(old), normalize(edit["newText"].(string))})
+			}
+			sort.Slice(changes, func(i, j int) bool { return changes[i].start < changes[j].start })
+			// Map normalized offsets back to the original, retaining untouched line endings.
+			var out strings.Builder
+			out.Write(data[:len(data)-len(source)])
+			pos, raw := 0, 0
+			advance := func(to int) {
+				for pos < to {
+					if strings.HasPrefix(source[raw:], "\r\n") {
+						raw++
+					}
+					raw++
+					pos++
+				}
+			}
+			crlf := strings.Contains(source, "\r\n")
+			for _, c := range changes {
+				if c.start < pos {
+					return failure("Overlapping edits. Merge them into one change."), nil
+				}
+				from := raw
+				advance(c.start)
+				out.WriteString(source[from:raw])
+				advance(c.end)
+				if crlf {
+					c.text = strings.ReplaceAll(c.text, "\n", "\r\n")
+				}
+				out.WriteString(c.text)
+			}
+			out.WriteString(source[raw:])
+			if out.String() == string(data) {
+				return failure("No changes made."), nil
+			}
+			if err := ctx.Err(); err != nil {
+				return agent.ToolResult{}, err
+			}
+			if err := os.WriteFile(path, []byte(out.String()), 0644); err != nil {
+				return failure("Cannot write edited file."), nil
+			}
+			return result(fmt.Sprintf("Successfully applied %d replacement(s).", len(changes))), nil
+		})
+	tool.ExecutionMode = agent.Sequential
+	return tool
+}
