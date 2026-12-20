@@ -18,6 +18,7 @@ import (
 type Model struct {
 	ID, Name, Provider, API string
 	Reasoning               bool
+	AdaptiveThinking        bool
 	Input                   []string
 	Cost                    ModelCost
 	CostTiers               []CostTier
@@ -48,6 +49,7 @@ type Content interface {
 }
 
 type TextContent struct{ Text, TextSignature string }
+
 type ThinkingContent struct {
 	Thinking, ThinkingSignature string
 	Redacted                    bool
@@ -75,6 +77,7 @@ type SystemMessage struct {
 	Text      string
 	Timestamp int64
 }
+
 type UserMessage struct {
 	Content   []Content
 	Timestamp int64

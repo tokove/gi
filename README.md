@@ -20,6 +20,8 @@ Use `models.Complete` for a single response or iterate over `models.Stream` for 
 
 Use `GetProvider(id)` or `GetProviders()` to inspect registrations. `GetModels()` lists all catalogs in registration order. `GetModels(id)` lists just one. Changes via `SetProvider`, `DeleteProvider` and `ClearProviders` take effect at the next provider lookup.
 
+The streaming adapters under `ai/api/` accept a trusted base URL. Use `openaicompletions.API` and `openairesponses.API` with the versioned root, `anthropicmessages.API` with the host root, and `googlegenerative.API` with the versioned Gemini root. Each adapter normalizes text, reasoning, tool calls and token usage. `ai.GetSupportedThinkingLevels` reports the model's allowed efforts and `ai.ClampThinkingLevel` selects a supported level for portable calls.
+
 Custom providers bind both functions in `ai.ProviderStreams` for each API. Use `models.Stream` or `models.Complete` with native protocol options, such as `ai.StreamOptions{ProtocolOptions: openaicompletions.Options{ReasoningEffort: "high"}}`. For a portable request use `models.StreamSimple` or `models.CompleteSimple` with `ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh}`.
 
 For streaming updates read `event.Partial` as a read-only snapshot. Tool arguments in partial messages are best-effort JSON previews and can lag for large inputs. Use only final tool calls for execution. Check `ai.ValidateToolCall(input.Tools, call)` and authorize the operation in the host before invoking a tool.

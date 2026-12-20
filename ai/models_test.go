@@ -237,3 +237,33 @@ func TestConcurrentProviderLifecycle(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestClampThinkingLevel(t *testing.T) {
+	model := ai.Model{
+		Reasoning: true,
+		ThinkingLevelMap: map[ai.ThinkingLevel]string{
+			ai.ThinkingOff:     "",
+			ai.ThinkingMinimal: "",
+			ai.ThinkingMedium:  "",
+			ai.ThinkingMax:     "max",
+		},
+	}
+	for requested, want := range map[ai.ThinkingLevel]ai.ThinkingLevel{
+		ai.ThinkingOff:    ai.ThinkingLow,
+		ai.ThinkingMedium: ai.ThinkingHigh,
+		ai.ThinkingXHigh:  ai.ThinkingMax,
+		ai.ThinkingHigh:   ai.ThinkingHigh,
+	} {
+		if got := ai.ClampThinkingLevel(model, requested); got != want {
+			t.Errorf("%s got %s, want %s", requested, got, want)
+		}
+	}
+	model.ThinkingLevelMap = nil
+	if got := ai.ClampThinkingLevel(model, ai.ThinkingMax); got != ai.ThinkingHigh {
+		t.Fatal(got)
+	}
+	model.Reasoning = false
+	if got := ai.ClampThinkingLevel(model, ai.ThinkingHigh); got != ai.ThinkingOff {
+		t.Fatal(got)
+	}
+}

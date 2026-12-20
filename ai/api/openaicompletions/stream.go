@@ -1,8 +1,6 @@
 package openaicompletions
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,7 +78,7 @@ func (raw chunkUsage) normalize(model ai.Model) ai.Usage {
 type pendingCall struct {
 	index    int
 	id, name string
-	args     argumentStream
+	args     wire.Arguments
 }
 
 // Tool argument fragments can be interleaved across calls. Reserve each
@@ -98,34 +96,14 @@ type responseStream struct {
 // read consumes data-only SSE. A missing terminal marker is a transport
 // failure, even if the connection closed cleanly.
 func (s *responseStream) read(r io.Reader) error {
-	const maxEvent = 8 << 20
-	scan := bufio.NewScanner(r)
-	scan.Buffer(make([]byte, 4096), maxEvent)
-	var data strings.Builder
-	for scan.Scan() {
-		line := scan.Text()
-		if line != "" {
-			if value, ok := strings.CutPrefix(line, "data:"); ok {
-				if data.Len() > 0 {
-					data.WriteByte('\n')
-				}
-				data.WriteString(strings.TrimPrefix(value, " "))
-				if data.Len() > maxEvent {
-					return errors.New("chat completions: SSE event too large")
-				}
-			}
-			continue
-		}
-		if data.Len() == 0 {
-			continue
-		}
-		payload := strings.TrimSpace(data.String())
-		data.Reset()
-		if payload == "[DONE]" {
-			return s.finish()
+	done := false
+	err := wire.ReadSSE(r, func(payload []byte) error {
+		if strings.TrimSpace(string(payload)) == "[DONE]" {
+			done = true
+			return io.EOF
 		}
 		var c chunk
-		if err := json.Unmarshal([]byte(payload), &c); err != nil {
+		if err := json.Unmarshal(payload, &c); err != nil {
 			return errors.New("chat completions: invalid stream JSON")
 		}
 		if c.Error != nil {
@@ -134,14 +112,15 @@ func (s *responseStream) read(r io.Reader) error {
 			}
 			return errors.New("chat completions: upstream stream error")
 		}
-		if err := s.accept(c); err != nil {
-			return err
-		}
-	}
-	if err := scan.Err(); err != nil {
+		return s.accept(c)
+	})
+	if err != nil {
 		return err
 	}
-	return io.ErrUnexpectedEOF
+	if !done {
+		return io.ErrUnexpectedEOF
+	}
+	return s.finish()
 }
 
 func (s *responseStream) accept(c chunk) error {
@@ -275,7 +254,7 @@ func (s *responseStream) appendCall(d toolDelta) error {
 		c.id = d.ID
 	}
 	c.name += d.Function.Name
-	args := c.args.append(d.Function.Arguments)
+	args := c.args.Append(d.Function.Arguments)
 	s.msg.Content[c.index] = ai.ToolCall{ID: c.id, Name: c.name, Arguments: args}
 	if d.Function.Arguments == "" {
 		return nil
@@ -297,15 +276,7 @@ func (s *responseStream) finish() error {
 		if c.id == "" || c.name == "" {
 			return fmt.Errorf("chat completions: incomplete tool call at index %d", c.index)
 		}
-		block := ai.ToolCall{ID: c.id, Name: c.name, Arguments: json.RawMessage("{}")}
-		if args := json.RawMessage(c.args.raw); len(bytes.TrimSpace(args)) > 0 {
-			if jsonObject(args) {
-				block.Arguments = args
-			} else {
-				// Preserve the call and its ID so the host can return a tool error.
-				block.ArgumentsError = "expected a JSON object"
-			}
-		}
+		block := c.args.Finish(ai.ToolCall{ID: c.id, Name: c.name})
 		s.msg.Content[c.index] = block
 		if err := s.emit(ai.EventToolCallEnd, c.index, "", block); err != nil {
 			return err

@@ -1,14 +1,17 @@
-package openaicompletions
+package wire
 
 import (
+	"bytes"
 	"encoding/json"
 	"unicode/utf8"
+
+	"github.com/tokove/gi/ai"
 )
 
-// argumentStream retains the exact input for strict final validation. A
+// Arguments retains the exact input for strict final validation. A
 // preview closes the containers after the last displayable value, leaving
 // dangling object keys, commas and incomplete escape sequences out.
-type argumentStream struct {
+type Arguments struct {
 	raw                  []byte
 	closers              []byte
 	cut                  int
@@ -22,7 +25,7 @@ type argumentStream struct {
 	credit  int
 }
 
-func (a *argumentStream) append(fragment string) json.RawMessage {
+func (a *Arguments) Append(fragment string) json.RawMessage {
 	if a.preview == nil {
 		a.preview = json.RawMessage("{}")
 	}
@@ -62,7 +65,7 @@ func (a *argumentStream) append(fragment string) json.RawMessage {
 	return a.preview
 }
 
-func (a *argumentStream) step(i int, b byte) {
+func (a *Arguments) step(i int, b byte) {
 	if a.quoted {
 		switch {
 		case a.unicodeLeft > 0:
@@ -125,4 +128,21 @@ func (a *argumentStream) step(i int, b byte) {
 		}
 	}
 	a.prev = b
+}
+
+func jsonObject(b []byte) bool {
+	b = bytes.TrimSpace(b)
+	return len(b) > 0 && b[0] == '{' && json.Valid(b)
+}
+
+func (a *Arguments) Finish(call ai.ToolCall) ai.ToolCall {
+	call.Arguments = json.RawMessage("{}")
+	if len(bytes.TrimSpace(a.raw)) > 0 {
+		if jsonObject(a.raw) {
+			call.Arguments = a.raw
+		} else {
+			call.ArgumentsError = "expected a JSON object"
+		}
+	}
+	return call
 }

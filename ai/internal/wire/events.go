@@ -1,0 +1,315 @@
+package wire
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tokove/gi/ai"
+)
+
+// Output owns the current block while decoding a sequential protocol.
+type Output struct {
+	Model   ai.Model
+	Msg     ai.AssistantMessage
+	yield   func(ai.AssistantMessageEvent) bool
+	text    strings.Builder
+	args    Arguments
+	active  ai.EventType
+	Stopped bool
+}
+
+type Decode func(*Output, []byte) error
+type Encode func(ai.Model, ai.Context, ai.StreamOptions) (string, http.Header, any, Decode, error)
+
+func API(encode Encode, simple func(ai.Model, ai.SimpleStreamOptions) any) ai.ProviderStreams {
+	raw := func(ctx context.Context, m ai.Model, in ai.Context, opts ai.StreamOptions) ai.AssistantMessageEventStream {
+		return ai.NewEventStream(func(y func(ai.AssistantMessageEvent) bool) {
+			o := &Output{
+				Model: m,
+				Msg: ai.AssistantMessage{
+					Model:     m.ID,
+					API:       m.API,
+					Provider:  m.Provider,
+					Timestamp: time.Now().UnixMilli(),
+				},
+				yield: y,
+			}
+			err := o.run(ctx, in, opts, encode)
+			if errors.Is(err, ErrStopped) {
+				return
+			}
+			if err != nil {
+				if ctx.Err() != nil {
+					err = ctx.Err()
+				}
+				o.Msg.Content = slices.DeleteFunc(o.Msg.Content, func(b ai.Content) bool {
+					_, ok := b.(ai.ToolCall)
+					return ok
+				})
+				y(ai.ErrorEvent(o.Msg, err))
+				return
+			}
+			y(ai.AssistantMessageEvent{Type: ai.EventDone, Message: o.Msg})
+		})
+	}
+	streamSimple := func(ctx context.Context, m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		switch opts.ToolChoice {
+		case "", ai.ToolChoiceAuto, ai.ToolChoiceNone:
+		default:
+			return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+				msg := ai.AssistantMessage{Model: m.ID, API: m.API, Provider: m.Provider}
+				yield(ai.ErrorEvent(msg, errors.New("ai: invalid portable tool choice")))
+			})
+		}
+		base := opts.StreamOptions
+		base.ProtocolOptions = simple(m, opts)
+		return raw(ctx, m, in, base)
+	}
+	return ai.ProviderStreams{Stream: raw, StreamSimple: streamSimple}
+}
+
+func (o *Output) run(ctx context.Context, in ai.Context, opts ai.StreamOptions, encode Encode) error {
+	endpoint, h, params, decode, err := encode(o.Model, in, opts)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	r, err := Post(ctx, o.Model, endpoint, body, h, opts)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	if !o.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: o.Msg, Partial: o.Msg}) {
+		return ErrStopped
+	}
+	if err := ReadSSE(r, func(data []byte) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if string(data) == "[DONE]" {
+			return io.EOF
+		}
+		if !json.Valid(data) {
+			return errors.New("ai: invalid stream JSON")
+		}
+		if err := decode(o, data); err != nil {
+			return err
+		}
+		if o.Stopped {
+			return io.EOF
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if o.Msg.StopReason == "" {
+		return io.ErrUnexpectedEOF
+	}
+	if err := o.End(); err != nil {
+		return err
+	}
+	o.Msg.Usage.Cost = ai.CalculateCost(o.Model, o.Msg.Usage)
+	return ctx.Err()
+}
+
+// ReadSSE passes complete data events to fn. io.EOF from fn is an explicit
+// protocol terminator. Callers check that a terminal status was received.
+func ReadSSE(r io.Reader, fn func([]byte) error) error {
+	const limit = 8 << 20
+	scan := bufio.NewScanner(r)
+	scan.Buffer(make([]byte, 4096), limit)
+	var data []byte
+	for scan.Scan() {
+		line := scan.Text()
+		if line != "" {
+			if v, ok := strings.CutPrefix(line, "data:"); ok {
+				if len(data) > 0 {
+					data = append(data, '\n')
+				}
+				data = append(data, strings.TrimPrefix(v, " ")...)
+				if len(data) > limit {
+					return errors.New("ai: event too large")
+				}
+			}
+			continue
+		}
+		if len(data) == 0 {
+			continue
+		}
+		err := fn(data)
+		data = data[:0]
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return scan.Err()
+}
+
+func (o *Output) emit(kind ai.EventType, delta string) error {
+	p := o.Msg
+	p.Content = slices.Clone(o.Msg.Content)
+	i := len(p.Content) - 1
+	if !o.yield(ai.AssistantMessageEvent{Type: kind, ContentIndex: i, Delta: delta, Block: p.Content[i], Partial: p}) {
+		return ErrStopped
+	}
+	return nil
+}
+
+func (o *Output) Text(text string, thinking bool, signature string) error {
+	kind, start := ai.EventTextDelta, ai.EventTextStart
+	var initial ai.Content = ai.TextContent{}
+	if thinking {
+		kind, start = ai.EventThinkingDelta, ai.EventThinkingStart
+		initial = ai.ThinkingContent{}
+	}
+	if o.active != kind {
+		if err := o.End(); err != nil {
+			return err
+		}
+		o.Msg.Content = append(o.Msg.Content, initial)
+		o.active = kind
+		if err := o.emit(start, ""); err != nil {
+			return err
+		}
+	}
+	i := len(o.Msg.Content) - 1
+	o.text.WriteString(text)
+	if thinking {
+		b := o.Msg.Content[i].(ai.ThinkingContent)
+		b.Thinking = o.text.String()
+		b.ThinkingSignature += signature
+		o.Msg.Content[i] = b
+	} else {
+		b := o.Msg.Content[i].(ai.TextContent)
+		b.Text = o.text.String()
+		b.TextSignature += signature
+		o.Msg.Content[i] = b
+	}
+	if text == "" {
+		return nil
+	}
+	return o.emit(kind, text)
+}
+
+func (o *Output) StartCall(call ai.ToolCall) error {
+	if err := o.End(); err != nil {
+		return err
+	}
+	if call.ID == "" || call.Name == "" {
+		return errors.New("incomplete tool call")
+	}
+	o.active = ai.EventToolCallDelta
+	call.Arguments = json.RawMessage("{}")
+	o.Msg.Content = append(o.Msg.Content, call)
+	return o.emit(ai.EventToolCallStart, "")
+}
+
+func (o *Output) Arguments(delta string) error {
+	if o.active != ai.EventToolCallDelta {
+		return errors.New("unexpected tool arguments")
+	}
+	i := len(o.Msg.Content) - 1
+	b := o.Msg.Content[i].(ai.ToolCall)
+	b.Arguments = o.args.Append(delta)
+	o.Msg.Content[i] = b
+	return o.emit(ai.EventToolCallDelta, delta)
+}
+
+func (o *Output) End() error {
+	if o.active == "" {
+		return nil
+	}
+	end := ai.EventTextEnd
+	switch o.active {
+	case ai.EventThinkingDelta:
+		end = ai.EventThinkingEnd
+	case ai.EventToolCallDelta:
+		end = ai.EventToolCallEnd
+		i := len(o.Msg.Content) - 1
+		o.Msg.Content[i] = o.args.Finish(o.Msg.Content[i].(ai.ToolCall))
+		o.args = Arguments{}
+	}
+	o.active = ""
+	o.text.Reset()
+	return o.emit(end, "")
+}
+
+func (o *Output) Finish(reason ai.StopReason) error {
+	if err := o.End(); err != nil {
+		return err
+	}
+	if reason == ai.Stop {
+		for _, v := range o.Msg.Content {
+			if _, ok := v.(ai.ToolCall); ok {
+				reason = ai.ToolUse
+				break
+			}
+		}
+	}
+	o.Msg.StopReason = reason
+	o.Stopped = true
+	return nil
+}
+
+func (o *Output) Failure(data []byte) error {
+	if OverflowResponse(o.Model.Provider, data) {
+		return ai.ErrContextOverflow
+	}
+	return fmt.Errorf("ai: %s stream failed", o.Model.API)
+}
+
+// Reasoning translates portable effort and lets a model override the level.
+func Reasoning(m ai.Model, opts ai.SimpleStreamOptions) (string, int) {
+	level := opts.Reasoning
+	if level == "" && opts.Thinking != nil && *opts.Thinking {
+		level = ai.ThinkingHigh
+	}
+	level = ai.ClampThinkingLevel(m, level)
+	if level == ai.ThinkingOff {
+		return "", 0
+	}
+	effort := string(level)
+	if name, ok := m.ThinkingLevelMap[level]; ok && name != "" {
+		effort = name
+	}
+	budget := opts.ThinkingBudgets[level]
+	if budget <= 0 {
+		switch level {
+		case ai.ThinkingMinimal:
+			budget = 1024
+		case ai.ThinkingLow:
+			budget = 2048
+		case ai.ThinkingMedium:
+			budget = 8192
+		default:
+			budget = 16384
+		}
+	}
+	return effort, budget
+}
+
+// ToolID keeps portable IDs unchanged. Other IDs get a deterministic,
+// bounded alias that can be applied to the corresponding result as well.
+func ToolID(id string) string {
+	if id != "" && len(id) <= 64 && strings.IndexFunc(id, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-')
+	}) < 0 {
+		return id
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
+}

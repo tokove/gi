@@ -1,0 +1,175 @@
+package api_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tokove/gi/ai"
+	"github.com/tokove/gi/ai/api/anthropicmessages"
+	"github.com/tokove/gi/ai/api/googlegenerative"
+	"github.com/tokove/gi/ai/api/openairesponses"
+)
+
+func TestProtocolStreams(t *testing.T) {
+	cases := []struct {
+		name              string
+		bind              func(string) ai.ProviderStreams
+		path, header, key string
+		request           []string
+		events            []string
+	}{
+		{
+			name:    "openai-responses",
+			bind:    openairesponses.API,
+			path:    "/responses",
+			header:  "Authorization",
+			key:     "Bearer token",
+			request: []string{`"instructions":"system"`, `"prompt_cache_key":"session"`, `"effort":"high"`},
+			events: []string{
+				`{"type":"response.output_item.added","item":{"type":"reasoning"}}`,
+				`{"type":"response.reasoning_summary_text.delta","delta":"reason"}`,
+				`{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"opaque"}}`,
+				`{"type":"response.output_item.added","item":{"type":"message","id":"msg_1"}}`,
+				`{"type":"response.output_text.delta","delta":"ok"}`,
+				`{"type":"response.output_item.done","item":{"type":"message"}}`,
+				`{"type":"response.output_item.added","item":{"type":"function_call","name":"f","call_id":"c"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"x\":"}`,
+				`{"type":"response.function_call_arguments.delta","delta":"1}"}`,
+				`{"type":"response.output_item.done","item":{"type":"function_call","arguments":"{\"x\":1}"}}`,
+				`{"type":"response.completed","response":{"id":"r","usage":{` +
+					`"input_tokens":10,"input_tokens_details":{"cached_tokens":3},"output_tokens":5}}}`,
+			},
+		},
+		{
+			name:    "anthropic-messages",
+			bind:    anthropicmessages.API,
+			path:    "/v1/messages",
+			header:  "X-Api-Key",
+			key:     "token",
+			request: []string{`"text":"system"`, `"ttl":"1h"`, `"budget_tokens":2048`},
+			events: []string{
+				`{"type":"message_start","message":{"id":"r","usage":{"input_tokens":7,"cache_read_input_tokens":3}}}`,
+				`{"type":"content_block_start","content_block":{"type":"thinking","thinking":"reason"}}`,
+				`{"type":"content_block_delta","delta":{"type":"signature_delta","signature":"opaque"}}`,
+				`{"type":"content_block_stop"}`,
+				`{"type":"content_block_start","content_block":{"type":"text","text":""}}`,
+				`{"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}`,
+				`{"type":"content_block_stop"}`,
+				`{"type":"content_block_start","content_block":{"type":"tool_use","id":"c","name":"f","input":{}}}`,
+				`{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"x\":1}"}}`,
+				`{"type":"content_block_stop"}`,
+				`{"type":"message_delta","usage":{"output_tokens":5},"delta":{"stop_reason":"tool_use"}}`,
+				`{"type":"message_stop"}`,
+			},
+		},
+		{
+			name:    "google-generative-ai",
+			bind:    googlegenerative.API,
+			path:    "/models/model:streamGenerateContent?alt=sse",
+			header:  "X-Goog-Api-Key",
+			key:     "token",
+			request: []string{`"systemInstruction"`, `"thinkingBudget":2048`, `"parametersJsonSchema"`},
+			events: []string{
+				`{"responseId":"r","candidates":[{"content":{"parts":[{"text":"rea","thought":true,"thoughtSignature":"old"}]}}]}`,
+				`{"candidates":[{"content":{"parts":[{"text":"son","thought":true,"thoughtSignature":"opaque"}]}}]}`,
+				`{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`,
+				`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","id":"c","args":{"x":1}}}]},"finishReason":"STOP"}],` +
+					`"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":3,"candidatesTokenCount":4,` +
+					`"thoughtsTokenCount":1,"totalTokenCount":15}}`,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.RequestURI() != tc.path || r.Header.Get(tc.header) != tc.key {
+					t.Error("wrong endpoint or authentication")
+				}
+				b, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				for _, key := range tc.request {
+					if !strings.Contains(string(b), key) {
+						t.Errorf("missing %s in %s", key, b)
+					}
+				}
+				for _, data := range tc.events {
+					fmt.Fprintf(w, "data: %s\n\n", strings.ReplaceAll(data, "\n", "\ndata: "))
+				}
+			}))
+			defer server.Close()
+
+			input := ai.Context{
+				SystemPrompt: "system",
+				Messages:     []ai.Message{ai.User("question")},
+				Tools:        []ai.Tool{{Name: "f", Parameters: []byte(`{"type":"object"}`)}},
+			}
+			opts := ai.SimpleStreamOptions{
+				StreamOptions:   ai.StreamOptions{APIKey: "token", SessionID: "session", CacheRetention: ai.CacheLong},
+				Reasoning:       ai.ThinkingHigh,
+				ThinkingBudgets: map[ai.ThinkingLevel]int{ai.ThinkingHigh: 2048},
+			}
+			model := ai.Model{ID: "model", API: tc.name, Reasoning: true}
+			stream := tc.bind(server.URL).StreamSimple(context.Background(), model, input, opts)
+			var ends []ai.EventType
+			for e := range stream {
+				switch e.Type {
+				case ai.EventThinkingEnd, ai.EventTextEnd, ai.EventToolCallEnd, ai.EventDone:
+					ends = append(ends, e.Type)
+				}
+			}
+			msg, err := stream.Result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []ai.EventType{ai.EventThinkingEnd, ai.EventTextEnd, ai.EventToolCallEnd, ai.EventDone}
+			if !slices.Equal(ends, want) || msg.ResponseID != "r" || msg.StopReason != ai.ToolUse || msg.Text() != "ok" {
+				t.Fatalf("events %v, message %+v", ends, msg)
+			}
+			if u := msg.Usage; u.Input != 7 || u.CacheRead != 3 || u.Output != 5 || u.TotalTokens != 15 {
+				t.Fatal(u)
+			}
+			if thought := msg.Content[0].(ai.ThinkingContent); thought.Thinking != "reason" || thought.ThinkingSignature != "opaque" {
+				t.Fatal(thought)
+			}
+			call := msg.Content[2].(ai.ToolCall)
+			if call.Name != "f" || call.ID != "c" || string(call.Arguments) != `{"x":1}` {
+				t.Fatal(call)
+			}
+		})
+	}
+}
+
+func TestInterruptedStream(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, `data: {"type":"response.output_item.added","item":{"type":"function_call","name":"f","call_id":"c"}}`)
+		fmt.Fprintln(w)
+	}))
+	defer server.Close()
+	for _, abort := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		stream := openairesponses.API(server.URL).Stream(ctx, ai.Model{}, ai.Context{}, ai.StreamOptions{})
+		for e := range stream {
+			if abort && e.Type == ai.EventToolCallStart {
+				cancel()
+			}
+		}
+		msg, err := stream.Result()
+		cancel()
+		want := io.ErrUnexpectedEOF
+		if abort {
+			want = context.Canceled
+		}
+		if !errors.Is(err, want) || len(msg.Content) != 0 {
+			t.Fatal(err, msg)
+		}
+	}
+}

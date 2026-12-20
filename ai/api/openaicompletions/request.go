@@ -67,29 +67,16 @@ func (compat Compat) API(baseURL string) ai.ProviderStreams {
 	}
 	simple := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 		resolved := opts.StreamOptions
-		level := opts.Reasoning
-		if level == "" && opts.Thinking != nil {
-			level = ai.ThinkingOff
-			if *opts.Thinking {
-				level = ai.ThinkingHigh
-			}
-		}
-		var effort string
-		if model.Reasoning {
-			if level == "" {
-				level = ai.ThinkingOff
-			}
-			if mapped, ok := model.ThinkingLevelMap[level]; ok {
-				effort = mapped
-			} else if level != ai.ThinkingOff {
-				effort = string(level)
-			}
+		effort, _ := wire.Reasoning(model, opts)
+		if effort == "" && model.Reasoning {
+			effort = model.ThinkingLevelMap[ai.ThinkingOff]
 		}
 		switch opts.ToolChoice {
 		case "", ai.ToolChoiceAuto, ai.ToolChoiceNone:
 		default:
 			return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-				yield(ai.ErrorEvent(ai.AssistantMessage{Model: model.ID, Provider: model.Provider, API: model.API}, errors.New("chat completions: invalid portable tool choice")))
+				msg := ai.AssistantMessage{Model: model.ID, Provider: model.Provider, API: model.API}
+				yield(ai.ErrorEvent(msg, errors.New("chat completions: invalid portable tool choice")))
 			})
 		}
 		resolved.ProtocolOptions = Options{ReasoningEffort: effort, ToolChoice: string(opts.ToolChoice)}

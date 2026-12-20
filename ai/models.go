@@ -311,6 +311,51 @@ func (ms *Models) CompleteSimple(ctx context.Context, model Model, input Context
 	return ms.StreamSimple(ctx, model, input, opts).Result()
 }
 
+// GetSupportedThinkingLevels returns levels in increasing effort order.
+// A present but empty mapping disables a level. The two highest levels
+// require an explicit mapping.
+func GetSupportedThinkingLevels(model Model) []ThinkingLevel {
+	if !model.Reasoning {
+		return []ThinkingLevel{ThinkingOff}
+	}
+	var supported []ThinkingLevel
+	for _, level := range thinkingLevels() {
+		name, ok := model.ThinkingLevelMap[level]
+		if ok && name == "" {
+			continue
+		}
+		if !ok && (level == ThinkingXHigh || level == ThinkingMax) {
+			continue
+		}
+		supported = append(supported, level)
+	}
+	return supported
+}
+
+func thinkingLevels() []ThinkingLevel {
+	return []ThinkingLevel{
+		ThinkingOff, ThinkingMinimal, ThinkingLow, ThinkingMedium,
+		ThinkingHigh, ThinkingXHigh, ThinkingMax,
+	}
+}
+
+// ClampThinkingLevel selects the next supported effort, falling back to
+// the highest available level if the request exceeds the model's range.
+func ClampThinkingLevel(model Model, level ThinkingLevel) ThinkingLevel {
+	supported := GetSupportedThinkingLevels(model)
+	if len(supported) == 0 {
+		return ThinkingOff
+	}
+	levels := thinkingLevels()
+	start := slices.Index(levels, level)
+	for _, candidate := range supported {
+		if slices.Index(levels, candidate) >= start {
+			return candidate
+		}
+	}
+	return supported[len(supported)-1]
+}
+
 // CalculateCost estimates cost from disjoint token counts. Reasoning is part
 // of output and must not be billed a second time.
 func CalculateCost(model Model, usage Usage) UsageCost {

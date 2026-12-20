@@ -1,4 +1,4 @@
-package openaicompletions
+package wire
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 )
 
 func TestArgumentSnapshots(t *testing.T) {
-	var stream argumentStream
+	var stream Arguments
 	var saved []json.RawMessage
 	steps := []struct{ fragment, expected string }{
 		{`{"path":`, `{}`},
@@ -24,7 +24,7 @@ func TestArgumentSnapshots(t *testing.T) {
 		{`se]}`, `{"path":"main.go","content":"package main\n\u4e2d","list":[{"x":true},-3.5e+2,null,false]}`},
 	}
 	for _, step := range steps {
-		saved = append(saved, stream.append(step.fragment))
+		saved = append(saved, stream.Append(step.fragment))
 	}
 	for i, step := range steps {
 		if string(saved[i]) != step.expected {
@@ -34,16 +34,16 @@ func TestArgumentSnapshots(t *testing.T) {
 }
 
 func TestLargeArgumentStream(t *testing.T) {
-	var s argumentStream
-	s.append(`{"x":"`)
+	var s Arguments
+	s.Append(`{"x":"`)
 	part := strings.Repeat("a", 4096)
 	for range 64 {
-		s.append(part)
+		s.Append(part)
 	}
 	for range 500 {
-		s.append("x")
+		s.Append("x")
 	}
-	got := s.append(`"}`)
+	got := s.Append(`"}`)
 	if !json.Valid(got) || !bytes.Equal(got, s.raw) {
 		t.Error("final snapshot lagged")
 	}
@@ -57,10 +57,10 @@ func FuzzArgumentStream(f *testing.F) {
 		if len(s) > 2048 {
 			t.Skip()
 		}
-		var stream argumentStream
+		var stream Arguments
 		var preview json.RawMessage
 		for i := 0; i < len(s); i++ {
-			preview = stream.append(s[i : i+1])
+			preview = stream.Append(s[i : i+1])
 			if !utf8.Valid(preview) || !jsonObject(preview) {
 				t.Fatalf("invalid preview: %q", preview)
 			}
