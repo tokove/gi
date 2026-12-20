@@ -1,0 +1,111 @@
+package agent
+
+import "github.com/tokove/gi/ai"
+
+// ProjectedSessionEntry links a history record to its current model input.
+// Omitted messages and metadata have no projected messages.
+type ProjectedSessionEntry struct {
+	SourceEntry SessionEntry
+	Messages    []ai.Message
+}
+
+// SessionProjection is a snapshot in context order, with the latest summary
+// first. Messages flattens Entries. Treat nested data as immutable.
+type SessionProjection struct {
+	Entries  []ProjectedSessionEntry
+	Messages []ai.Message
+	// A synthetic compaction summary has no valid retention index.
+	indexes    []int
+	usageStart int
+}
+
+// BuildSessionProjection applies compaction and the latest edit for each
+// message on the current branch. It never changes stored history.
+func (m *SessionManager) BuildSessionProjection() SessionProjection {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.project(m.leafID)
+}
+
+// project is called with m.mu held. Insertion indexes also give the order
+// of events on any single branch, even when timestamps coincide.
+func (m *SessionManager) project(leaf string) SessionProjection {
+	path := m.path(leaf)
+	latest, invalidated := -1, -1
+	edits := make(map[string][]ai.Content)
+	for _, i := range path {
+		e := m.entries[i]
+		switch e.Type {
+		case SessionCompaction:
+			latest = i
+			invalidated = i
+		case SessionContextEdit:
+			edits[e.TargetID] = e.Replacement
+			invalidated = i
+		}
+	}
+	var p SessionProjection
+	if latest >= 0 {
+		summary := m.entries[latest]
+		p.add(summary, summaryMessage(summary, "Summary of earlier conversation:\n"), -1)
+		first := m.index(summary.FirstKeptEntryID)
+		for len(path) > 0 && path[0] < first {
+			path = path[1:]
+		}
+	}
+	for _, i := range path {
+		if i == latest {
+			continue
+		}
+		e := m.entries[i]
+		message := e.Message
+		if e.Type == SessionBranchSummary {
+			message = summaryMessage(e, "Summary of previous branch:\n")
+		}
+		if replacement, ok := edits[e.ID]; ok {
+			message = replaceContent(message, replacement)
+		}
+		p.add(e, message, i)
+	}
+	// The summary is displayed first, but was created after retained messages.
+	// Ignore totals reported before the last edit or compaction.
+	for _, i := range p.indexes {
+		if i > invalidated {
+			break
+		}
+		p.usageStart++
+	}
+	return p
+}
+
+func (p *SessionProjection) add(e SessionEntry, message ai.Message, index int) {
+	entry := ProjectedSessionEntry{SourceEntry: e}
+	if message != nil {
+		entry.Messages = []ai.Message{message}
+		p.Messages = append(p.Messages, message)
+		p.indexes = append(p.indexes, index)
+	}
+	p.Entries = append(p.Entries, entry)
+}
+
+func summaryMessage(e SessionEntry, prefix string) ai.UserMessage {
+	return ai.UserMessage{Timestamp: e.Timestamp, Content: []ai.Content{ai.TextContent{Text: prefix + e.Summary}}}
+}
+
+func replaceContent(message ai.Message, content []ai.Content) ai.Message {
+	if content == nil {
+		return nil
+	}
+	switch m := message.(type) {
+	case ai.UserMessage:
+		m.Content = content
+		return m
+	case ai.AssistantMessage:
+		m.Content = content
+		return m
+	case ai.ToolResultMessage:
+		m.Content = content
+		return m
+	}
+	return message
+}

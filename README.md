@@ -133,6 +133,8 @@ Use `agent.RunToolCall(ctx, call, opts)` for individual or nested calls. Supply 
 
 Use `history.GetBranch("")` for the active path and `history.Tree()` for all roots. With the manager detached, `history.Branch(id)` makes that entry the parent of the next append. `history.ResetLeaf()` starts an independent root. The previous branches remain accessible by ID. Each path uses only its own compactions.
 
+Use `history.BuildSessionProjection()` to inspect the messages contributed by each active entry. On a detached manager, `AppendContextEdit(id, content)` replaces model-facing content without rewriting the original message. A nil slice hides a message. Keep tool calls paired with their results. Edits invalidate prior token totals. `BranchWithSummary(parentID, summary)` starts a branch with a summary supplied by the host.
+
 Automatic compaction can issue an extra model request. The defaults reserve 16,384 tokens and aim to retain the most recent 20,000 tokens. Supply `Compaction: &compaction.Settings{Enabled: false}` to disable automatic summaries, or set `Summarize` to a host callback. `session.Compact(ctx)` explicitly requests compaction. Original entries remain available through `history.Entries()`. The active transcript uses the newest summary and retained messages with tool calls and results kept together. After compaction the session estimates this transcript until the model reports fresh usage. The original usage remains available in history.
 
 ### Local tools

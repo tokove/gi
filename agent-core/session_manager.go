@@ -11,9 +11,23 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-// SessionEntry is one immutable message or compaction record. IDs are
+// SessionEntryType identifies which fields of a SessionEntry are populated.
+type SessionEntryType string
+
+const (
+	SessionMessage       SessionEntryType = "message"
+	SessionCompaction    SessionEntryType = "compaction"
+	SessionContextEdit   SessionEntryType = "context_edit"
+	SessionBranchSummary SessionEntryType = "branch_summary"
+)
+
+// SessionEntry is one immutable history record. IDs are
 // stable within this history. A compaction preserves all earlier entries.
 type SessionEntry struct {
+	Type             SessionEntryType
+	TargetID         string
+	Replacement      []ai.Content
+	FromID           string
 	ID, ParentID     string
 	Timestamp        int64
 	Message          ai.Message
@@ -41,6 +55,9 @@ func (m *SessionManager) Entries() []SessionEntry {
 }
 
 func (m *SessionManager) append(e SessionEntry) string {
+	if e.Type == "" {
+		e.Type = SessionMessage
+	}
 	n := len(m.entries)
 	e.ID = strconv.Itoa(n + 1)
 	e.ParentID = m.leafID
@@ -175,47 +192,74 @@ func (m *SessionManager) AppendMessage(message ai.Message) (string, error) {
 	if m.attached {
 		return "", ErrBusy
 	}
+	if message == nil {
+		return "", errors.New("agent: missing session message")
+	}
 	return m.append(SessionEntry{Message: message}), nil
+}
+
+// BranchWithSummary selects a new parent and appends a host-supplied summary
+// of the previous branch. An empty parent starts a new root.
+func (m *SessionManager) BranchWithSummary(parentID, summary string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attached {
+		return "", ErrBusy
+	}
+	if parentID != "" && m.index(parentID) < 0 {
+		return "", errors.New("agent: unknown session entry")
+	}
+	if strings.TrimSpace(summary) == "" {
+		return "", errors.New("agent: empty branch summary")
+	}
+	from := m.leafID
+	m.leafID = parentID
+	return m.append(SessionEntry{Type: SessionBranchSummary, FromID: from, Summary: summary}), nil
+}
+
+// AppendContextEdit changes the model-facing content of a message on the
+// selected path. Nil omits the message. An empty slice keeps an empty message.
+// Nested content is read-only. The original entry is never modified.
+func (m *SessionManager) AppendContextEdit(targetID string, replacement []ai.Content) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attached {
+		return "", ErrBusy
+	}
+	target := m.index(targetID)
+	if target < 0 || !slices.Contains(m.path(m.leafID), target) {
+		return "", errors.New("agent: edit target is not on the active branch")
+	}
+	switch msg := m.entries[target].Message.(type) {
+	case ai.UserMessage:
+	case ai.AssistantMessage:
+		if !slices.Equal(toolIDs(msg.Content), toolIDs(replacement)) {
+			return "", errors.New("agent: context edit cannot change tool calls")
+		}
+	case ai.ToolResultMessage:
+		if replacement == nil {
+			return "", errors.New("agent: context edit cannot omit a tool result")
+		}
+	default:
+		return "", errors.New("agent: entry does not contain editable content")
+	}
+	return m.append(SessionEntry{Type: SessionContextEdit, TargetID: targetID, Replacement: slices.Clone(replacement)}), nil
+}
+
+func toolIDs(content []ai.Content) []string {
+	var ids []string
+	for _, block := range content {
+		if call, ok := block.(ai.ToolCall); ok {
+			ids = append(ids, call.ID, call.Name)
+		}
+	}
+	return ids
 }
 
 // BuildSessionContext rebuilds the active transcript from the latest
 // summary and retained messages. The agent keeps its own instructions and tools.
 func (m *SessionManager) BuildSessionContext() []ai.Message {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	messages, _, _ := m.active()
-	return messages
-}
-
-// active maps each projected message to its original entry index. A
-// synthesized summary has no message entry and cannot be a retention point.
-// usageStart marks the first message whose usage can describe this context.
-func (m *SessionManager) active() (messages []ai.Message, indexes []int, usageStart int) {
-	path := m.path(m.leafID)
-	for i := len(path) - 1; i >= 0; i-- {
-		e := m.entries[path[i]]
-		if e.FirstKeptEntryID == "" {
-			continue
-		}
-		messages = append(messages, ai.UserMessage{Timestamp: e.Timestamp, Content: []ai.Content{
-			ai.TextContent{Text: "Summary of earlier conversation:\n" + e.Summary},
-		}})
-		indexes = append(indexes, -1)
-		first := m.index(e.FirstKeptEntryID)
-		path = path[slices.Index(path, first):]
-		break
-	}
-	for _, i := range path {
-		e := m.entries[i]
-		if e.FirstKeptEntryID != "" {
-			usageStart = len(messages)
-		}
-		if e.Message != nil {
-			messages = append(messages, e.Message)
-			indexes = append(indexes, i)
-		}
-	}
-	return messages, indexes, usageStart
+	return m.BuildSessionProjection().Messages
 }
 
 // AppendCompaction records a summary on a detached manager. The first
@@ -230,7 +274,7 @@ func (m *SessionManager) AppendCompaction(summary, firstKeptEntryID string, toke
 }
 
 func (m *SessionManager) compact(summary string, first, tokens int) (string, error) {
-	_, indexes, _ := m.active()
+	indexes := m.project(m.leafID).indexes
 	pos := slices.Index(indexes, first)
 	if first < 0 || pos <= 0 || pos == 1 && indexes[0] < 0 || strings.TrimSpace(summary) == "" {
 		return "", errors.New("agent: invalid compaction")
@@ -239,5 +283,5 @@ func (m *SessionManager) compact(summary string, first, tokens int) (string, err
 	case ai.ToolResultMessage, ai.SystemMessage, ToolStateChanges:
 		return "", errors.New("agent: cannot split a tool call")
 	}
-	return m.append(SessionEntry{Summary: summary, FirstKeptEntryID: m.entries[first].ID, TokensBefore: tokens}), nil
+	return m.append(SessionEntry{Type: SessionCompaction, Summary: summary, FirstKeptEntryID: m.entries[first].ID, TokensBefore: tokens}), nil
 }

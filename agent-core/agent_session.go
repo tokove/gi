@@ -64,7 +64,7 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 			m.append(SessionEntry{Message: msg})
 		}
 	} else {
-		a.state.Messages, _, _ = m.active()
+		a.state.Messages = m.project(m.leafID).Messages
 		a.state.Err = nil
 	}
 	a.attached = true
@@ -197,14 +197,15 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 		}
 	}
 	m.mu.RLock()
-	messages, indexes, usageStart := m.active()
+	projection := m.project(m.leafID)
 	m.mu.RUnlock()
-	tokens := compaction.EstimateProjectedContextTokens(messages, usageStart)
+	messages, indexes := projection.Messages, projection.indexes
+	tokens := compaction.EstimateProjectedContextTokens(messages, projection.usageStart)
 	if req != nil && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
 		return false, nil
 	}
 	cut := compaction.FindCutPoint(messages, s.settings.KeepRecentTokens)
-	if cut == 0 || cut == 1 && indexes[0] < 0 {
+	if cut == 0 {
 		return false, nil
 	}
 	prefix := modelMessages(messages[:cut:cut])
@@ -231,6 +232,6 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 	if _, err := m.compact(summary, indexes[cut], tokens); err != nil {
 		return false, err
 	}
-	a.state.Messages, _, _ = m.active()
+	a.state.Messages = m.project(m.leafID).Messages
 	return true, nil
 }
