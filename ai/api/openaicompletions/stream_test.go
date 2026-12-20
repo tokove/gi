@@ -1,0 +1,188 @@
+package openaicompletions_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tokove/gi/ai"
+	"github.com/tokove/gi/ai/api/openaicompletions"
+)
+
+var testModel = ai.Model{Provider: "test", ID: "chat", API: "openai-completions"}
+
+func serve(t *testing.T, h http.HandlerFunc) ai.StreamFunc {
+	t.Helper()
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+	return openaicompletions.API(server.URL + "/v1/")
+}
+
+func TestStream(t *testing.T) {
+	const transcript = `: keepalive
+
+data: {"id":"abc","model":"actual","choices":[{"delta":{"role":"assistant","reasoning_content":"think"}}]}
+
+data: {"choices":[{"delta":{"content":"Hi"}}]}
+
+data: {"choices":[{"delta":{"content":"!"}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"one","function":{"name":"look","arguments":"{"}},{"index":1,"id":"two","function":{"name":"time","arguments":"{}"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"up","arguments":"\u0022id\u0022:9007199254740993}"}}]},"finish_reason":"tool_calls"}]}
+
+data: {"choices":[],
+data: "usage":{"prompt_tokens":20,"prompt_tokens_details":{"cached_tokens":5},"completion_tokens":6,"completion_tokens_details":{"reasoning_tokens":3},"total_tokens":26}}
+
+data: [DONE]
+
+`
+	stream := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer key" {
+			t.Error("incorrect HTTP request")
+		}
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			return
+		}
+		if payload["model"] != "chat" || payload["stream"] != true || payload["temperature"] != float64(0) || payload["max_tokens"] != float64(100) {
+			t.Error("incorrect request options")
+		}
+		b, _ := json.Marshal(payload)
+		for _, want := range []string{`"content":"policy"`, `"content":"greet"`, `"thinking":{"type":"enabled"}`, `"parameters":{"type":"object"}`, `"include_usage":true`} {
+			if !strings.Contains(string(b), want) {
+				t.Errorf("missing %s", want)
+			}
+		}
+		io.WriteString(w, strings.ReplaceAll(transcript, "\n", "\r\n"))
+	})
+	zero, on := 0.0, true
+	opts := ai.SimpleStreamOptions{StreamOptions: ai.StreamOptions{APIKey: "key", Temperature: &zero, MaxTokens: 100}, Thinking: &on}
+	input := ai.Context{SystemPrompt: "policy", Messages: []ai.Message{ai.User("greet")}, Tools: []ai.Tool{{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)}}}
+	var events []ai.EventType
+	var reply ai.AssistantMessage
+	for e := range stream(context.Background(), testModel, input, opts) {
+		if e.Err != nil {
+			t.Fatal(e.Err)
+		}
+		events = append(events, e.Type)
+		if e.Type == ai.EventDone {
+			reply = e.Message
+		}
+		if e.Type == ai.EventToolCallEnd && e.Block.(ai.ToolCall).ID == "one" && e.ContentIndex != 2 {
+			t.Fatal("wrong tool index")
+		}
+	}
+	want := []ai.EventType{ai.EventStart, ai.EventThinkingStart, ai.EventThinkingDelta, ai.EventThinkingEnd,
+		ai.EventTextStart, ai.EventTextDelta, ai.EventTextDelta, ai.EventTextEnd,
+		ai.EventToolCallStart, ai.EventToolCallDelta, ai.EventToolCallStart, ai.EventToolCallDelta, ai.EventToolCallDelta,
+		ai.EventToolCallEnd, ai.EventToolCallEnd, ai.EventDone}
+	if !reflect.DeepEqual(events, want) {
+		t.Fatal(events)
+	}
+	if reply.ResponseID != "abc" || reply.ResponseModel != "actual" || reply.StopReason != ai.ToolUse || reply.Text() != "Hi!" {
+		t.Fatal(reply)
+	}
+	if reply.Usage != (ai.Usage{Input: 15, CacheRead: 5, Output: 6, Reasoning: 3, TotalTokens: 26}) {
+		t.Fatal(reply.Usage)
+	}
+	call := reply.Content[2].(ai.ToolCall)
+	if call.Name != "lookup" || string(call.Arguments) != `{"id":9007199254740993}` || reply.Content[3].(ai.ToolCall).ID != "two" {
+		t.Fatal(reply.Content)
+	}
+}
+
+func TestToolReplay(t *testing.T) {
+	stream := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		for _, want := range []string{`"role":"assistant"`, `"reasoning_content":"plan"`, `"tool_calls":[`, `"role":"tool"`, `"tool_call_id":"abc"`, `"content":"result"`} {
+			if !strings.Contains(string(b), want) {
+				t.Errorf("missing %s", want)
+			}
+		}
+		io.WriteString(w, `data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`)
+	})
+	in := ai.Context{Messages: []ai.Message{
+		ai.User("question"),
+		ai.AssistantMessage{Model: "chat", Provider: "test", Content: []ai.Content{ai.ThinkingContent{Thinking: "plan"}, ai.ToolCall{ID: "abc", Name: "test", Arguments: json.RawMessage("{}")}}},
+		ai.ToolResultMessage{ToolCallID: "abc", Content: []ai.Content{ai.TextContent{Text: "result"}}},
+	}}
+	msg, err := stream(context.Background(), testModel, in, ai.SimpleStreamOptions{}).Result()
+	if err != nil || msg.Text() != "done" {
+		t.Fatal(msg, err)
+	}
+}
+
+func TestFailures(t *testing.T) {
+	for _, tc := range []struct {
+		status        int
+		data, partial string
+	}{
+		{401, "secret", ""},
+		{200, "data: bad secret\n\n", ""},
+		{200, "data: " + `{"error":{"message":"secret"}}` + "\n\n", ""},
+		{200, "data: [DONE]\n\n", ""},
+		{200, "data: " + `{"choices":[{"delta":{"content":"part"}}]}` + "\n\n", "part"},
+		{200, "data: " + `{"choices":[{"delta":{"tool_calls":[{"id":"x","function":{"name":"y","arguments":"{"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n", ""},
+	} {
+		stream := serve(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); io.WriteString(w, tc.data) })
+		msg, err := stream(context.Background(), testModel, ai.Context{}, ai.SimpleStreamOptions{}).Result()
+		if err == nil || strings.Contains(err.Error(), "secret") || msg.StopReason != ai.Error || msg.Text() != tc.partial {
+			t.Fatal(msg, err)
+		}
+		for _, block := range msg.Content {
+			if _, ok := block.(ai.ToolCall); ok {
+				t.Fatal("call on failed stream")
+			}
+		}
+	}
+}
+
+func TestStopReading(t *testing.T) {
+	for _, abort := range []bool{true, false} {
+		t.Run(fmt.Sprint(abort), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			closed := make(chan struct{})
+			stream := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+				close(closed)
+			})
+			var stopped bool
+			for e := range stream(ctx, testModel, ai.Context{}, ai.SimpleStreamOptions{}) {
+				if e.Type == ai.EventStart {
+					if !abort {
+						break
+					}
+					cancel()
+				}
+				if e.Type == ai.EventError {
+					stopped = errors.Is(e.Err, context.Canceled) && e.Message.StopReason == ai.Aborted
+				}
+			}
+			if stopped != abort {
+				t.Fatal("unexpected cancellation result")
+			}
+			select {
+			case <-closed:
+			case <-time.After(time.Second):
+				t.Fatal("response not closed")
+			}
+		})
+	}
+}
