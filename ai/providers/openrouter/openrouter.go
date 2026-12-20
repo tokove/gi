@@ -9,6 +9,7 @@ import (
 	"github.com/tokove/gi/ai"
 	"github.com/tokove/gi/ai/api/anthropicmessages"
 	"github.com/tokove/gi/ai/api/openaicompletions"
+	"github.com/tokove/gi/ai/auth"
 	"github.com/tokove/gi/ai/internal/catalog"
 )
 
@@ -24,6 +25,11 @@ func New() ai.Provider {
 		APIs: map[string]ai.ProviderStreams{
 			"anthropic-messages": anthropicmessages.API("https://openrouter.ai/api"),
 			"openai-completions": openaicompletions.Compat{ThinkingFormat: "openrouter"}.API("https://openrouter.ai/api/v1"),
+		},
+		OAuth: auth.OAuthProvider{
+			ToAuth: func(ctx context.Context, c auth.Credential) (auth.ModelAuth, error) {
+				return auth.ModelAuth{APIKey: c.Access}, ctx.Err()
+			},
 		},
 		APIKey: func(context.Context) (string, error) {
 			return os.Getenv("OPENROUTER_API_KEY"), nil
