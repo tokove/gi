@@ -1,12 +1,64 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
 	"github.com/tokove/gi/ai"
 )
+
+// RunToolCallOptions supplies the tools and hooks for a single call. Tools
+// is the explicit allowlist. Context and AssistantMessage are read-only hook
+// inputs. OnUpdate receives progress synchronously during execution.
+type RunToolCallOptions struct {
+	Tools            []Tool
+	Context          Context
+	AssistantMessage ai.AssistantMessage
+	BeforeToolCall   func(context.Context, ToolCallContext) (BeforeToolCallResult, error)
+	AfterToolCall    func(context.Context, ToolCallContext, ToolResult) (ToolResult, error)
+	MissingToolError func(ai.ToolCall) string
+	OnUpdate         func(ToolResult)
+}
+
+// ToolCallOutcome contains the original call and the final result.
+// Duration covers execution only and is zero for rejected calls.
+type ToolCallOutcome struct {
+	ToolCall ai.ToolCall
+	Result   ToolResult
+	Duration time.Duration
+}
+
+// RunToolCall uses the loop's validation, authorization and result hooks.
+// It adds no messages and emits no agent events. Cancellation and failures
+// return a result with IsError set. The host must forward its permission hooks.
+func RunToolCall(ctx context.Context, call ai.ToolCall, opts RunToolCallOptions) ToolCallOutcome {
+	cfg := LoopConfig{BeforeToolCall: opts.BeforeToolCall, AfterToolCall: opts.AfterToolCall, MissingToolError: opts.MissingToolError}
+	c := resolveCall(opts.Tools, call)
+	c.prepare(ctx, opts.Context, opts.AssistantMessage, cfg, call.ID == "")
+	if c.ready {
+		c.execute(ctx, cfg, func(e Event) {
+			if opts.OnUpdate != nil {
+				opts.OnUpdate(e.Result)
+			}
+		})
+	}
+	return ToolCallOutcome{ToolCall: call, Result: c.result, Duration: c.duration}
+}
+
+func resolveCall(tools []Tool, call ai.ToolCall) *preparedCall {
+	c := &preparedCall{info: ToolCallContext{ToolCall: call}}
+	for _, tool := range tools {
+		if tool.Name == call.Name {
+			c.tool = tool
+			break
+		}
+	}
+	return c
+}
 
 type preparedCall struct {
 	info     ToolCallContext
@@ -20,7 +72,37 @@ func failure(reason string) ToolResult {
 	return ToolResult{IsError: true, Content: []ai.Content{ai.TextContent{Text: reason}}}
 }
 
+func validatedArguments(tool Tool, call ai.ToolCall) (map[string]any, error) {
+	if tool.PrepareArguments != nil && call.ArgumentsError == "" {
+		invalid := errors.New("Tool argument preparation failed")
+		if !json.Valid(call.Arguments) {
+			return nil, invalid
+		}
+		dec := json.NewDecoder(bytes.NewReader(call.Arguments))
+		dec.UseNumber()
+		var args map[string]any
+		if dec.Decode(&args) != nil || args == nil {
+			return nil, invalid
+		}
+		args, err := tool.PrepareArguments(args)
+		if err != nil {
+			return nil, invalid
+		}
+		call.Arguments, err = json.Marshal(args)
+		if err != nil {
+			return nil, invalid
+		}
+	}
+	return ai.ValidateToolArguments(tool.Tool, call)
+}
+
 func (c *preparedCall) prepare(ctx context.Context, current Context, msg ai.AssistantMessage, cfg LoopConfig, invalidID bool) {
+	defer func() {
+		if recover() != nil {
+			c.result = failure("Tool preparation failed")
+			c.ready = false
+		}
+	}()
 	call := c.info.ToolCall
 	switch {
 	case ctx.Err() != nil:
@@ -33,12 +115,23 @@ func (c *preparedCall) prepare(ctx context.Context, current Context, msg ai.Assi
 		c.result = failure("Missing or duplicate tool call ID")
 		return
 	case c.tool.Execute == nil:
-		c.result = failure("Unknown or disabled tool: " + call.Name)
+		reason := ""
+		if cfg.MissingToolError != nil {
+			reason = cfg.MissingToolError(call)
+		}
+		if reason == "" {
+			reason = "Unknown or disabled tool: " + call.Name
+		}
+		c.result = failure(reason)
 		return
 	}
-	args, err := ai.ValidateToolArguments(c.tool.Tool, call)
+	args, err := validatedArguments(c.tool, call)
 	if err != nil {
 		c.result = failure(err.Error())
+		return
+	}
+	if ctx.Err() != nil {
+		c.result = failure("Operation aborted")
 		return
 	}
 	c.info.Args = args
@@ -48,6 +141,10 @@ func (c *preparedCall) prepare(ctx context.Context, current Context, msg ai.Assi
 	}
 	if cfg.BeforeToolCall != nil {
 		decision, err := cfg.BeforeToolCall(ctx, c.info)
+		if ctx.Err() != nil {
+			c.result = failure("Operation aborted")
+			return
+		}
 		if err != nil {
 			c.result = failure("Tool authorization failed")
 			return
@@ -64,40 +161,54 @@ func (c *preparedCall) prepare(ctx context.Context, current Context, msg ai.Assi
 	c.ready = true
 }
 
+func (c *preparedCall) invoke(ctx context.Context, emit EventSink) (result ToolResult) {
+	call := c.info.ToolCall
+	var mu sync.Mutex
+	accepting := true
+	start := time.Now()
+	defer func() {
+		c.duration = time.Since(start)
+		mu.Lock()
+		accepting = false
+		mu.Unlock()
+		if recover() != nil {
+			result = failure("Tool execution failed")
+		}
+	}()
+	result, err := c.tool.Execute(ctx, call.ID, c.info.Args, func(partial ToolResult) {
+		mu.Lock()
+		defer mu.Unlock()
+		if accepting && ctx.Err() == nil {
+			emit(Event{Type: ToolExecutionUpdate, ToolCall: call, Result: partial})
+		}
+	})
+	if err != nil {
+		return failure("Tool execution failed")
+	}
+	return result
+}
+
 func (c *preparedCall) execute(ctx context.Context, cfg LoopConfig, emit EventSink) {
 	if ctx.Err() != nil {
 		c.result = failure("Operation aborted")
 		return
 	}
-	call := c.info.ToolCall
-	start := time.Now()
-	// Isolate a panic in host code, including tools running on worker goroutines.
-	// Never replay the call or send panic details to the model.
+	c.result = c.invoke(ctx, emit)
 	defer func() {
 		if recover() != nil {
-			c.result = failure("Tool execution failed")
+			c.result = failure("Tool result processing failed")
 		}
-		c.duration = time.Since(start)
+		if ctx.Err() != nil {
+			c.result = failure("Operation aborted")
+		}
 	}()
-	result, err := c.tool.Execute(ctx, call.ID, c.info.Args, func(partial ToolResult) {
-		if ctx.Err() == nil {
-			emit(Event{Type: ToolExecutionUpdate, ToolCall: call, Result: partial})
-		}
-	})
-	if err != nil {
-		result = failure("Tool execution failed")
-	}
-	if ctx.Err() != nil {
-		c.result = failure("Operation aborted")
-		return
-	}
-	if cfg.AfterToolCall != nil {
-		result, err = cfg.AfterToolCall(ctx, c.info, result)
+	if cfg.AfterToolCall != nil && ctx.Err() == nil {
+		result, err := cfg.AfterToolCall(ctx, c.info, c.result)
 		if err != nil {
 			result = failure("Tool result processing failed")
 		}
+		c.result = result
 	}
-	c.result = result
 }
 
 func (c *preparedCall) end(emit EventSink) {
@@ -128,15 +239,9 @@ func executeToolCalls(ctx context.Context, current Context, msg ai.AssistantMess
 			continue
 		}
 		counts[call.ID]++
-		c := &preparedCall{info: ToolCallContext{ToolCall: call}}
-		for _, tool := range current.Tools {
-			if tool.Name == call.Name {
-				c.tool = tool
-				if tool.ExecutionMode == Sequential {
-					sequential = true
-				}
-				break
-			}
+		c := resolveCall(current.Tools, call)
+		if c.tool.ExecutionMode == Sequential {
+			sequential = true
 		}
 		calls = append(calls, c)
 	}

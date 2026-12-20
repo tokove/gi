@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -30,13 +31,28 @@ const (
 	Sequential ToolExecutionMode = "sequential"
 )
 
+// ToolReplay declares whether the host can safely repeat a call whose
+// outcome is unknown. The loop never retries tools automatically.
+type ToolReplay string
+
+const (
+	ReplayNever ToolReplay = "never"
+	ReplaySafe  ToolReplay = "safe"
+)
+
 // Tool is an opt-in host function. Execute must respect cancellation and
 // return only after all calls to update have finished. Unless marked
 // Sequential, a tool must be safe to invoke concurrently. Never put secrets
 // in model-visible content. Execution errors yield a generic tool failure.
 type Tool struct {
 	ai.Tool
-	Label         string
+	Label string
+	// PrepareArguments can adapt a detached JSON object before validation.
+	// Numbers use json.Number. The original call stays in the transcript.
+	PrepareArguments func(map[string]any) (map[string]any, error)
+	// OutputSchema describes successful StructuredContent for host callers.
+	OutputSchema  json.RawMessage
+	Replay        ToolReplay
 	ExecutionMode ToolExecutionMode
 	Execute       func(ctx context.Context, callID string, args map[string]any, update func(ToolResult)) (ToolResult, error)
 }
@@ -44,10 +60,14 @@ type Tool struct {
 // ToolResult passes Content to the model and keeps Details on the host.
 // A batch terminates the loop only when every result requests termination.
 type ToolResult struct {
-	Content   []ai.Content
-	Details   any
-	IsError   bool
-	Terminate bool
+	Content []ai.Content
+	Details any
+	// StructuredContent and Usage are for the host. They do not contribute
+	// to model input or the conversation's token estimate.
+	StructuredContent any
+	Usage             *ai.Usage
+	IsError           bool
+	Terminate         bool
 }
 
 // ToolCallContext provides the validated arguments and transcript to hooks.
@@ -120,9 +140,11 @@ type LoopConfig struct {
 	// PrepareNextTurn runs after turn_end only when another turn is scheduled.
 	PrepareNextTurn func(context.Context, TurnContext) (TurnUpdate, error)
 	// PrepareRequest runs on every request, before the context transforms.
-	PrepareRequest      func(context.Context, PrepareRequestContext) (RequestUpdate, error)
-	TransformContext    func(context.Context, []ai.Message) ([]ai.Message, error)
-	ConvertToLLM        func(context.Context, []ai.Message) ([]ai.Message, error)
+	PrepareRequest   func(context.Context, PrepareRequestContext) (RequestUpdate, error)
+	TransformContext func(context.Context, []ai.Message) ([]ai.Message, error)
+	ConvertToLLM     func(context.Context, []ai.Message) ([]ai.Message, error)
+	// MissingToolError may return a model-safe diagnostic for an unavailable tool.
+	MissingToolError    func(ai.ToolCall) string
 	BeforeToolCall      func(context.Context, ToolCallContext) (BeforeToolCallResult, error)
 	AfterToolCall       func(context.Context, ToolCallContext, ToolResult) (ToolResult, error)
 	FinishTurn          func(context.Context, TurnContext) (TurnDecision, error)

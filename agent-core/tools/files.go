@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -126,6 +127,32 @@ func Write(cwd string) agent.Tool {
 	return tool
 }
 
+// Normalize alternate edit shapes before validation and authorization.
+func prepareEditArguments(args map[string]any) (map[string]any, error) {
+	value := args["edits"]
+	if raw, ok := value.(string); ok {
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			return nil, err
+		}
+		args["edits"] = value
+	}
+	if single, ok := value.(map[string]any); ok {
+		args["edits"] = []any{single}
+	}
+	old, hasOld := args["oldText"].(string)
+	replacement, hasNew := args["newText"].(string)
+	if hasOld && hasNew {
+		edits, ok := args["edits"].([]any)
+		if args["edits"] != nil && !ok {
+			return args, nil
+		}
+		args["edits"] = append(edits, map[string]any{"oldText": old, "newText": replacement})
+		delete(args, "oldText")
+		delete(args, "newText")
+	}
+	return args, nil
+}
+
 // Edit holds the same per-path lock as Write while reading, validating all
 // replacements against the original file, and writing the result.
 func Edit(cwd string) agent.Tool {
@@ -212,6 +239,7 @@ func Edit(cwd string) agent.Tool {
 			}
 			return result(fmt.Sprintf("Successfully applied %d replacement(s).", len(changes))), nil
 		})
+	tool.PrepareArguments = prepareEditArguments
 	tool.ExecutionMode = agent.Sequential
 	return tool
 }

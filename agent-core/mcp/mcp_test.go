@@ -154,7 +154,7 @@ func TestStreamableHTTP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	server := testServer()
-	server.AddTool(&sdk.Tool{Name: "reject", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+	server.AddTool(&sdk.Tool{Name: "reject", OutputSchema: map[string]any{"type": "object"}, InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "declined"}}, StructuredContent: map[string]any{"ok": false}}, nil
 	})
 	httpServer := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil))
@@ -164,11 +164,11 @@ func TestStreamableHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	if len(tools) != 1 || tools[0].Name != "mcp__local__reject" {
+	if len(tools) != 1 || tools[0].Name != "mcp__local__reject" || len(tools[0].OutputSchema) == 0 {
 		t.Fatal(tools)
 	}
 	r, err := tools[0].Execute(ctx, "call", map[string]any{}, nil)
-	if err != nil || !r.IsError || r.Content[0].(ai.TextContent).Text != "declined" || r.Details.(ToolDetails).StructuredContent == nil {
+	if err != nil || !r.IsError || r.Content[0].(ai.TextContent).Text != "declined" || r.Details.(ToolDetails).StructuredContent == nil || r.StructuredContent == nil {
 		t.Fatal(r, err)
 	}
 }

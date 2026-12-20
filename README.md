@@ -123,6 +123,10 @@ Tool declarations appear in agent history as `agent.ToolStateChanges` system mes
 
 Expose only trusted tools. Arguments are validated against the tool schema before `BeforeToolCall` authorizes each operation. Tools receive a cancellation context. They run in parallel by default, with results recorded in call order. Use `agent.Sequential` on the loop or any tool in a batch to serialize the batch. Return a model-safe `ToolResult` with `IsError` for actionable feedback. Unexpected tool errors and panics become generic failures. The loop does not retry a tool on its own.
 
+Use `agent.RunToolCall(ctx, call, opts)` for individual or nested calls. Supply the allowed tools and the same authorization hooks through `agent.RunToolCallOptions`. The function returns `ToolCallOutcome` without adding history. `PrepareArguments` adapts a detached JSON object before validation. The hooks see the validated arguments and the original call. The built-in edit tool accepts legacy replacements, single objects and encoded edit arrays.
+
+`Tool.OutputSchema` describes `ToolResult.StructuredContent` for the host. The tool owns output conformance. Tool usage and structured results are available in the outcome or final execution event. Replay policy is metadata only.
+
 ### Optional session history
 
 `agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: history})` attaches one idle agent to an in-memory `*agent.SessionManager`. A nil manager starts a new history. Use `session.Prompt` or `session.Continue`. Only completed messages are appended. Call `session.Close()` before attaching the manager to another agent. The host owns durable conversation storage.
@@ -160,7 +164,7 @@ for _, tool := range discovered {
 }
 ```
 
-The host supplies authentication and may use `sdk.CommandTransport` for an approved local process. Tools expose server replies to the model, so review the server, arguments and returned data. Progress is forwarded during calls. Text over 20 KiB retains the beginning and end. Structured output is available through `mcp.ToolDetails`.
+The host supplies authentication and may use `sdk.CommandTransport` for an approved local process. Tools expose server replies to the model, so review the server, arguments and returned data. Progress is forwarded during calls. Text over 20 KiB retains the beginning and end. The server's structured output is available through both `ToolResult.StructuredContent` and `mcp.ToolDetails`.
 
 This implements direct tools. Automatic project configuration, OAuth flows, Code Mode, dynamic tool refresh, standalone resource browsing and saving large or binary results to disk are not included.
 

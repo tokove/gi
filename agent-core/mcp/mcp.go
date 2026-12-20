@@ -63,9 +63,18 @@ func Connect(ctx context.Context, server string, transport sdk.Transport) (*sdk.
 			session.Close()
 			return nil, nil, fmt.Errorf("mcp: invalid schema for %s: %w", toolName(server, original, nil), err)
 		}
+		var output json.RawMessage
+		if remote.OutputSchema != nil {
+			output, err = json.Marshal(remote.OutputSchema)
+			if err != nil {
+				session.Close()
+				return nil, nil, errors.New("mcp: invalid output schema")
+			}
+		}
 		tools = append(tools, agent.Tool{
-			Tool:  ai.Tool{Name: original, Description: remote.Description, Parameters: schema},
-			Label: server + "/" + original,
+			OutputSchema: output,
+			Tool:         ai.Tool{Name: original, Description: remote.Description, Parameters: schema},
+			Label:        server + "/" + original,
 			Execute: func(ctx context.Context, _ string, args map[string]any, update func(agent.ToolResult)) (agent.ToolResult, error) {
 				if err := ctx.Err(); err != nil {
 					return agent.ToolResult{}, err

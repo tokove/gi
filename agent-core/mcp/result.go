@@ -19,7 +19,11 @@ type ToolDetails struct {
 }
 
 func convert(server, tool string, resp *sdk.CallToolResult) agent.ToolResult {
-	r := agent.ToolResult{Details: ToolDetails{server, tool, resp.StructuredContent}, IsError: resp.IsError}
+	r := agent.ToolResult{
+		Details:           ToolDetails{server, tool, resp.StructuredContent},
+		StructuredContent: resp.StructuredContent,
+		IsError:           resp.IsError,
+	}
 	var texts []string
 	var images []ai.Content
 	text := func(s string) {

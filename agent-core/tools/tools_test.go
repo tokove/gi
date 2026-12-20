@@ -244,3 +244,30 @@ func TestMutationKeyThroughDirectoryLink(t *testing.T) {
 		}
 	}
 }
+
+func TestEditArgumentCompatibility(t *testing.T) {
+	dir := t.TempDir()
+	invoke(t, Write(dir), `{"path":"file","content":"a"}`, false)
+	for _, input := range []string{
+		`{"path":"file","oldText":"a","newText":"b"}`,
+		`{"path":"file","edits":{"oldText":"b","newText":"c"}}`,
+		`{"path":"file","edits":"[{\"oldText\":\"c\",\"newText\":\"d\"}]"}`,
+	} {
+		call := ai.ToolCall{Name: "edit", ID: "edit", Arguments: []byte(input)}
+		out := agent.RunToolCall(context.Background(), call, agent.RunToolCallOptions{
+			Tools: []agent.Tool{Edit(dir)},
+			BeforeToolCall: func(_ context.Context, c agent.ToolCallContext) (agent.BeforeToolCallResult, error) {
+				if len(c.Args["edits"].([]any)) != 1 || string(c.ToolCall.Arguments) != input {
+					t.Fatal(c)
+				}
+				return agent.BeforeToolCallResult{}, nil
+			},
+		})
+		if out.Result.IsError {
+			t.Fatal(out)
+		}
+	}
+	if got := invoke(t, Read(dir), `{"path":"file"}`, false); got != "d" {
+		t.Fatal(got)
+	}
+}
