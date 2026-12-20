@@ -16,6 +16,12 @@ go run ./examples/streaming "Explain Go interfaces in two sentences."
 
 Use `models.Complete` for a single response or iterate over `models.Stream` for incremental events. After iteration, `stream.Result()` returns the cached response without issuing another request. Breaking early stops consumption. The application owns message history and decides whether to execute tool calls.
 
+### Provider bindings
+
+Custom providers bind both functions in `ai.ProviderStreams` for each API. Use `models.Stream` or `models.Complete` with native protocol options, such as `ai.StreamOptions{ProtocolOptions: openaicompletions.Options{ReasoningEffort: "high"}}`. For a portable request use `models.StreamSimple` or `models.CompleteSimple` with `ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh}`.
+
+For streaming updates read `event.Partial` as a read-only snapshot. Use only final tool calls for execution. Check `ai.ValidateToolCall(input.Tools, call)` and authorize the operation in the host before invoking a tool.
+
 ## Verify locally
 
 Run these commands from `ai/`. The normal suite uses fakes and local HTTP servers.

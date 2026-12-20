@@ -14,16 +14,32 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-// API returns a protocol binding for a trusted service root, including its
-// version path if required. The binding is safe for concurrent requests.
-func API(baseURL string) ai.StreamFunc {
+// Options are protocol-specific settings for ai.StreamOptions.ProtocolOptions.
+type Options struct {
+	ReasoningEffort string
+}
+
+// Compat captures endpoint differences without looking up a vendor by name.
+type Compat struct {
+	// ThinkingFormat "deepseek" uses an explicit thinking switch.
+	// The zero value uses OpenAI's reasoning_effort field alone.
+	ThinkingFormat         string
+	DisableStreamUsage     bool
+	UseMaxCompletionTokens bool
+}
+
+// API binds the standard Chat Completions protocol to a trusted service root.
+func API(baseURL string) ai.ProviderStreams { return Compat{}.API(baseURL) }
+
+// API binds the configured protocol. Returned functions are concurrency-safe.
+func (compat Compat) API(baseURL string) ai.ProviderStreams {
 	endpoint := strings.TrimRight(baseURL, "/") + "/chat/completions"
-	return func(ctx context.Context, model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+	raw := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.StreamOptions) ai.AssistantMessageEventStream {
 		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
 			s := responseStream{yield: yield, msg: ai.AssistantMessage{
 				Model: model.ID, Provider: model.Provider, API: model.API,
 			}}
-			err := s.request(ctx, endpoint, model, input, opts)
+			err := s.request(ctx, endpoint, model, input, opts, compat)
 			if err != nil && !errors.Is(err, errStopped) {
 				if ctx.Err() != nil {
 					err = ctx.Err()
@@ -40,10 +56,34 @@ func API(baseURL string) ai.StreamFunc {
 			}
 		})
 	}
+	simple := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		resolved := opts.StreamOptions
+		level := opts.Reasoning
+		if level == "" && opts.Thinking != nil {
+			level = ai.ThinkingOff
+			if *opts.Thinking {
+				level = ai.ThinkingHigh
+			}
+		}
+		var effort string
+		if model.Reasoning {
+			if level == "" {
+				level = ai.ThinkingOff
+			}
+			if mapped, ok := model.ThinkingLevelMap[level]; ok {
+				effort = mapped
+			} else if level != ai.ThinkingOff {
+				effort = string(level)
+			}
+		}
+		resolved.ProtocolOptions = Options{ReasoningEffort: effort}
+		return raw(ctx, model, input, resolved)
+	}
+	return ai.ProviderStreams{Stream: raw, StreamSimple: simple}
 }
 
-func (s *responseStream) request(ctx context.Context, endpoint string, model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) error {
-	body, err := encode(model, input, opts)
+func (s *responseStream) request(ctx context.Context, endpoint string, model ai.Model, input ai.Context, opts ai.StreamOptions, compat Compat) error {
+	body, err := encode(model, input, opts, compat)
 	if err != nil {
 		return err
 	}
@@ -55,6 +95,9 @@ func (s *responseStream) request(ctx context.Context, endpoint string, model ai.
 	req.Header.Set("Content-Type", "application/json")
 	if opts.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+opts.APIKey)
+	}
+	for key, values := range opts.Headers {
+		req.Header[http.CanonicalHeaderKey(key)] = slices.Clone(values)
 	}
 	client := opts.HTTPClient
 	if client == nil {
@@ -75,13 +118,13 @@ func (s *responseStream) request(ctx context.Context, endpoint string, model ai.
 	return s.read(res.Body)
 }
 
-func encode(model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ([]byte, error) {
+func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Compat) ([]byte, error) {
 	messages := make([]map[string]any, 0, len(input.Messages)+1)
 	if input.SystemPrompt != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": input.SystemPrompt})
 	}
 	for i, m := range input.Messages {
-		msg, err := encodeMessage(m, model)
+		msg, err := encodeMessage(m, model, compat)
 		if err != nil {
 			return nil, fmt.Errorf("message %d: %w", i, err)
 		}
@@ -89,18 +132,36 @@ func encode(model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ([]by
 	}
 	body := map[string]any{
 		"model": model.ID, "messages": messages, "stream": true,
-		"stream_options": map[string]bool{"include_usage": true},
+	}
+	if !compat.DisableStreamUsage {
+		body["stream_options"] = map[string]bool{"include_usage": true}
 	}
 	if opts.Temperature != nil {
 		body["temperature"] = *opts.Temperature
 	}
 	if opts.MaxTokens > 0 {
-		body["max_tokens"] = opts.MaxTokens
+		key := "max_tokens"
+		if compat.UseMaxCompletionTokens {
+			key = "max_completion_tokens"
+		}
+		body[key] = opts.MaxTokens
 	}
-	if opts.Thinking != nil {
-		mode := "disabled"
-		if *opts.Thinking {
-			mode = "enabled"
+	var native Options
+	if opts.ProtocolOptions != nil {
+		var ok bool
+		native, ok = opts.ProtocolOptions.(Options)
+		if !ok {
+			return nil, errors.New("chat completions: expected openaicompletions.Options")
+		}
+	}
+	if native.ReasoningEffort != "" {
+		body["reasoning_effort"] = native.ReasoningEffort
+	}
+	if model.Reasoning && compat.ThinkingFormat == "deepseek" {
+		mode := "enabled"
+		if native.ReasoningEffort == "" || native.ReasoningEffort == "none" {
+			mode = "disabled"
+			delete(body, "reasoning_effort")
 		}
 		body["thinking"] = map[string]string{"type": mode}
 	}
@@ -123,7 +184,7 @@ func jsonObject(b []byte) bool {
 	return len(b) > 0 && b[0] == '{' && json.Valid(b)
 }
 
-func encodeMessage(m ai.Message, model ai.Model) (map[string]any, error) {
+func encodeMessage(m ai.Message, model ai.Model, compat Compat) (map[string]any, error) {
 	switch msg := m.(type) {
 	case ai.SystemMessage:
 		return map[string]any{"role": "system", "content": msg.Text}, nil
@@ -157,7 +218,7 @@ func encodeMessage(m ai.Message, model ai.Model) (map[string]any, error) {
 			switch v := block.(type) {
 			case ai.TextContent:
 			case ai.ThinkingContent:
-				if msg.Provider == model.Provider && msg.Model == model.ID {
+				if compat.ThinkingFormat == "deepseek" && msg.Provider == model.Provider && msg.Model == model.ID {
 					reasoning.WriteString(v.Thinking)
 				}
 			case ai.ToolCall:

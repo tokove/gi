@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"sync"
 )
@@ -15,8 +16,8 @@ import (
 type Provider struct {
 	ID       string
 	Models   []Model
-	API      StreamFunc
-	APIs     map[string]StreamFunc
+	API      ProviderStreams
+	APIs     map[string]ProviderStreams
 	APIKey   func(context.Context) (string, error)
 	Defaults StreamOptions
 }
@@ -32,6 +33,8 @@ func NewModels() *Models { return &Models{} }
 
 func cloneModel(m Model) Model {
 	m.Input = slices.Clone(m.Input)
+	m.ThinkingLevelMap = maps.Clone(m.ThinkingLevelMap)
+	m.Headers = m.Headers.Clone()
 	return m
 }
 
@@ -41,16 +44,26 @@ func (ms *Models) SetProvider(p Provider) error {
 	if p.ID == "" {
 		return errors.New("ai: missing provider ID")
 	}
-	if (p.API == nil) == (len(p.APIs) == 0) {
+	single := p.API.Stream != nil || p.API.StreamSimple != nil
+	if single == (len(p.APIs) > 0) {
 		return errors.New("ai: supply either API or APIs")
 	}
+	if single && (p.API.Stream == nil || p.API.StreamSimple == nil) {
+		return errors.New("ai: incomplete protocol binding")
+	}
+	for id, binding := range p.APIs {
+		if id == "" || binding.Stream == nil || binding.StreamSimple == nil {
+			return fmt.Errorf("ai: incomplete protocol binding %q", id)
+		}
+	}
+	p.Defaults.Headers = p.Defaults.Headers.Clone()
 	p.Models = slices.Clone(p.Models)
 	seen := make(map[string]bool)
 	for i, m := range p.Models {
 		if m.ID == "" || seen[m.ID] || m.Provider != "" && m.Provider != p.ID {
 			return fmt.Errorf("ai: invalid or duplicate model %q for provider %q", m.ID, p.ID)
 		}
-		if m.API == "" || p.API == nil && p.APIs[m.API] == nil {
+		if m.API == "" || !single && p.APIs[m.API].Stream == nil {
 			return fmt.Errorf("ai: missing protocol %q for model %q", m.API, m.ID)
 		}
 		seen[m.ID] = true
@@ -108,11 +121,22 @@ func (ms *Models) GetModel(provider, id string) (Model, error) {
 	return Model{}, fmt.Errorf("ai: unknown model %q for provider %q", id, provider)
 }
 
-func (p Provider) options(ctx context.Context, opts StreamOptions) (StreamOptions, error) {
+func (p Provider) options(ctx context.Context, model Model, opts StreamOptions) (StreamOptions, error) {
+	headers := make(http.Header)
+	for _, src := range []http.Header{p.Defaults.Headers, model.Headers, opts.Headers} {
+		for key, values := range src {
+			headers[http.CanonicalHeaderKey(key)] = slices.Clone(values)
+		}
+	}
+	// Explicit request credentials take precedence over inherited headers.
+	if opts.APIKey != "" && opts.Headers.Get("Authorization") == "" {
+		headers.Del("Authorization")
+	}
+	opts.Headers = headers
 	if opts.APIKey == "" {
 		opts.APIKey = p.Defaults.APIKey
 	}
-	if opts.APIKey == "" && p.APIKey != nil {
+	if opts.APIKey == "" && headers.Get("Authorization") == "" && p.APIKey != nil {
 		key, err := p.APIKey(ctx)
 		if err != nil {
 			return StreamOptions{}, fmt.Errorf("ai: resolving credentials for %q: %w", p.ID, err)
@@ -146,7 +170,9 @@ func ErrorEvent(msg AssistantMessage, err error) AssistantMessageEvent {
 
 // Stream returns a lazy stream. The provider is resolved on first iteration.
 func (ms *Models) Stream(ctx context.Context, model Model, input Context, opts StreamOptions) AssistantMessageEventStream {
-	return ms.StreamSimple(ctx, model, input, SimpleStreamOptions{StreamOptions: opts})
+	return ms.dispatch(ctx, model, opts, func(binding ProviderStreams, resolved StreamOptions) AssistantMessageEventStream {
+		return binding.Stream(ctx, model, input, resolved)
+	})
 }
 
 // Complete consumes Stream and returns any partial output on failure.
@@ -157,6 +183,14 @@ func (ms *Models) Complete(ctx context.Context, model Model, input Context, opts
 // StreamSimple is suitable for use as a StreamFunc. It releases the registry
 // lock before resolving credentials or invoking application code.
 func (ms *Models) StreamSimple(ctx context.Context, model Model, input Context, opts SimpleStreamOptions) AssistantMessageEventStream {
+	return ms.dispatch(ctx, model, opts.StreamOptions, func(binding ProviderStreams, resolved StreamOptions) AssistantMessageEventStream {
+		simple := opts
+		simple.StreamOptions = resolved
+		return binding.StreamSimple(ctx, model, input, simple)
+	})
+}
+
+func (ms *Models) dispatch(ctx context.Context, model Model, opts StreamOptions, invoke func(ProviderStreams, StreamOptions) AssistantMessageEventStream) AssistantMessageEventStream {
 	return NewEventStream(func(yield func(AssistantMessageEvent) bool) {
 		fail := func(err error) {
 			yield(ErrorEvent(AssistantMessage{Model: model.ID, Provider: model.Provider, API: model.API}, err))
@@ -171,15 +205,14 @@ func (ms *Models) StreamSimple(ctx context.Context, model Model, input Context, 
 			return
 		}
 		stream := p.API
-		if stream == nil {
+		if stream.Stream == nil {
 			stream = p.APIs[model.API]
 		}
-		if stream == nil {
+		if stream.Stream == nil {
 			fail(fmt.Errorf("ai: provider %q has no protocol %q", model.Provider, model.API))
 			return
 		}
-		resolved := opts
-		resolved.StreamOptions, err = p.options(ctx, opts.StreamOptions)
+		resolved, err := p.options(ctx, model, opts)
 		if err != nil {
 			fail(err)
 			return
@@ -188,7 +221,7 @@ func (ms *Models) StreamSimple(ctx context.Context, model Model, input Context, 
 			fail(err)
 			return
 		}
-		stream(ctx, model, input, resolved)(yield)
+		invoke(stream, resolved)(yield)
 	})
 }
 

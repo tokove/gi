@@ -9,6 +9,12 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
+func binding(fn ai.StreamFunc) ai.ProviderStreams {
+	return ai.ProviderStreams{StreamSimple: fn, Stream: func(ctx context.Context, m ai.Model, c ai.Context, o ai.StreamOptions) ai.AssistantMessageEventStream {
+		return fn(ctx, m, c, ai.SimpleStreamOptions{StreamOptions: o})
+	}}
+}
+
 func fake(name string) ai.StreamFunc {
 	return func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 		return func(yield func(ai.AssistantMessageEvent) bool) {
@@ -26,7 +32,7 @@ func fake(name string) ai.StreamFunc {
 func TestModels(t *testing.T) {
 	ms := ai.NewModels()
 	var stream ai.StreamFunc = ms.StreamSimple
-	p := ai.Provider{ID: "test", APIs: map[string]ai.StreamFunc{"a": fake("one"), "b": fake("two")},
+	p := ai.Provider{ID: "test", APIs: map[string]ai.ProviderStreams{"a": binding(fake("one")), "b": binding(fake("two"))},
 		Models: []ai.Model{{ID: "m", API: "b", Input: []string{"text"}}}}
 	if err := ms.SetProvider(p); err != nil {
 		t.Fatal(err)
@@ -71,12 +77,12 @@ func TestOptionsAndCancellation(t *testing.T) {
 	authErr := errors.New("unavailable")
 	p := ai.Provider{ID: "p", Defaults: ai.StreamOptions{MaxTokens: 42, Temperature: &def},
 		APIKey: func(context.Context) (string, error) { authCalls++; return "", authErr },
-		API: func(ctx context.Context, m ai.Model, c ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		API: binding(func(ctx context.Context, m ai.Model, c ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 			if o.APIKey != "override" || o.MaxTokens != 42 || *o.Temperature != 0 || o.Thinking == nil || !*o.Thinking {
 				t.Fatal("wrong options")
 			}
 			return fake("ok")(ctx, m, c, o)
-		}}
+		})}
 	if err := ms.SetProvider(p); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +106,7 @@ func TestOptionsAndCancellation(t *testing.T) {
 
 func TestConcurrentReplacement(t *testing.T) {
 	ms := ai.NewModels()
-	p := ai.Provider{ID: "test", API: fake("ok"), Models: []ai.Model{{ID: "m", API: "a"}}}
+	p := ai.Provider{ID: "test", API: binding(fake("ok")), Models: []ai.Model{{ID: "m", API: "a"}}}
 	if err := ms.SetProvider(p); err != nil {
 		t.Fatal(err)
 	}
@@ -128,4 +134,35 @@ func TestConcurrentReplacement(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestSeparateProtocolEntryPoints(t *testing.T) {
+	ms := ai.NewModels()
+	b := binding(fake("simple"))
+	b.Stream = func(ctx context.Context, m ai.Model, c ai.Context, o ai.StreamOptions) ai.AssistantMessageEventStream {
+		if o.ProtocolOptions != "native" || o.Headers.Get("X-Test") != "request" || o.Headers.Get("X-Other") != "model" {
+			t.Fatal("raw options or header precedence")
+		}
+		return fake("raw")(ctx, m, c, ai.SimpleStreamOptions{})
+	}
+	model := ai.Model{ID: "m", API: "test", Headers: map[string][]string{"X-Test": {"model"}, "X-Other": {"model"}}, ThinkingLevelMap: map[ai.ThinkingLevel]string{ai.ThinkingHigh: "high"}}
+	p := ai.Provider{ID: "test", Models: []ai.Model{model}, API: b, Defaults: ai.StreamOptions{Headers: map[string][]string{"X-Other": {"default"}}}}
+	if err := ms.SetProvider(p); err != nil {
+		t.Fatal(err)
+	}
+	model.Headers.Set("X-Other", "modified")
+	model.ThinkingLevelMap[ai.ThinkingHigh] = "modified"
+	m, err := ms.GetModel("test", "m")
+	if err != nil || m.ThinkingLevelMap[ai.ThinkingHigh] != "high" {
+		t.Fatal(m, err)
+	}
+	ctx := context.Background()
+	raw, err := ms.Complete(ctx, m, ai.Context{}, ai.StreamOptions{ProtocolOptions: "native", Headers: map[string][]string{"x-test": {"request"}}})
+	if err != nil || raw.Text() != "raw" {
+		t.Fatal(raw, err)
+	}
+	simple, err := ms.CompleteSimple(ctx, m, ai.Context{}, ai.SimpleStreamOptions{})
+	if err != nil || simple.Text() != "simple" {
+		t.Fatal(simple, err)
+	}
 }

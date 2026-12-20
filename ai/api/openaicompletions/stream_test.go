@@ -17,13 +17,13 @@ import (
 	"github.com/tokove/gi/ai/api/openaicompletions"
 )
 
-var testModel = ai.Model{Provider: "test", ID: "chat", API: "openai-completions"}
+var testModel = ai.Model{Provider: "test", ID: "chat", Reasoning: true, API: "openai-completions"}
 
 func serve(t *testing.T, h http.HandlerFunc) ai.StreamFunc {
 	t.Helper()
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
-	return openaicompletions.API(server.URL + "/v1/")
+	return openaicompletions.Compat{ThinkingFormat: "deepseek"}.API(server.URL + "/v1/").StreamSimple
 }
 
 func TestStream(t *testing.T) {
@@ -214,5 +214,50 @@ data: [DONE]
 		if (call.ArgumentsError != "") != (i == 0) || string(call.Arguments) != "{}" || strings.Contains(call.ArgumentsError, "secret") {
 			t.Error(call)
 		}
+	}
+}
+
+func TestProtocolOptionsAndCompatibility(t *testing.T) {
+	requests := make(chan map[string]any, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		requests <- body
+		io.WriteString(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`)
+	}))
+	defer server.Close()
+	ctx := context.Background()
+	b := openaicompletions.Compat{UseMaxCompletionTokens: true, DisableStreamUsage: true}.API(server.URL)
+	m := testModel
+	m.ThinkingLevelMap = map[ai.ThinkingLevel]string{ai.ThinkingMedium: "high"}
+	input := ai.Context{Messages: []ai.Message{ai.AssistantMessage{Provider: m.Provider, Model: m.ID, Content: []ai.Content{ai.ThinkingContent{Thinking: "private"}}}}}
+	raw := ai.StreamOptions{ProtocolOptions: openaicompletions.Options{ReasoningEffort: "medium"}, MaxTokens: 42}
+	if _, err := b.Stream(ctx, m, input, raw).Result(); err != nil {
+		t.Fatal(err)
+	}
+	wire := <-requests
+	if wire["thinking"] != nil || wire["reasoning_effort"] != "medium" || wire["max_completion_tokens"] != float64(42) || wire["stream_options"] != nil || strings.Contains(fmt.Sprint(wire), "private") {
+		t.Fatal(wire)
+	}
+	if _, err := b.StreamSimple(ctx, m, input, ai.SimpleStreamOptions{Reasoning: ai.ThinkingMedium}).Result(); err != nil {
+		t.Fatal(err)
+	}
+	wire = <-requests
+	if wire["thinking"] != nil || wire["reasoning_effort"] != "high" {
+		t.Fatal(wire)
+	}
+	ds := openaicompletions.Compat{ThinkingFormat: "deepseek"}.API(server.URL)
+	if _, err := ds.StreamSimple(ctx, m, input, ai.SimpleStreamOptions{Reasoning: ai.ThinkingOff}).Result(); err != nil {
+		t.Fatal(err)
+	}
+	wire = <-requests
+	if wire["thinking"].(map[string]any)["type"] != "disabled" || wire["reasoning_effort"] != nil {
+		t.Fatal(wire)
 	}
 }

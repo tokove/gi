@@ -12,15 +12,19 @@ import (
 // New returns an independent catalog. Credentials are read from DEEPSEEK_API_KEY
 // at request time unless a caller supplies an explicit key.
 func New() ai.Provider {
+	efforts := map[ai.ThinkingLevel]string{
+		ai.ThinkingMinimal: "low", ai.ThinkingLow: "low", ai.ThinkingMedium: "high",
+		ai.ThinkingHigh: "high", ai.ThinkingXHigh: "high", ai.ThinkingMax: "max",
+	}
 	return ai.Provider{
 		ID:     "deepseek",
-		API:    openaicompletions.API("https://api.deepseek.com"),
+		API:    openaicompletions.Compat{ThinkingFormat: "deepseek"}.API("https://api.deepseek.com"),
 		APIKey: func(context.Context) (string, error) { return os.Getenv("DEEPSEEK_API_KEY"), nil },
 		Models: []ai.Model{
 			{ID: "deepseek-flash", Name: "DeepSeek Flash", API: "openai-completions",
-				Input: []string{"text", "image"}, Reasoning: true, ContextWindow: 1 << 20, MaxTokens: 384 << 10},
+				Input: []string{"text", "image"}, Reasoning: true, ThinkingLevelMap: efforts, ContextWindow: 1 << 20, MaxTokens: 384 << 10},
 			{ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro", API: "openai-completions",
-				Input: []string{"text"}, Reasoning: true, ContextWindow: 1 << 20, MaxTokens: 384 << 10},
+				Input: []string{"text"}, Reasoning: true, ThinkingLevelMap: efforts, ContextWindow: 1 << 20, MaxTokens: 384 << 10},
 		},
 	}
 }

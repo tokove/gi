@@ -15,9 +15,12 @@ import (
 // Model identifies a catalog entry. Provider and API select the service and
 // wire protocol respectively. A zero token limit means unspecified.
 type Model struct {
-	ID, Name, Provider, API  string
-	Reasoning                bool
-	Input                    []string
+	ID, Name, Provider, API string
+	Reasoning               bool
+	Input                   []string
+	// ThinkingLevelMap translates normalized levels to protocol effort names.
+	ThinkingLevelMap         map[ThinkingLevel]string
+	Headers                  http.Header
 	ContextWindow, MaxTokens int
 }
 
@@ -127,13 +130,30 @@ type StreamOptions struct {
 	MaxTokens   int
 	Temperature *float64
 	HTTPClient  *http.Client
+	Headers     http.Header
+	// ProtocolOptions is the selected protocol's typed options value for Stream.
+	ProtocolOptions any
 }
 
-// SimpleStreamOptions adds a provider-neutral reasoning preference.
-// A nil Thinking leaves the model's default unchanged.
+// ThinkingLevel is a provider-neutral request for reasoning effort.
+type ThinkingLevel string
+
+const (
+	ThinkingOff     ThinkingLevel = "off"
+	ThinkingMinimal ThinkingLevel = "minimal"
+	ThinkingLow     ThinkingLevel = "low"
+	ThinkingMedium  ThinkingLevel = "medium"
+	ThinkingHigh    ThinkingLevel = "high"
+	ThinkingXHigh   ThinkingLevel = "xhigh"
+	ThinkingMax     ThinkingLevel = "max"
+)
+
+// SimpleStreamOptions accepts a normalized reasoning level. Reasoning takes
+// precedence over the optional boolean. ProtocolOptions belongs to Stream.
 type SimpleStreamOptions struct {
 	StreamOptions
-	Thinking *bool
+	Thinking  *bool
+	Reasoning ThinkingLevel
 }
 
 type EventType string
@@ -244,3 +264,11 @@ func (s AssistantMessageEventStream) Result() (AssistantMessage, error) {
 
 // StreamFunc is the simple model invocation signature used by agents.
 type StreamFunc func(context.Context, Model, Context, SimpleStreamOptions) AssistantMessageEventStream
+
+// ProviderStreams binds both entry points of a protocol. Stream accepts
+// protocol-specific options. StreamSimple translates portable preferences.
+// Both functions must honor ctx and be safe for concurrent calls.
+type ProviderStreams struct {
+	Stream       func(context.Context, Model, Context, StreamOptions) AssistantMessageEventStream
+	StreamSimple StreamFunc
+}
