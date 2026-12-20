@@ -142,7 +142,7 @@ func TestAgentAbortAndExclusion(t *testing.T) {
 				t.Fatal(s)
 			}
 			if where == "tool" {
-				if len(s.Messages) != 3 || !s.Messages[2].(ai.ToolResultMessage).IsError {
+				if len(s.Messages) != 4 || !s.Messages[3].(ai.ToolResultMessage).IsError {
 					t.Fatal(s.Messages)
 				}
 			}

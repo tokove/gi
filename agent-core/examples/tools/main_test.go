@@ -14,7 +14,7 @@ func TestToolRoundTrip(t *testing.T) {
 	if err := run(ctx, &output); err != nil {
 		t.Fatal(err)
 	}
-	const want = "Calling stock\n12 units available.\nRecorded 4 messages.\n"
+	const want = "Calling stock\n12 units available.\nRecorded 5 messages (including tool declarations).\n"
 	if got := output.String(); got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}

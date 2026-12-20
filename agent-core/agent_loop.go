@@ -99,12 +99,12 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 	emit(Event{Type: AgentStart})
 	defer func() { emit(Event{Type: AgentEnd, Messages: slices.Clone(added), Err: err}) }()
 	emit(Event{Type: TurnStart})
-	for _, m := range prompts {
+	for _, m := range declareToolChanges(current, prompts) {
 		deliver(m)
 	}
 	pending := poll(cfg.GetSteeringMessages)
 	for {
-		for _, m := range pending {
+		for _, m := range declareToolChanges(current, pending) {
 			deliver(m)
 		}
 		if cfg.PrepareRequest != nil {
@@ -116,6 +116,11 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 				return added, hookErr
 			}
 			applyUpdate(&current, &cfg, update)
+			if update.Context != nil {
+				for _, m := range declareToolChanges(current, nil) {
+					deliver(m)
+				}
+			}
 		}
 		msg, modelErr := streamAssistantResponse(ctx, current, cfg, emit)
 		record(msg)
@@ -222,7 +227,7 @@ func streamAssistantResponse(ctx context.Context, current Context, cfg LoopConfi
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
-	input := ai.Context{SystemPrompt: current.SystemPrompt, Messages: messages}
+	input := ai.Context{SystemPrompt: current.SystemPrompt, Messages: modelMessages(messages)}
 	for _, t := range current.Tools {
 		input.Tools = append(input.Tools, t.Tool)
 	}

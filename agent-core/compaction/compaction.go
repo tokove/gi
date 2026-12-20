@@ -99,8 +99,8 @@ func FindCutPoint(messages []ai.Message, keep int) int {
 		if total < keep {
 			continue
 		}
-		switch messages[i].(type) {
-		case ai.ToolResultMessage, ai.SystemMessage:
+		switch messages[i].Role() {
+		case "toolResult", "system":
 			continue
 		}
 		return i

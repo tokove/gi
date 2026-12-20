@@ -207,7 +207,10 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 	if cut == 0 || cut == 1 && indexes[0] < 0 {
 		return false, nil
 	}
-	prefix := messages[:cut:cut]
+	prefix := modelMessages(messages[:cut:cut])
+	if len(prefix) == 0 || len(prefix) == 1 && indexes[0] < 0 {
+		return false, nil
+	}
 	var summary string
 	var err error
 	if s.summarize != nil {

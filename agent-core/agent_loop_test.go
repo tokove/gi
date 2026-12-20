@@ -55,12 +55,12 @@ func TestLoop(t *testing.T) {
 		StreamOptions: ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh},
 		TransformContext: func(ctx context.Context, m []ai.Message) ([]ai.Message, error) {
 			stages = append(stages, "transform")
-			m[0] = ai.User("transformed")
+			m[1] = ai.User("transformed")
 			return m, nil
 		},
 		ConvertToLLM: func(ctx context.Context, m []ai.Message) ([]ai.Message, error) {
 			stages = append(stages, "convert")
-			if m[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "transformed" {
+			if m[1].(ai.UserMessage).Content[0].(ai.TextContent).Text != "transformed" {
 				t.Error("wrong transform order")
 			}
 			return m, nil
@@ -84,7 +84,7 @@ func TestLoop(t *testing.T) {
 			return reply(ai.Stop, ai.TextContent{Text: "done"})
 		},
 		BeforeToolCall: func(_ context.Context, c agent.ToolCallContext) (agent.BeforeToolCallResult, error) {
-			if c.Args["key"] != "value" || len(c.Context.Messages) != 2 {
+			if c.Args["key"] != "value" || len(c.Context.Messages) != 3 {
 				t.Fatal(c)
 			}
 			return agent.BeforeToolCallResult{}, nil
@@ -98,15 +98,16 @@ func TestLoop(t *testing.T) {
 	input := agent.Context{SystemPrompt: "system", Tools: []agent.Tool{tool}}
 	added, err := agent.RunAgentLoop(context.Background(), []ai.Message{ai.User("original")}, input, cfg, func(e agent.Event) {
 		events = append(events, e.Type)
-		if e.Type == agent.AgentEnd && len(e.Messages) != 4 {
+		if e.Type == agent.AgentEnd && len(e.Messages) != 5 {
 			t.Error("missing messages")
 		}
 	})
-	if err != nil || len(added) != 4 || added[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "original" {
+	if err != nil || len(added) != 5 || added[0].(agent.ToolStateChanges).ToolsAdded[0].Name != "lookup" || added[1].(ai.UserMessage).Content[0].(ai.TextContent).Text != "original" {
 		t.Fatal(err, added)
 	}
 	want := []agent.EventType{
 		agent.AgentStart, agent.TurnStart, agent.MessageStart, agent.MessageEnd,
+		agent.MessageStart, agent.MessageEnd,
 		agent.MessageStart, agent.MessageUpdate, agent.MessageEnd,
 		agent.ToolExecutionStart, agent.ToolExecutionUpdate, agent.ToolExecutionEnd,
 		agent.MessageStart, agent.MessageEnd, agent.TurnEnd,
@@ -159,10 +160,10 @@ func TestToolPolicy(t *testing.T) {
 			}
 			input := agent.Context{Tools: []agent.Tool{tool}, Messages: []ai.Message{ai.User("go")}}
 			messages, err := agent.RunAgentLoopContinue(context.Background(), input, cfg, nil)
-			if err != nil || len(messages) < 2 {
+			if err != nil || len(messages) < 3 {
 				t.Fatal(messages, err)
 			}
-			for _, m := range messages[1:] {
+			for _, m := range messages[2:] {
 				r := m.(ai.ToolResultMessage)
 				if !r.IsError || strings.Contains(r.Content[0].(ai.TextContent).Text, "secret") {
 					t.Fatal("unsafe result")
@@ -247,10 +248,10 @@ func TestCancelBeforeExecution(t *testing.T) {
 		},
 	}
 	messages, err := agent.RunAgentLoop(ctx, []ai.Message{ai.User("run")}, agent.Context{Tools: []agent.Tool{tool}}, cfg, nil)
-	if !errors.Is(err, context.Canceled) || len(messages) != 4 {
+	if !errors.Is(err, context.Canceled) || len(messages) != 5 {
 		t.Fatal(messages, err)
 	}
-	for _, m := range messages[2:] {
+	for _, m := range messages[3:] {
 		if !m.(ai.ToolResultMessage).IsError {
 			t.Fatal(m)
 		}

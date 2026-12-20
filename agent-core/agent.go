@@ -77,8 +77,12 @@ type Agent struct {
 // first use, typically the StreamSimple method of an ai.Models instance.
 func New(opts Options) *Agent {
 	level := thinkingLevel(opts.LoopConfig.StreamOptions)
+	initial := snapshot(opts.InitialState)
+	if len(initial.Messages) == 0 {
+		initial.Messages = declareToolChanges(initial, nil)
+	}
 	return &Agent{
-		state:    State{Context: snapshot(opts.InitialState), Model: opts.LoopConfig.Model, ThinkingLevel: level},
+		state:    State{Context: initial, Model: opts.LoopConfig.Model, ThinkingLevel: level},
 		cfg:      opts.LoopConfig,
 		steering: queue{mode: opts.SteeringMode},
 		followUp: queue{mode: opts.FollowUpMode},
@@ -227,7 +231,7 @@ func (a *Agent) Reset() error {
 	if a.done != nil || a.attached {
 		return ErrBusy
 	}
-	a.state.Messages = nil
+	a.state.Messages = declareToolChanges(Context{Tools: a.state.Tools}, nil)
 	a.state.Err = nil
 	a.steering.messages = nil
 	a.followUp.messages = nil

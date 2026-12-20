@@ -51,7 +51,7 @@ func TestSessionRestore(t *testing.T) {
 	if err := s.Prompt(ctx, "first"); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Entries()) != 4 {
+	if len(m.Entries()) != 5 {
 		t.Fatal("stream deltas should not be recorded", m.Entries())
 	}
 	if err := s.Close(); err != nil {
@@ -63,7 +63,7 @@ func TestSessionRestore(t *testing.T) {
 	if err := a.Prompt(ctx, "detached"); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Entries()) != 4 {
+	if len(m.Entries()) != 5 {
 		t.Fatal("subscriber not removed")
 	}
 	opts.InitialState.SystemPrompt = "new"
@@ -76,7 +76,7 @@ func TestSessionRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := m.Entries()
-	if len(entries) != 6 || entries[5].ParentID != entries[4].ID {
+	if len(entries) != 7 || entries[6].ParentID != entries[5].ID {
 		t.Fatal(entries)
 	}
 }
@@ -127,23 +127,30 @@ func TestSessionAutoCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := m.Entries()
-	if len(entries) != 5 || entries[3].Summary != "recap" || entries[3].FirstKeptEntryID != entries[2].ID || entries[3].TokensBefore != 92 {
+	if len(entries) != 7 || entries[4].Summary != "recap" || entries[4].FirstKeptEntryID != entries[3].ID || entries[4].TokensBefore != 92 {
 		t.Fatal(entries)
 	}
-	if summaries != 1 || len(a.State().Messages) != 3 || len(m.BuildSessionContext()) != 3 {
+	// The old declaration is outside the retained prefix, so the loop
+	// declares the active tool again after compaction.
+	for _, i := range []int{2, 5} {
+		if change, ok := entries[i].Message.(agent.ToolStateChanges); !ok || len(change.ToolsAdded) != 1 || change.ToolsAdded[0].Name != "lookup" {
+			t.Fatal(entries[i])
+		}
+	}
+	if summaries != 1 || len(a.State().Messages) != 4 || len(m.BuildSessionContext()) != 4 {
 		t.Fatal("incorrect projection")
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.AppendCompaction("new summary", entries[4].ID, 123); err != nil {
+	if _, err := m.AppendCompaction("new summary", entries[6].ID, 123); err != nil {
 		t.Fatal(err)
 	}
 	active := m.BuildSessionContext()
 	if len(active) != 2 || !strings.Contains(active[0].(ai.UserMessage).Content[0].(ai.TextContent).Text, "new summary") {
 		t.Fatal(active)
 	}
-	if len(m.Entries()) != 6 {
+	if len(m.Entries()) != 8 {
 		t.Fatal("lost original entries")
 	}
 }

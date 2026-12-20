@@ -116,7 +116,7 @@ func (m *SessionManager) compact(summary string, first, tokens int) (string, err
 		return "", errors.New("agent: invalid compaction")
 	}
 	switch m.entries[first].Message.(type) {
-	case ai.ToolResultMessage, ai.SystemMessage:
+	case ai.ToolResultMessage, ai.SystemMessage, ToolStateChanges:
 		return "", errors.New("agent: cannot split a tool call")
 	}
 	m.first = first
