@@ -139,6 +139,27 @@ Call `list, diagnostics, err := skills.Load(ctx, userDir, projectDir)` with trus
 
 With a read tool enabled, append `skills.FormatForPrompt(list)` to the system prompt. The host can load the current instructions using `list[i].Read(ctx)`, including for manual-only skills omitted from the prompt. The host selects roots and handles explicit invocation. No scripts run during discovery.
 
+### MCP tools
+
+Use `mcp.Connect` from `github.com/tokove/gi/agent-core/mcp` with a trusted transport from `github.com/modelcontextprotocol/go-sdk/mcp` (imported as `sdk`). Choose distinct server names after punctuation is replaced with underscores. Keep the returned session open while its tools are in use.
+
+```go
+session, discovered, err := mcp.Connect(ctx, "docs", &sdk.StreamableClientTransport{Endpoint: endpoint})
+if err != nil {
+	return err
+}
+defer session.Close()
+for _, tool := range discovered {
+	if tool.Name == "mcp__docs__search" {
+		initial.Tools = append(initial.Tools, tool)
+	}
+}
+```
+
+The host supplies authentication and may use `sdk.CommandTransport` for an approved local process. Tools expose server replies to the model, so review the server, arguments and returned data. Progress is forwarded during calls. Text over 20 KiB retains the beginning and end. Structured output is available through `mcp.ToolDetails`.
+
+This implements direct tools. Automatic project configuration, OAuth flows, Code Mode, dynamic tool refresh, standalone resource browsing and saving large or binary results to disk are not included.
+
 ## Verify locally
 
 Run these commands from both `ai/` and `agent-core/`. The normal suite uses fakes and local HTTP servers.
