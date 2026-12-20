@@ -73,6 +73,7 @@ gi/
 - Follow [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments). Prefer the standard library. Document ownership, concurrency, and cancellation on public APIs.
 - Format changed Go files with `gofmt`. Run `go test ./...` and `go vet ./...` from each affected module root. Run `go test -race ./...` for concurrency changes.
 - Use deterministic fake models and tools. Keep live integration tests opt-in. Skip Go checks for documentation-only changes.
+- After every coding task, include a concise gi vs Pi comparison in the final response. Cover the changed behavior, link the relevant Pi source, and identify matches, intentional Go adaptations, remaining gaps, and unverified behavior. Distinguish source review from behavior confirmed by tests.
 - Report verification results and unverified behavior. Obtain explicit authorization before publishing releases or performing destructive repository operations.
 
 ## Git commits
