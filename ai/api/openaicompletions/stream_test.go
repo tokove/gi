@@ -150,6 +150,12 @@ func TestFailures(t *testing.T) {
 	} {
 		stream := serve(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); io.WriteString(w, tc.data) })
 		msg, err := stream(context.Background(), testModel, ai.Context{}, ai.SimpleStreamOptions{}).Result()
+		if tc.status == 401 {
+			var responseErr *openaicompletions.HTTPError
+			if !errors.As(err, &responseErr) || responseErr.StatusCode != 401 {
+				t.Fatal("missing HTTP status", err)
+			}
+		}
 		if err == nil || strings.Contains(err.Error(), "secret") || msg.StopReason != ai.Error || msg.Text() != tc.partial {
 			t.Fatal(msg, err)
 		}
@@ -259,5 +265,28 @@ data: [DONE]
 	wire = <-requests
 	if wire["thinking"].(map[string]any)["type"] != "disabled" || wire["reasoning_effort"] != nil {
 		t.Fatal(wire)
+	}
+}
+
+func TestUsageFallbackAndCost(t *testing.T) {
+	stream := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop","usage":{"prompt_tokens":20,"cached_tokens":7,"prompt_cache_hit_tokens":5,"prompt_tokens_details":{"cached_tokens":4,"cache_write_tokens":6},"completion_tokens":10,"reasoning_tokens":8}}]}
+
+data: [DONE]
+
+`)
+	})
+	m := testModel
+	m.Cost = ai.ModelCost{Input: 1, Output: 2, CacheRead: 0.25, CacheWrite: 1.5}
+	reply, err := stream(context.Background(), m, ai.Context{}, ai.SimpleStreamOptions{}).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := reply.Usage
+	if u.Input != 10 || u.Output != 10 || u.Reasoning != 8 || u.CacheWrite != 6 || u.CacheRead != 4 || u.TotalTokens != 30 {
+		t.Fatal(u)
+	}
+	if u.Cost.Input != 10e-6 || u.Cost.Output != 20e-6 || u.Cost.CacheRead != 1e-6 || u.Cost.CacheWrite != 9e-6 || u.Cost.Total < 39.999e-6 || u.Cost.Total > 40.001e-6 {
+		t.Fatal(u.Cost)
 	}
 }

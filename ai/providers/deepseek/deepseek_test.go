@@ -52,7 +52,7 @@ func TestDeepSeek(t *testing.T) {
 		}
 	}
 	reply, err := stream.Result()
-	if err != nil || reply.Text() != "OK" || reply.Usage.Input != 3 || reply.Usage.CacheRead != 1 || calls != 1 {
+	if err != nil || reply.Text() != "OK" || reply.Usage.Cost.Total <= 0 || reply.Usage.Input != 3 || reply.Usage.CacheRead != 1 || calls != 1 {
 		t.Fatal(reply, err)
 	}
 }

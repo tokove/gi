@@ -22,6 +22,12 @@ Custom providers bind both functions in `ai.ProviderStreams` for each API. Use `
 
 For streaming updates read `event.Partial` as a read-only snapshot. Use only final tool calls for execution. Check `ai.ValidateToolCall(input.Tools, call)` and authorize the operation in the host before invoking a tool.
 
+### Usage and errors
+
+`message.Usage.Cost` estimates USD from catalog prices per million tokens. DeepSeek uses the [published peak rates](https://api-docs.deepseek.com/quick_start/pricing/) and excludes off-peak discounts. A zero estimate can mean pricing is unavailable. Use your provider's statement for billing.
+
+Use `errors.As` with `*openaicompletions.HTTPError` for HTTP status codes. The SDK omits the response body from errors and never retries a model call automatically.
+
 ## Verify locally
 
 Run these commands from `ai/`. The normal suite uses fakes and local HTTP servers.

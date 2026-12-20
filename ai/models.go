@@ -153,6 +153,9 @@ func (p Provider) options(ctx context.Context, model Model, opts StreamOptions) 
 	if opts.MaxTokens == 0 {
 		opts.MaxTokens = p.Defaults.MaxTokens
 	}
+	if opts.ProtocolOptions == nil {
+		opts.ProtocolOptions = p.Defaults.ProtocolOptions
+	}
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = p.Defaults.HTTPClient
 	}
@@ -228,4 +231,18 @@ func (ms *Models) dispatch(ctx context.Context, model Model, opts StreamOptions,
 // CompleteSimple consumes StreamSimple with provider-neutral options.
 func (ms *Models) CompleteSimple(ctx context.Context, model Model, input Context, opts SimpleStreamOptions) (AssistantMessage, error) {
 	return ms.StreamSimple(ctx, model, input, opts).Result()
+}
+
+// CalculateCost estimates cost from disjoint token counts. Reasoning is part
+// of output and must not be billed a second time.
+func CalculateCost(model Model, usage Usage) UsageCost {
+	rates := model.Cost
+	c := UsageCost{
+		Input:      float64(usage.Input) * rates.Input / 1e6,
+		Output:     float64(usage.Output) * rates.Output / 1e6,
+		CacheRead:  float64(usage.CacheRead) * rates.CacheRead / 1e6,
+		CacheWrite: float64(usage.CacheWrite) * rates.CacheWrite / 1e6,
+	}
+	c.Total = c.Input + c.Output + c.CacheRead + c.CacheWrite
+	return c
 }

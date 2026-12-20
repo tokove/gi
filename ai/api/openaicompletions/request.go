@@ -14,6 +14,14 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
+// HTTPError allows callers to distinguish a rate limit from an auth failure
+// without exposing the service's response body.
+type HTTPError struct{ StatusCode int }
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("chat completions: HTTP %d", e.StatusCode)
+}
+
 // Options are protocol-specific settings for ai.StreamOptions.ProtocolOptions.
 type Options struct {
 	ReasoningEffort string
@@ -36,7 +44,7 @@ func (compat Compat) API(baseURL string) ai.ProviderStreams {
 	endpoint := strings.TrimRight(baseURL, "/") + "/chat/completions"
 	raw := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.StreamOptions) ai.AssistantMessageEventStream {
 		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-			s := responseStream{yield: yield, msg: ai.AssistantMessage{
+			s := responseStream{model: model, yield: yield, msg: ai.AssistantMessage{
 				Model: model.ID, Provider: model.Provider, API: model.API,
 			}}
 			err := s.request(ctx, endpoint, model, input, opts, compat)
@@ -110,7 +118,7 @@ func (s *responseStream) request(ctx context.Context, endpoint string, model ai.
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		// Error bodies can contain prompt data and authentication details.
-		return fmt.Errorf("chat completions: HTTP %d", res.StatusCode)
+		return &HTTPError{StatusCode: res.StatusCode}
 	}
 	if !s.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: s.msg, Partial: s.msg}) {
 		return errStopped

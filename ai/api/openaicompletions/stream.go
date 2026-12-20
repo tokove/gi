@@ -25,6 +25,7 @@ type chunk struct {
 	Error     *json.RawMessage
 	Choices   []struct {
 		Index int
+		Usage *chunkUsage
 		Delta struct {
 			Content   string
 			Reasoning string      `json:"reasoning_content"`
@@ -32,18 +33,46 @@ type chunk struct {
 		}
 		Finish string `json:"finish_reason"`
 	}
-	Usage *struct {
-		Prompt        int `json:"prompt_tokens"`
-		Output        int `json:"completion_tokens"`
-		Total         int `json:"total_tokens"`
-		CacheHit      int `json:"prompt_cache_hit_tokens"`
-		PromptDetails struct {
-			Cached int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details"`
-		OutputDetails struct {
-			Reasoning int `json:"reasoning_tokens"`
-		} `json:"completion_tokens_details"`
+	Usage *chunkUsage
+}
+
+type chunkUsage struct {
+	Prompt        int  `json:"prompt_tokens"`
+	Output        int  `json:"completion_tokens"`
+	Total         int  `json:"total_tokens"`
+	CacheHit      *int `json:"prompt_cache_hit_tokens"`
+	Cached        int  `json:"cached_tokens"`
+	Reasoning     int  `json:"reasoning_tokens"`
+	PromptDetails struct {
+		Cached  *int `json:"cached_tokens"`
+		Written int  `json:"cache_write_tokens"`
+	} `json:"prompt_tokens_details"`
+	OutputDetails struct {
+		Reasoning *int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+}
+
+func (raw chunkUsage) normalize(model ai.Model) ai.Usage {
+	read := raw.Cached
+	if raw.PromptDetails.Cached != nil {
+		read = *raw.PromptDetails.Cached
+	} else if raw.CacheHit != nil {
+		read = *raw.CacheHit
 	}
+	reasoning := raw.Reasoning
+	if raw.OutputDetails.Reasoning != nil {
+		reasoning = *raw.OutputDetails.Reasoning
+	}
+	u := ai.Usage{
+		Input:  max(0, raw.Prompt-read-raw.PromptDetails.Written),
+		Output: raw.Output, CacheRead: read, CacheWrite: raw.PromptDetails.Written,
+		Reasoning: reasoning, TotalTokens: raw.Total,
+	}
+	if u.TotalTokens == 0 {
+		u.TotalTokens = u.Input + u.Output + u.CacheRead + u.CacheWrite
+	}
+	u.Cost = ai.CalculateCost(model, u)
+	return u
 }
 
 type pendingCall struct {
@@ -55,6 +84,7 @@ type pendingCall struct {
 // Tool argument fragments can be interleaved across calls. Reserve each
 // content index on first sight, then finalize calls in that same order.
 type responseStream struct {
+	model  ai.Model
 	yield  func(ai.AssistantMessageEvent) bool
 	msg    ai.AssistantMessage
 	active ai.EventType
@@ -116,14 +146,15 @@ func (s *responseStream) accept(c chunk) error {
 	if c.Model != "" {
 		s.msg.ResponseModel = c.Model
 	}
-	if u := c.Usage; u != nil {
-		cached := max(u.CacheHit, u.PromptDetails.Cached)
-		s.msg.Usage = ai.Usage{Input: max(0, u.Prompt-cached), Output: u.Output,
-			CacheRead: cached, Reasoning: u.OutputDetails.Reasoning, TotalTokens: u.Total}
+	if c.Usage != nil {
+		s.msg.Usage = c.Usage.normalize(s.model)
 	}
 	for _, choice := range c.Choices {
 		if choice.Index != 0 {
 			continue
+		}
+		if c.Usage == nil && choice.Usage != nil {
+			s.msg.Usage = choice.Usage.normalize(s.model)
 		}
 		d := choice.Delta
 		if s.msg.StopReason != "" {

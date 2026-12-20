@@ -18,6 +18,7 @@ type Model struct {
 	ID, Name, Provider, API string
 	Reasoning               bool
 	Input                   []string
+	Cost                    ModelCost
 	// ThinkingLevelMap translates normalized levels to protocol effort names.
 	ThinkingLevelMap         map[ThinkingLevel]string
 	Headers                  http.Header
@@ -107,10 +108,21 @@ type Tool struct {
 	Parameters        json.RawMessage
 }
 
+// ModelCost is the catalog price in USD per million tokens of each kind.
+type ModelCost struct {
+	Input, Output, CacheRead, CacheWrite float64
+}
+
+// UsageCost holds estimated USD amounts. An unpriced model has zero estimates.
+type UsageCost struct {
+	Input, Output, CacheRead, CacheWrite, Total float64
+}
+
 // Usage counts uncached input separately from cache reads and writes.
 // Reasoning tokens, when reported, are included in Output.
 type Usage struct {
 	Input, Output, CacheRead, CacheWrite, Reasoning, TotalTokens int
+	Cost                                                         UsageCost
 }
 
 type StopReason string
