@@ -71,6 +71,10 @@ func TestDiscoveryAndProgress(t *testing.T) {
 	if len(tools) != 3 {
 		t.Fatal(len(tools))
 	}
+	wantNames := map[string]string{
+		"demo-server/get-item": "mcp__demo_server__get_item_0b381718",
+		"demo-server/get_item": "mcp__demo_server__get_item_43d38b2f",
+	}
 	seen := map[string]bool{}
 	var wg sync.WaitGroup
 	for _, tool := range tools {
@@ -78,6 +82,9 @@ func TestDiscoveryAndProgress(t *testing.T) {
 			t.Fatal(tool.Name)
 		}
 		seen[tool.Name] = true
+		if want, ok := wantNames[tool.Label]; ok && want != tool.Name {
+			t.Errorf("%s: got %s, want %s", tool.Label, tool.Name, want)
+		}
 		if _, err := ai.ValidateToolArguments(tool.Tool, ai.ToolCall{Name: tool.Name, Arguments: []byte(`{}`)}); err == nil {
 			t.Fatal("missing id accepted")
 		}
@@ -211,5 +218,34 @@ func TestStdio(t *testing.T) {
 	r, err := tools[0].Execute(ctx, "id", nil, nil)
 	if err != nil || len(r.Content) != 1 || r.Content[0].(ai.TextContent).Text != "hello" {
 		t.Fatal(r, err)
+	}
+}
+
+func TestNamesIndependentOfDiscoveryOrder(t *testing.T) {
+	names := []string{"get-item", "get_item", "plain", strings.Repeat("x", 70)}
+	makeTools := func(names ...string) []agent.Tool {
+		var tools []agent.Tool
+		for _, name := range names {
+			tools = append(tools, agent.Tool{Tool: ai.Tool{Name: name}})
+		}
+		return tools
+	}
+	forward := makeTools(names...)
+	backward := makeTools(names[3], names[2], names[1], names[0])
+	for _, tools := range [][]agent.Tool{forward, backward} {
+		if err := assignToolNames("docs", tools); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, tool := range forward {
+		if tool.Name != backward[len(forward)-1-i].Name {
+			t.Fatalf("name changed for %s", names[i])
+		}
+	}
+	if forward[2].Name != "mcp__docs__plain" || len(forward[3].Name) != 64 {
+		t.Fatal("unexpected plain or long name")
+	}
+	if err := assignToolNames("docs", makeTools("same", "same")); err == nil {
+		t.Fatal("accepted duplicate tools")
 	}
 }

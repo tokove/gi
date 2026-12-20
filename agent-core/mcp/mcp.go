@@ -48,7 +48,6 @@ func Connect(ctx context.Context, server string, transport sdk.Transport) (*sdk.
 		return nil, nil, err
 	}
 	var tools []agent.Tool
-	used := make(map[string]bool)
 	for remote, err := range session.Tools(ctx, nil) {
 		if err != nil {
 			session.Close()
@@ -59,19 +58,13 @@ func Connect(ctx context.Context, server string, transport sdk.Transport) (*sdk.
 			return nil, nil, errors.New("mcp: missing tool name")
 		}
 		original := remote.Name
-		name := toolName(server, original, used)
-		if used[name] {
-			session.Close()
-			return nil, nil, errors.New("mcp: duplicate tool name")
-		}
-		used[name] = true
 		schema, err := inputSchema(remote.InputSchema)
 		if err != nil {
 			session.Close()
-			return nil, nil, fmt.Errorf("mcp: invalid schema for %s: %w", name, err)
+			return nil, nil, fmt.Errorf("mcp: invalid schema for %s: %w", toolName(server, original, nil), err)
 		}
 		tools = append(tools, agent.Tool{
-			Tool:  ai.Tool{Name: name, Description: remote.Description, Parameters: schema},
+			Tool:  ai.Tool{Name: original, Description: remote.Description, Parameters: schema},
 			Label: server + "/" + original,
 			Execute: func(ctx context.Context, _ string, args map[string]any, update func(agent.ToolResult)) (agent.ToolResult, error) {
 				if err := ctx.Err(); err != nil {
@@ -103,6 +96,10 @@ func Connect(ctx context.Context, server string, transport sdk.Transport) (*sdk.
 			},
 		})
 	}
+	if err := assignToolNames(server, tools); err != nil {
+		session.Close()
+		return nil, nil, err
+	}
 	return session, tools, nil
 }
 
@@ -128,11 +125,30 @@ func (p *progress) notify(params *sdk.ProgressNotificationParams) {
 	p.update(agent.ToolResult{Content: []ai.Content{ai.TextContent{Text: text}}})
 }
 
+// Assign names only after all pages arrive. Every member of a collision
+// gets a suffix, so discovery order cannot change the target of a call.
+func assignToolNames(server string, tools []agent.Tool) error {
+	counts := make(map[string]int, len(tools))
+	for _, tool := range tools {
+		counts[toolName(server, tool.Name, nil)]++
+	}
+	used := make(map[string]bool, len(tools))
+	for i := range tools {
+		name := toolName(server, tools[i].Name, counts)
+		if used[name] {
+			return errors.New("mcp: duplicate tool name")
+		}
+		used[name] = true
+		tools[i].Name = name
+	}
+	return nil
+}
+
 var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9_]`)
 
-func toolName(server, tool string, used map[string]bool) string {
+func toolName(server, tool string, counts map[string]int) string {
 	name := unsafeName.ReplaceAllString("mcp__"+server+"__"+tool, "_")
-	if len(name) <= 64 && !used[name] {
+	if len(name) <= 64 && counts[name] < 2 {
 		return name
 	}
 	sum := sha256.Sum256([]byte(server + "\x00" + tool))

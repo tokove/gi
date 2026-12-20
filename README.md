@@ -141,7 +141,7 @@ With a read tool enabled, append `skills.FormatForPrompt(list)` to the system pr
 
 ### MCP tools
 
-Use `mcp.Connect` from `github.com/tokove/gi/agent-core/mcp` with a trusted transport from `github.com/modelcontextprotocol/go-sdk/mcp` (imported as `sdk`). Choose distinct server names after punctuation is replaced with underscores. Keep the returned session open while its tools are in use.
+Use `mcp.Connect` from `github.com/tokove/gi/agent-core/mcp` with a trusted transport from `github.com/modelcontextprotocol/go-sdk/mcp` (imported as `sdk`). Choose distinct server names after punctuation is replaced with underscores. Within each server, all tools whose names normalize to the same identifier receive a stable hash suffix. Check name-based allowlists when upgrading. Keep the returned session open while its tools are in use.
 
 ```go
 session, discovered, err := mcp.Connect(ctx, "docs", &sdk.StreamableClientTransport{Endpoint: endpoint})
