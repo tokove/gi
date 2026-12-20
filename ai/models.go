@@ -23,6 +23,9 @@ type Provider struct {
 	APIKey   func(context.Context) (string, error)
 	OAuth    auth.OAuthProvider
 	Defaults StreamOptions
+	// FetchModels optionally discovers additional models. It must honor ctx
+	// and may run concurrently with other calls, including another refresh.
+	FetchModels func(context.Context, RefreshModelsContext) ([]Model, error)
 }
 
 // Models is an application-owned registry. Its zero value is ready for use.
@@ -36,6 +39,7 @@ type Models struct {
 	mu        sync.RWMutex
 	providers map[string]Provider
 	order     []string
+	refreshes map[string]*catalogRefresh
 }
 
 func NewModels() *Models {
@@ -68,15 +72,8 @@ func (ms *Models) SetProvider(p Provider) error {
 			return fmt.Errorf("ai: incomplete protocol binding %q", id)
 		}
 	}
-	seen := make(map[string]bool)
-	for _, m := range p.Models {
-		if m.ID == "" || seen[m.ID] || m.Provider != "" && m.Provider != p.ID {
-			return fmt.Errorf("ai: invalid or duplicate model %q for provider %q", m.ID, p.ID)
-		}
-		if m.API == "" || !single && p.APIs[m.API].Stream == nil {
-			return fmt.Errorf("ai: missing protocol %q for model %q", m.API, m.ID)
-		}
-		seen[m.ID] = true
+	if err := validateCatalog(p); err != nil {
+		return err
 	}
 	p = cloneProvider(p)
 	ms.mu.Lock()
@@ -87,7 +84,28 @@ func (ms *Models) SetProvider(p Provider) error {
 	if _, exists := ms.providers[p.ID]; !exists {
 		ms.order = append(ms.order, p.ID)
 	}
+	ms.removeRefresh(p.ID)
+	if p.FetchModels != nil {
+		if ms.refreshes == nil {
+			ms.refreshes = make(map[string]*catalogRefresh)
+		}
+		ms.refreshes[p.ID] = &catalogRefresh{baseline: p.Models}
+	}
 	ms.providers[p.ID] = p
+	return nil
+}
+
+func validateCatalog(p Provider) error {
+	seen := make(map[string]bool)
+	for _, m := range p.Models {
+		if m.ID == "" || seen[m.ID] || m.Provider != "" && m.Provider != p.ID {
+			return fmt.Errorf("ai: invalid or duplicate model %q for provider %q", m.ID, p.ID)
+		}
+		if m.API == "" || p.API.Stream == nil && p.APIs[m.API].Stream == nil {
+			return fmt.Errorf("ai: missing protocol %q for model %q", m.API, m.ID)
+		}
+		seen[m.ID] = true
+	}
 	return nil
 }
 
@@ -135,6 +153,7 @@ func (ms *Models) DeleteProvider(id string) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	if _, ok := ms.providers[id]; ok {
+		ms.removeRefresh(id)
 		delete(ms.providers, id)
 		i := slices.Index(ms.order, id)
 		ms.order = slices.Delete(ms.order, i, i+1)
@@ -145,6 +164,9 @@ func (ms *Models) DeleteProvider(id string) {
 func (ms *Models) ClearProviders() {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
+	for id := range ms.refreshes {
+		ms.removeRefresh(id)
+	}
 	ms.providers = nil
 	ms.order = nil
 }

@@ -44,6 +44,23 @@ Message timestamps use Unix milliseconds. Set timestamps on host-created message
 
 Set `SimpleStreamOptions.ToolChoice` to `ai.ToolChoiceAuto` or `ai.ToolChoiceNone`. Chat Completions also accepts native `openaicompletions.Options{ToolChoice: "required"}` or `openaicompletions.Options{ToolName: "lookup"}` on endpoints that support them.
 
+### Catalog refresh
+
+`models.Refresh(ctx, ai.ModelsRefreshOptions{})` calls only providers with a `FetchModels` function. The callback gets the provider's resolved credentials and HTTP client. Each valid response overlays that provider's original catalog by model ID. A failed refresh keeps the last good snapshot. Inspect the returned `Errors` by provider and `Aborted` for caller cancellation.
+
+To restrict OpenRouter to the models allowed for a key, keep a separate copy of its original catalog and start the dynamic provider with an empty baseline. Call `Refresh` after registration and after account changes.
+
+```go
+p := openrouter.New()
+catalog := p.Models
+p.Models = nil
+p.FetchModels = func(ctx context.Context, opts ai.RefreshModelsContext) ([]ai.Model, error) {
+	return openrouter.PersonalizeCatalog(ctx, catalog, opts)
+}
+```
+
+The OpenRouter helper retains the original list for HTTP 401, 403 and 404, matching Pi. Treat model discovery as a convenience. The provider enforces access on each request.
+
 ### Credentials
 
 `ai.NewModels()` gives each registry an independent in-memory credential store. Supply your own `auth.CredentialStore` through `models.Credentials` before sharing the registry. Use `Modify` to save a credential and `Delete` to sign out. An environment key may still be available after deletion.
