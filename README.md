@@ -133,6 +133,12 @@ The working directory is a path base, not a sandbox. Absolute paths, parent path
 
 Search uses Go regexes and glob patterns with common directory ignore rules. Exact edit batches reject ambiguous and overlapping matches before writing. Shell output keeps only the bounded tail in memory. Pi's fuzzy edits, image resizing, full shell output files and exact fd/rg behavior remain outside this implementation.
 
+### Skills
+
+Call `list, diagnostics, err := skills.Load(ctx, userDir, projectDir)` with trusted directories or Markdown files, in precedence order. Directory links are followed. Review diagnostics for missing descriptions and duplicate names. Discovery reads YAML frontmatter and stops descending at each `SKILL.md`.
+
+With a read tool enabled, append `skills.FormatForPrompt(list)` to the system prompt. The host can load the current instructions using `list[i].Read(ctx)`, including for manual-only skills omitted from the prompt. The host selects roots and handles explicit invocation. No scripts run during discovery.
+
 ## Verify locally
 
 Run these commands from both `ai/` and `agent-core/`. The normal suite uses fakes and local HTTP servers.
