@@ -27,9 +27,10 @@ type chunk struct {
 		Index int
 		Usage *chunkUsage
 		Delta struct {
-			Content   string
-			Reasoning string      `json:"reasoning_content"`
-			ToolCalls []toolDelta `json:"tool_calls"`
+			Content            string
+			Reasoning          string      `json:"reasoning_content"`
+			AlternateReasoning string      `json:"reasoning"`
+			ToolCalls          []toolDelta `json:"tool_calls"`
 		}
 		Finish string `json:"finish_reason"`
 	}
@@ -143,6 +144,9 @@ func (s *responseStream) accept(c chunk) error {
 		d := choice.Delta
 		if s.msg.StopReason != "" {
 			return errors.New("chat completions: unexpected choice after finish")
+		}
+		if d.Reasoning == "" {
+			d.Reasoning = d.AlternateReasoning
 		}
 		if d.Reasoning != "" {
 			if err := s.appendText(ai.EventThinkingDelta, d.Reasoning); err != nil {

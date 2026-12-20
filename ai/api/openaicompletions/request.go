@@ -31,6 +31,7 @@ type Options struct {
 type Compat struct {
 	PromptCache bool
 	// ThinkingFormat "deepseek" uses an explicit thinking switch.
+	// "openrouter" sends the effort in the reasoning object.
 	// The zero value uses OpenAI's reasoning_effort field alone.
 	ThinkingFormat         string
 	DisableStreamUsage     bool
@@ -163,7 +164,13 @@ func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Comp
 	default:
 		return nil, errors.New("chat completions: invalid tool choice")
 	}
-	if native.ReasoningEffort != "" {
+	if model.Reasoning && compat.ThinkingFormat == "openrouter" {
+		effort := native.ReasoningEffort
+		if effort == "" {
+			effort = "none"
+		}
+		body["reasoning"] = map[string]string{"effort": effort}
+	} else if native.ReasoningEffort != "" {
 		body["reasoning_effort"] = native.ReasoningEffort
 	}
 	if model.Reasoning && compat.ThinkingFormat == "deepseek" {

@@ -59,7 +59,7 @@ func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (object, error) {
 			return nil, errors.New("anthropic: thinking requires max_tokens above 1024")
 		}
 		body["thinking"] = object{"type": "enabled", "budget_tokens": min(maxTokens-1, max(1024, opts.ThinkingBudgetTokens))}
-	} else if o.Temperature != nil {
+	} else if o.Temperature != nil && !m.DisableTemperature {
 		body["temperature"] = *o.Temperature
 	}
 	var system, messages, tools []object

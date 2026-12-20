@@ -2,7 +2,7 @@
 
 gi is a Go workspace for building agents inside host applications. It requires Go 1.23 or later.
 
-- [ai](ai/) supports streaming and complete responses, tool calls, and usage reporting. The first provider is DeepSeek via OpenAI-compatible Chat Completions.
+- [ai](ai/) supports streaming and complete responses, tool calls, and usage reporting. Import only the provider packages your application needs.
 - [agent-core](agent-core/) is reserved for the agent loop. Only the module definition is in place.
 
 ## Try a model
@@ -17,6 +17,20 @@ go run ./examples/streaming "Explain Go interfaces in two sentences."
 Use `models.Complete` for a single response or iterate over `models.Stream` for incremental events. After iteration, `stream.Result()` returns the cached response without issuing another request. Breaking early stops consumption. The application owns message history and decides whether to execute tool calls.
 
 ### Provider bindings
+
+Register a provider using `models.SetProvider(openai.New())` and resolve a model using `models.GetModel("openai", "gpt-4.1-mini")`. Check both errors before starting a request.
+
+| Package under `ai/providers` | Default credential | Protocol |
+| --- | --- | --- |
+| `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Messages |
+| `deepseek` | `DEEPSEEK_API_KEY` | Chat Completions |
+| `google` | `GEMINI_API_KEY` | Gemini GenerateContent |
+| `groq` | `GROQ_API_KEY` | Chat Completions |
+| `openai` | `OPENAI_API_KEY` | OpenAI Responses |
+| `openrouter` | `OPENROUTER_API_KEY` | Chat Completions or Anthropic Messages, selected by model |
+| `xai` | `XAI_API_KEY` | OpenAI Responses |
+
+Except for DeepSeek, these chat catalogs are [snapshots from Pi AI](ai/THIRD_PARTY_NOTICES.md). Availability and prices can change. The offline tests check request construction and simulated responses. They do not establish access to a particular hosted model.
 
 Use `GetProvider(id)` or `GetProviders()` to inspect registrations. `GetModels()` lists all catalogs in registration order. `GetModels(id)` lists just one. Changes via `SetProvider`, `DeleteProvider` and `ClearProviders` take effect at the next provider lookup.
 

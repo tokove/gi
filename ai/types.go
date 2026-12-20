@@ -16,12 +16,14 @@ import (
 // Model identifies a catalog entry. Provider and API select the service and
 // wire protocol respectively. A zero token limit means unspecified.
 type Model struct {
-	ID, Name, Provider, API string
-	Reasoning               bool
-	AdaptiveThinking        bool
-	Input                   []string
-	Cost                    ModelCost
-	CostTiers               []CostTier
+	ID, Name, Provider, API   string
+	Reasoning                 bool
+	AdaptiveThinking          bool
+	DisableTemperature        bool
+	DisableLongCacheRetention bool
+	Input                     []string
+	Cost                      ModelCost
+	CostTiers                 []CostTier
 	// ThinkingLevelMap translates normalized levels to protocol effort names.
 	ThinkingLevelMap         map[ThinkingLevel]string
 	Headers                  http.Header

@@ -52,6 +52,10 @@ func API(root string) ai.ProviderStreams {
 }
 
 func usesLevels(id string) bool {
+	switch id {
+	case "gemini-flash-latest", "gemini-flash-lite-latest":
+		return true
+	}
 	major, _, _ := strings.Cut(strings.TrimPrefix(id, "gemini-"), ".")
 	major, _, _ = strings.Cut(major, "-")
 	n, err := strconv.Atoi(major)
@@ -67,7 +71,7 @@ func encode(m ai.Model, in ai.Context, opts ai.StreamOptions) (object, error) {
 	if in.SystemPrompt != "" {
 		system = append(system, object{"text": in.SystemPrompt})
 	}
-	withIDs := usesLevels(m.ID)
+	withIDs := usesLevels(m.ID) && strings.HasPrefix(m.ID, "gemini-") && !strings.HasSuffix(m.ID, "-latest")
 	lastResult := false
 	for _, msg := range ai.TransformMessages(in.Messages, m, wire.ToolID) {
 		role := "user"

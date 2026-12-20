@@ -1,0 +1,51 @@
+// Package catalog reads the pinned Pi chat catalog embedded by each provider.
+package catalog
+
+import (
+	"encoding/json"
+
+	"github.com/tokove/gi/ai"
+)
+
+// Decode returns a fresh copy. Only pass build-time data checked by provider tests.
+func Decode(data string) []ai.Model {
+	var entries []struct {
+		ID, Name, API, Provider  string
+		Reasoning                bool
+		Input                    []string
+		ContextWindow, MaxTokens int
+		ThinkingLevelMap         map[ai.ThinkingLevel]string
+		Cost                     struct {
+			ai.ModelCost
+			Tiers []ai.CostTier
+		}
+		Compat struct {
+			ForceAdaptiveThinking      bool
+			SupportsTemperature        *bool
+			SupportsLongCacheRetention *bool
+		}
+	}
+	if err := json.Unmarshal([]byte(data), &entries); err != nil {
+		panic(err)
+	}
+	models := make([]ai.Model, len(entries))
+	for i, e := range entries {
+		models[i] = ai.Model{
+			ID:                        e.ID,
+			Name:                      e.Name,
+			API:                       e.API,
+			Provider:                  e.Provider,
+			Reasoning:                 e.Reasoning,
+			Input:                     e.Input,
+			ContextWindow:             e.ContextWindow,
+			MaxTokens:                 e.MaxTokens,
+			ThinkingLevelMap:          e.ThinkingLevelMap,
+			Cost:                      e.Cost.ModelCost,
+			CostTiers:                 e.Cost.Tiers,
+			AdaptiveThinking:          e.Compat.ForceAdaptiveThinking,
+			DisableTemperature:        e.Compat.SupportsTemperature != nil && !*e.Compat.SupportsTemperature,
+			DisableLongCacheRetention: e.Compat.SupportsLongCacheRetention != nil && !*e.Compat.SupportsLongCacheRetention,
+		}
+	}
+	return models
+}

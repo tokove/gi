@@ -91,7 +91,7 @@ func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (obj, error) {
 	}
 	if o.SessionID != "" && o.CacheRetention != ai.CacheNone {
 		body["prompt_cache_key"] = wire.ToolID(o.SessionID)
-		if o.CacheRetention == ai.CacheLong {
+		if o.CacheRetention == ai.CacheLong && !m.DisableLongCacheRetention {
 			body["prompt_cache_retention"] = "24h"
 		}
 	}
