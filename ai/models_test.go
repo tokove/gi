@@ -166,3 +166,74 @@ func TestSeparateProtocolEntryPoints(t *testing.T) {
 		t.Fatal(simple, err)
 	}
 }
+
+func TestProviderLifecycle(t *testing.T) {
+	ms := ai.NewModels()
+	add := func(id, name string) {
+		t.Helper()
+		p := ai.Provider{ID: id, APIs: map[string]ai.ProviderStreams{"a": binding(fake(name))}, Models: []ai.Model{{ID: name, API: "a", Input: []string{"text"}}}}
+		if err := ms.SetProvider(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("b", "one")
+	add("a", "two")
+	add("b", "three")
+	ps := ms.GetProviders()
+	if len(ps) != 2 || ps[0].ID != "b" || ps[1].ID != "a" {
+		t.Fatal("registration order")
+	}
+	delete(ps[0].APIs, "a")
+	ps[0].Models[0].Input[0] = "modified"
+	p, err := ms.GetProvider("b")
+	if err != nil || p.Models[0].Input[0] != "text" || p.APIs["a"].Stream == nil {
+		t.Fatal("registry mutated", err)
+	}
+	p.Models[0].ID = "changed"
+	all, err := ms.GetModels()
+	if err != nil || len(all) != 2 || all[0].ID != "three" || all[1].ID != "two" {
+		t.Fatal(all, err)
+	}
+	ms.DeleteProvider("missing")
+	ms.DeleteProvider("b")
+	if _, err := ms.GetProvider("b"); err == nil {
+		t.Fatal("deleted provider still available")
+	}
+	add("b", "again")
+	if ms.GetProviders()[0].ID != "a" {
+		t.Fatal("re-registration order")
+	}
+	ms.ClearProviders()
+	if models, err := ms.GetModels(); err != nil || len(models) != 0 || len(ms.GetProviders()) != 0 {
+		t.Fatal(models, err)
+	}
+	add("b", "ready")
+}
+
+func TestConcurrentProviderLifecycle(t *testing.T) {
+	var ms ai.Models
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 30 {
+				switch i {
+				case 0:
+					if err := ms.SetProvider(ai.Provider{ID: "p", API: binding(fake("ok"))}); err != nil {
+						t.Error(err)
+					}
+				case 1:
+					ms.DeleteProvider("p")
+				case 2:
+					ms.ClearProviders()
+				case 3:
+					ms.GetProviders()
+					ms.GetModels()
+					ms.GetProvider("p")
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}

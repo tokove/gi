@@ -27,6 +27,7 @@ type Provider struct {
 type Models struct {
 	mu        sync.RWMutex
 	providers map[string]Provider
+	order     []string
 }
 
 func NewModels() *Models { return &Models{} }
@@ -56,10 +57,8 @@ func (ms *Models) SetProvider(p Provider) error {
 			return fmt.Errorf("ai: incomplete protocol binding %q", id)
 		}
 	}
-	p.Defaults.Headers = p.Defaults.Headers.Clone()
-	p.Models = slices.Clone(p.Models)
 	seen := make(map[string]bool)
-	for i, m := range p.Models {
+	for _, m := range p.Models {
 		if m.ID == "" || seen[m.ID] || m.Provider != "" && m.Provider != p.ID {
 			return fmt.Errorf("ai: invalid or duplicate model %q for provider %q", m.ID, p.ID)
 		}
@@ -67,6 +66,24 @@ func (ms *Models) SetProvider(p Provider) error {
 			return fmt.Errorf("ai: missing protocol %q for model %q", m.API, m.ID)
 		}
 		seen[m.ID] = true
+	}
+	p = cloneProvider(p)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if ms.providers == nil {
+		ms.providers = make(map[string]Provider)
+	}
+	if _, exists := ms.providers[p.ID]; !exists {
+		ms.order = append(ms.order, p.ID)
+	}
+	ms.providers[p.ID] = p
+	return nil
+}
+
+func cloneProvider(p Provider) Provider {
+	p.Defaults.Headers = p.Defaults.Headers.Clone()
+	p.Models = slices.Clone(p.Models)
+	for i, m := range p.Models {
 		m.Provider = p.ID
 		p.Models[i] = cloneModel(m)
 	}
@@ -75,13 +92,50 @@ func (ms *Models) SetProvider(p Provider) error {
 		value := *p.Defaults.Temperature
 		p.Defaults.Temperature = &value
 	}
+	return p
+}
+
+// GetProvider returns a copy of the provider, or an error for an unknown ID.
+// Clients, functions and opaque protocol options remain shared and must be
+// treated as read-only. Provider defaults may include credentials.
+func (ms *Models) GetProvider(id string) (Provider, error) {
+	p, err := ms.provider(id)
+	if err != nil {
+		return Provider{}, err
+	}
+	return cloneProvider(p), nil
+}
+
+// GetProviders returns provider snapshots in registration order. Replacing a
+// provider retains its position. Treat credentials as confidential.
+func (ms *Models) GetProviders() []Provider {
+	ms.mu.RLock()
+	defer ms.mu.RUnlock()
+	out := make([]Provider, 0, len(ms.order))
+	for _, id := range ms.order {
+		out = append(out, cloneProvider(ms.providers[id]))
+	}
+	return out
+}
+
+// DeleteProvider removes a registration. Requests that have already resolved
+// it keep their existing binding. Unknown IDs are ignored.
+func (ms *Models) DeleteProvider(id string) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	if ms.providers == nil {
-		ms.providers = make(map[string]Provider)
+	if _, ok := ms.providers[id]; ok {
+		delete(ms.providers, id)
+		i := slices.Index(ms.order, id)
+		ms.order = slices.Delete(ms.order, i, i+1)
 	}
-	ms.providers[p.ID] = p
-	return nil
+}
+
+// ClearProviders removes all registrations without interrupting active calls.
+func (ms *Models) ClearProviders() {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	ms.providers = nil
+	ms.order = nil
 }
 
 func (ms *Models) provider(id string) (Provider, error) {
@@ -94,15 +148,27 @@ func (ms *Models) provider(id string) (Provider, error) {
 	return p, nil
 }
 
-// GetModels returns a caller-owned snapshot in catalog order.
-func (ms *Models) GetModels(provider string) ([]Model, error) {
-	p, err := ms.provider(provider)
-	if err != nil {
-		return nil, err
+// GetModels returns a caller-owned snapshot of one catalog, or of all
+// catalogs in registration order if the provider ID is omitted.
+func (ms *Models) GetModels(provider ...string) ([]Model, error) {
+	if len(provider) > 1 {
+		return nil, errors.New("ai: expected at most one provider ID")
 	}
-	models := slices.Clone(p.Models)
-	for i, m := range models {
-		models[i] = cloneModel(m)
+	ms.mu.RLock()
+	defer ms.mu.RUnlock()
+	ids := ms.order
+	if len(provider) == 1 {
+		ids = provider
+	}
+	var models []Model
+	for _, id := range ids {
+		p, ok := ms.providers[id]
+		if !ok {
+			return nil, fmt.Errorf("ai: unknown provider %q", id)
+		}
+		for _, m := range p.Models {
+			models = append(models, cloneModel(m))
+		}
 	}
 	return models, nil
 }
