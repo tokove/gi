@@ -303,11 +303,15 @@ func (a *Agent) setThinkingLevel(level ai.ThinkingLevel) {
 // Prompt submits text and optional images and blocks until the run ends.
 // Use Subscribe for streaming updates and ctx or Abort for cancellation.
 func (a *Agent) Prompt(ctx context.Context, text string, images ...ai.ImageContent) error {
+	return a.PromptMessages(ctx, promptMessage(text, images))
+}
+
+func promptMessage(text string, images []ai.ImageContent) ai.UserMessage {
 	m := ai.User(text)
 	for _, image := range images {
 		m.Content = append(m.Content, image)
 	}
-	return a.PromptMessages(ctx, m)
+	return m
 }
 
 // PromptMessages appends one or more immutable messages and runs the loop.
@@ -315,14 +319,15 @@ func (a *Agent) PromptMessages(ctx context.Context, messages ...ai.Message) erro
 	if len(messages) == 0 {
 		return ErrNoMessages
 	}
-	return a.run(ctx, messages)
+	return a.run(ctx, messages, nil)
 }
 
 // Continue resumes an unfinished transcript. After an assistant reply,
 // queued input is required. Steering takes precedence over follow-ups.
-func (a *Agent) Continue(ctx context.Context) error { return a.run(ctx, nil) }
+func (a *Agent) Continue(ctx context.Context) error { return a.run(ctx, nil, nil) }
 
-func (a *Agent) run(ctx context.Context, prompts []ai.Message) (err error) {
+// Keep one reservation and cancellation context across session continuations.
+func (a *Agent) run(ctx context.Context, prompts []ai.Message, execute func(context.Context, []ai.Message, Context, LoopConfig) error) (err error) {
 	a.mu.Lock()
 	if a.done != nil {
 		a.mu.Unlock()
@@ -366,6 +371,9 @@ func (a *Agent) run(ctx context.Context, prompts []ai.Message) (err error) {
 		return a.drain(&a.steering, steering)
 	}
 	cfg.GetFollowUpMessages = func() []ai.Message { return a.drain(&a.followUp, followUp) }
+	if execute != nil {
+		return execute(ctx, prompts, input, cfg)
+	}
 	_, err = runLoop(ctx, prompts, input, cfg, a.process)
 	return err
 }

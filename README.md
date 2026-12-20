@@ -131,6 +131,10 @@ Use `agent.RunToolCall(ctx, call, opts)` for individual or nested calls. Supply 
 
 `agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: history})` attaches one idle agent to an in-memory `*agent.SessionManager`. A nil manager starts a new history. Use `session.Prompt` or `session.Continue`. The history records completed messages and changes to the selected model and thinking level. Call `session.Close()` before attaching the manager to another agent. The host owns durable conversation storage.
 
+Session prompts, continuations and built-in summaries retry transient model failures up to three times by default. Backoff starts at two seconds and doubles up to one minute. Set `Retry: &ai.RetryPolicy{}` to disable this independently of HTTP retries. A retry can incur additional model charges. The failed assistant message stays in history and a context edit omits it from subsequent model input. Completed tools and user messages are retained. Request hooks run on each request. Direct `a.Prompt` and `a.Continue` calls skip session retries.
+
+Observe `AutoRetryStart`, `AutoRetryEnd` and the `SummarizationRetry` events via `a.Subscribe`. `AgentEnd.WillRetry` signals a planned transient retry. Cancel the context or call `a.Abort()` to interrupt backoff. Treat event errors as private diagnostics.
+
 Use `history.GetBranch("")` for the active path and `history.Tree()` for all roots. With the manager detached, `history.Branch(id)` makes that entry the parent of the next append. `history.ResetLeaf()` starts an independent root. The previous branches remain accessible by ID. Each path uses only its own compactions.
 
 Use `session.NavigateTree(id)` when the agent is idle and has no queued input. Selecting a user message returns its text for editing and moves to its parent. Other targets become the new leaf. Navigation preserves the live model, reasoning level, system prompt and allowed tools.

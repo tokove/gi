@@ -78,7 +78,7 @@ func (s *AgentSession) navigateTree(ctx context.Context, id string, options *com
 	if err != nil {
 		return "", err
 	}
-	result, err := compaction.GenerateBranchSummary(ctx, messages, files, cfg.Model, cfg.Stream, cfg.StreamOptions, *options)
+	result, err := compaction.GenerateBranchSummary(ctx, messages, files, cfg.Model, s.summaryStream(cfg.Stream, "branchSummary"), cfg.StreamOptions, *options)
 	if err != nil {
 		return "", err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/tokove/gi/agent-core/compaction"
 	"github.com/tokove/gi/ai"
@@ -22,6 +23,9 @@ type AgentSessionConfig struct {
 	Models     *ai.Models
 	Compaction *compaction.Settings
 	Summarize  compaction.SummarizeFunc
+	// Retry applies to session turns and built-in summaries. Nil uses Pi defaults.
+	// Supply an empty policy to disable transient retries.
+	Retry *ai.RetryPolicy
 }
 
 // AgentSession coordinates history and compaction around a single Agent.
@@ -32,6 +36,7 @@ type AgentSession struct {
 	agent        *Agent
 	manager      *SessionManager
 	settings     compaction.Settings
+	retry        ai.RetryPolicy
 	summarize    compaction.SummarizeFunc
 	previous     func(context.Context, PrepareRequestContext) (RequestUpdate, error)
 	listener     *subscription
@@ -50,6 +55,13 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 		m = &SessionManager{}
 	}
 	s := &AgentSession{agent: a, manager: m, settings: compaction.DefaultSettings(), summarize: cfg.Summarize}
+	s.retry = ai.RetryPolicy{Enabled: true, MaxRetries: 3, BaseDelay: 2 * time.Second, MaxAgentDelay: time.Minute}
+	if cfg.Retry != nil {
+		s.retry = *cfg.Retry
+	}
+	if s.retry.MaxRetries < 0 || s.retry.BaseDelay < 0 || s.retry.MaxAgentDelay < 0 {
+		return nil, errors.New("agent: negative retry setting")
+	}
 	if cfg.Compaction != nil {
 		s.settings = *cfg.Compaction
 	}
@@ -186,7 +198,7 @@ func (s *AgentSession) Prompt(ctx context.Context, text string, images ...ai.Ima
 	if s.closed {
 		return ErrSessionClosed
 	}
-	return s.agent.Prompt(ctx, text, images...)
+	return s.agent.run(ctx, []ai.Message{promptMessage(text, images)}, s.run)
 }
 
 // Continue resumes the active transcript without replaying previous events.
@@ -198,7 +210,7 @@ func (s *AgentSession) Continue(ctx context.Context) error {
 	if s.closed {
 		return ErrSessionClosed
 	}
-	return s.agent.Continue(ctx)
+	return s.agent.run(ctx, nil, s.run)
 }
 
 func (s *AgentSession) prepare(ctx context.Context, req PrepareRequestContext) (RequestUpdate, error) {
@@ -296,7 +308,7 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 			previous := projection.Entries[0].SourceEntry
 			p.PreviousSummary, p.PreviousDetails = previous.Summary, previous.Details
 		}
-		result, err = compaction.Compact(ctx, p, cfg.Model, cfg.Stream, cfg.StreamOptions)
+		result, err = compaction.Compact(ctx, p, cfg.Model, s.summaryStream(cfg.Stream, "compaction"), cfg.StreamOptions)
 		if err == nil && result.Summary == "" {
 			return false, nil
 		}

@@ -156,16 +156,21 @@ type LoopConfig struct {
 type EventType string
 
 const (
-	AgentStart          EventType = "agent_start"
-	AgentEnd            EventType = "agent_end"
-	TurnStart           EventType = "turn_start"
-	TurnEnd             EventType = "turn_end"
-	MessageStart        EventType = "message_start"
-	MessageUpdate       EventType = "message_update"
-	MessageEnd          EventType = "message_end"
-	ToolExecutionStart  EventType = "tool_execution_start"
-	ToolExecutionUpdate EventType = "tool_execution_update"
-	ToolExecutionEnd    EventType = "tool_execution_end"
+	AutoRetryStart                 EventType = "auto_retry_start"
+	AutoRetryEnd                   EventType = "auto_retry_end"
+	SummarizationRetryScheduled    EventType = "summarization_retry_scheduled"
+	SummarizationRetryAttemptStart EventType = "summarization_retry_attempt_start"
+	SummarizationRetryFinished     EventType = "summarization_retry_finished"
+	AgentStart                     EventType = "agent_start"
+	AgentEnd                       EventType = "agent_end"
+	TurnStart                      EventType = "turn_start"
+	TurnEnd                        EventType = "turn_end"
+	MessageStart                   EventType = "message_start"
+	MessageUpdate                  EventType = "message_update"
+	MessageEnd                     EventType = "message_end"
+	ToolExecutionStart             EventType = "tool_execution_start"
+	ToolExecutionUpdate            EventType = "tool_execution_update"
+	ToolExecutionEnd               EventType = "tool_execution_end"
 )
 
 // Event is a read-only snapshot. MessageUpdate wraps a model event. Tool
@@ -181,6 +186,12 @@ type Event struct {
 	ToolResults           []ai.ToolResultMessage
 	Messages              []ai.Message
 	Err                   error
+	// Session recovery events share the agent's ordered event stream.
+	// Attempt is one-based. Source identifies compaction or branchSummary.
+	Attempt, MaxAttempts int
+	Delay                time.Duration
+	Success, WillRetry   bool
+	Source               string
 }
 
 // EventSink receives events synchronously and serially. A slow listener
