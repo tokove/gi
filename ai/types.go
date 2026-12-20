@@ -76,6 +76,9 @@ type UserMessage struct {
 }
 
 type AssistantMessage struct {
+	// ErrorMessage is a sanitized diagnostic for message history. Use the
+	// returned Go error for the full failure, without logging secrets.
+	ErrorMessage              string
 	Timestamp                 int64
 	Content                   []Content
 	API, Provider, Model      string

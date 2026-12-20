@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -129,12 +130,43 @@ func (s *responseStream) request(ctx context.Context, endpoint string, model ai.
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		// Error bodies can contain prompt data and authentication details.
-		return &HTTPError{StatusCode: res.StatusCode}
+		statusErr := &HTTPError{StatusCode: res.StatusCode}
+		if res.StatusCode == http.StatusRequestEntityTooLarge {
+			return fmt.Errorf("%w: %w", statusErr, ai.ErrContextOverflow)
+		}
+		if res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests {
+			data, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+			if overflowResponse(model.Provider, data) {
+				return fmt.Errorf("%w: %w", statusErr, ai.ErrContextOverflow)
+			}
+		}
+		return statusErr
 	}
 	if !s.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: s.msg, Partial: s.msg}) {
 		return errStopped
 	}
 	return s.read(res.Body)
+}
+
+// Inspect only the error envelope. Never retain or return the provider body.
+func overflowResponse(provider string, data []byte) bool {
+	var envelope struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(data, &envelope) == nil && len(envelope.Error) > 0 {
+		data = envelope.Error
+	}
+	var fields struct {
+		Code          json.RawMessage
+		Type, Message string
+	}
+	var diagnostic string
+	if json.Unmarshal(data, &fields) == nil {
+		diagnostic = strings.TrimSpace(fields.Message + " " + fields.Type + " " + string(fields.Code))
+	} else if json.Unmarshal(data, &diagnostic) != nil {
+		diagnostic = string(data)
+	}
+	return ai.IsContextOverflow(ai.AssistantMessage{Provider: provider, StopReason: ai.Error, ErrorMessage: diagnostic}, 0)
 }
 
 func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Compat) ([]byte, error) {

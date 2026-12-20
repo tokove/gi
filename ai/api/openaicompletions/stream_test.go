@@ -356,3 +356,34 @@ data: [DONE]
 		t.Error("sent invalid request")
 	}
 }
+
+func TestOverflowResponses(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   bool
+	}{
+		{400, `{"error":{"code":"context_length_exceeded","message":"secret"}}`, true},
+		{400, `{"error":{"message":"secret","param":"too many tokens"}}`, false},
+		{413, "secret", true},
+		{429, "too many tokens: secret", false},
+		{400, "Rate limit: too many tokens", false},
+		{200, "data: " + `{"error":{"message":"secret: maximum context length is 100 tokens"}}` + "\n\n", true},
+		{200, "data: " + `{"choices":[{"finish_reason":"model_context_window_exceeded"}]}` + "\n\n", true},
+	} {
+		stream := serve(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(tc.status); io.WriteString(w, tc.body) })
+		m, err := stream(context.Background(), testModel, ai.Context{}, ai.SimpleStreamOptions{}).Result()
+		if err == nil || errors.Is(err, ai.ErrContextOverflow) != tc.want || ai.IsContextOverflow(m, 0) != tc.want {
+			t.Fatalf("%d: %v %v", tc.status, m, err)
+		}
+		if strings.Contains(err.Error()+m.ErrorMessage, "secret") {
+			t.Fatal("leaked provider data")
+		}
+		if tc.status != 200 {
+			var httpErr *openaicompletions.HTTPError
+			if !errors.As(err, &httpErr) || httpErr.StatusCode != tc.status {
+				t.Errorf("lost status %d", tc.status)
+			}
+		}
+	}
+}

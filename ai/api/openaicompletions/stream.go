@@ -127,6 +127,9 @@ func (s *responseStream) read(r io.Reader) error {
 			return errors.New("chat completions: invalid stream JSON")
 		}
 		if c.Error != nil {
+			if overflowResponse(s.model.Provider, *c.Error) {
+				return ai.ErrContextOverflow
+			}
 			return errors.New("chat completions: upstream stream error")
 		}
 		if err := s.accept(c); err != nil {
@@ -181,6 +184,8 @@ func (s *responseStream) accept(c chunk) error {
 			s.msg.StopReason = ai.Stop
 		case "length":
 			s.msg.StopReason = ai.Length
+		case "model_context_window_exceeded", "context_length_exceeded":
+			return ai.ErrContextOverflow
 		case "tool_calls":
 			s.msg.StopReason = ai.ToolUse
 		default:

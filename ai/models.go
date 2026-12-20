@@ -233,6 +233,8 @@ func ErrorEvent(msg AssistantMessage, err error) AssistantMessageEvent {
 	msg.StopReason = Error
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		msg.StopReason = Aborted
+	} else if err != nil && (errors.Is(err, ErrContextOverflow) || overflowText(msg.Provider, err.Error())) {
+		msg.ErrorMessage = ErrContextOverflow.Error()
 	}
 	return AssistantMessageEvent{Type: EventError, Message: msg, Err: err}
 }
