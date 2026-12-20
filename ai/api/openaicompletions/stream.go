@@ -2,6 +2,7 @@ package openaicompletions
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,7 +79,7 @@ func (raw chunkUsage) normalize(model ai.Model) ai.Usage {
 type pendingCall struct {
 	index    int
 	id, name string
-	args     strings.Builder
+	args     argumentStream
 }
 
 // Tool argument fragments can be interleaved across calls. Reserve each
@@ -273,15 +274,8 @@ func (s *responseStream) appendCall(d toolDelta) error {
 		c.id = d.ID
 	}
 	c.name += d.Function.Name
-	c.args.WriteString(d.Function.Arguments)
-	partial := ai.ToolCall{ID: c.id, Name: c.name, Arguments: json.RawMessage("{}")}
-	// Never expose an invalid RawMessage in an intermediate snapshot.
-	if strings.HasSuffix(strings.TrimSpace(c.args.String()), "}") {
-		if raw := json.RawMessage(c.args.String()); jsonObject(raw) {
-			partial.Arguments = raw
-		}
-	}
-	s.msg.Content[c.index] = partial
+	args := c.args.append(d.Function.Arguments)
+	s.msg.Content[c.index] = ai.ToolCall{ID: c.id, Name: c.name, Arguments: args}
 	if d.Function.Arguments == "" {
 		return nil
 	}
@@ -303,8 +297,8 @@ func (s *responseStream) finish() error {
 			return fmt.Errorf("chat completions: incomplete tool call at index %d", c.index)
 		}
 		block := ai.ToolCall{ID: c.id, Name: c.name, Arguments: json.RawMessage("{}")}
-		if text := c.args.String(); strings.TrimSpace(text) != "" {
-			if args := json.RawMessage(text); jsonObject(args) {
+		if args := json.RawMessage(c.args.raw); len(bytes.TrimSpace(args)) > 0 {
+			if jsonObject(args) {
 				block.Arguments = args
 			} else {
 				// Preserve the call and its ID so the host can return a tool error.

@@ -387,3 +387,40 @@ func TestOverflowResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestInterleavedPartialArguments(t *testing.T) {
+	stream := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		for _, piece := range []struct {
+			index int
+			args  string
+		}{
+			{0, `{"path":"a","content":"pa`}, {1, `{"n":12`}, {0, `ckage`}, {1, `3}`},
+		} {
+			fmt.Fprintf(w, "data: "+`{"choices":[{"delta":{"tool_calls":[{"index":%d,"id":"id%d","function":{"name":"f","arguments":%q}}]}}]}`+"\n\n", piece.index, piece.index, piece.args)
+		}
+		io.WriteString(w, `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`)
+	})
+	s := stream(context.Background(), testModel, ai.Context{}, ai.SimpleStreamOptions{})
+	var previews []ai.ToolCall
+	for e := range s {
+		if e.Type == ai.EventToolCallDelta {
+			previews = append(previews, e.Partial.Content[e.ContentIndex].(ai.ToolCall))
+		}
+	}
+	reply, err := s.Result()
+	if err != nil || len(previews) != 4 || len(reply.Content) != 2 {
+		t.Fatal(previews, reply, err)
+	}
+	for i, want := range []string{`{"path":"a","content":"pa"}`, `{"n":12}`, `{"path":"a","content":"package"}`, `{"n":123}`} {
+		if string(previews[i].Arguments) != want {
+			t.Errorf("preview %d: %s", i, previews[i].Arguments)
+		}
+	}
+	if reply.Content[0].(ai.ToolCall).ArgumentsError == "" || reply.Content[1].(ai.ToolCall).ArgumentsError != "" {
+		t.Fatal("preview bypassed strict final validation")
+	}
+}

@@ -22,7 +22,7 @@ Use `GetProvider(id)` or `GetProviders()` to inspect registrations. `GetModels()
 
 Custom providers bind both functions in `ai.ProviderStreams` for each API. Use `models.Stream` or `models.Complete` with native protocol options, such as `ai.StreamOptions{ProtocolOptions: openaicompletions.Options{ReasoningEffort: "high"}}`. For a portable request use `models.StreamSimple` or `models.CompleteSimple` with `ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh}`.
 
-For streaming updates read `event.Partial` as a read-only snapshot. Use only final tool calls for execution. Check `ai.ValidateToolCall(input.Tools, call)` and authorize the operation in the host before invoking a tool.
+For streaming updates read `event.Partial` as a read-only snapshot. Tool arguments in partial messages are best-effort JSON previews and can lag for large inputs. Use only final tool calls for execution. Check `ai.ValidateToolCall(input.Tools, call)` and authorize the operation in the host before invoking a tool.
 
 Message timestamps use Unix milliseconds. Set timestamps on host-created messages. `ai.User` and model streams populate them automatically. `ToolResultMessage.Details` stays with the host.
 
