@@ -131,6 +131,8 @@ Use `agent.RunToolCall(ctx, call, opts)` for individual or nested calls. Supply 
 
 `agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: history})` attaches one idle agent to an in-memory `*agent.SessionManager`. A nil manager starts a new history. Use `session.Prompt` or `session.Continue`. Only completed messages are appended. Call `session.Close()` before attaching the manager to another agent. The host owns durable conversation storage.
 
+Use `history.GetBranch("")` for the active path and `history.Tree()` for all roots. With the manager detached, `history.Branch(id)` makes that entry the parent of the next append. `history.ResetLeaf()` starts an independent root. The previous branches remain accessible by ID. Each path uses only its own compactions.
+
 Automatic compaction can issue an extra model request. The defaults reserve 16,384 tokens and aim to retain the most recent 20,000 tokens. Supply `Compaction: &compaction.Settings{Enabled: false}` to disable automatic summaries, or set `Summarize` to a host callback. `session.Compact(ctx)` explicitly requests compaction. Original entries remain available through `history.Entries()`. The active transcript uses the newest summary and retained messages with tool calls and results kept together. After compaction the session estimates this transcript until the model reports fresh usage. The original usage remains available in history.
 
 ### Local tools

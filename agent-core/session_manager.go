@@ -28,8 +28,7 @@ type SessionEntry struct {
 type SessionManager struct {
 	mu       sync.RWMutex
 	entries  []SessionEntry
-	first    int
-	summary  string
+	leafID   string
 	attached bool
 }
 
@@ -44,12 +43,128 @@ func (m *SessionManager) Entries() []SessionEntry {
 func (m *SessionManager) append(e SessionEntry) string {
 	n := len(m.entries)
 	e.ID = strconv.Itoa(n + 1)
-	if n > 0 {
-		e.ParentID = m.entries[n-1].ID
-	}
+	e.ParentID = m.leafID
+	m.leafID = e.ID
 	e.Timestamp = time.Now().UnixMilli()
 	m.entries = append(m.entries, e)
 	return e.ID
+}
+
+// LeafID returns the current branch tip. The empty ID denotes the root.
+func (m *SessionManager) LeafID() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.leafID
+}
+
+// IDs are one-based append positions and never change when the leaf moves.
+func (m *SessionManager) index(id string) int {
+	n, err := strconv.Atoi(id)
+	if err != nil || n < 1 || n > len(m.entries) || m.entries[n-1].ID != id {
+		return -1
+	}
+	return n - 1
+}
+
+// Entry looks up a record on any branch. Nested message data is read-only.
+func (m *SessionManager) Entry(id string) (SessionEntry, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	i := m.index(id)
+	if i < 0 {
+		return SessionEntry{}, false
+	}
+	return m.entries[i], true
+}
+
+// Children lists direct descendants in creation order. Pass "" for roots.
+func (m *SessionManager) Children(id string) []SessionEntry {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var children []SessionEntry
+	for _, e := range m.entries {
+		if e.ParentID == id {
+			children = append(children, e)
+		}
+	}
+	return children
+}
+
+// SessionTreeNode is a snapshot. Changing Children cannot change the manager.
+type SessionTreeNode struct {
+	Entry    SessionEntry
+	Children []*SessionTreeNode
+}
+
+// Tree returns all roots and their descendants in insertion order.
+func (m *SessionManager) Tree() []*SessionTreeNode {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	nodes := make([]SessionTreeNode, len(m.entries))
+	var roots []*SessionTreeNode
+	for i, e := range m.entries {
+		node := &nodes[i]
+		node.Entry = e
+		if e.ParentID == "" {
+			roots = append(roots, node)
+			continue
+		}
+		parent := &nodes[m.index(e.ParentID)]
+		parent.Children = append(parent.Children, node)
+	}
+	return roots
+}
+
+// path returns root-to-leaf positions. The caller holds m.mu.
+func (m *SessionManager) path(leaf string) []int {
+	var path []int
+	for i := m.index(leaf); i >= 0; i = m.index(m.entries[i].ParentID) {
+		path = append(path, i)
+	}
+	slices.Reverse(path)
+	return path
+}
+
+// GetBranch returns the path to fromID, or the active path for an empty ID.
+// An unknown ID returns an empty path.
+func (m *SessionManager) GetBranch(fromID string) []SessionEntry {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if fromID == "" {
+		fromID = m.leafID
+	}
+	path := m.path(fromID)
+	entries := make([]SessionEntry, len(path))
+	for i, index := range path {
+		entries[i] = m.entries[index]
+	}
+	return entries
+}
+
+// Branch selects the parent for subsequent appends on a detached manager.
+// Moving the leaf never deletes the previous branch.
+func (m *SessionManager) Branch(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attached {
+		return ErrBusy
+	}
+	if m.index(id) < 0 {
+		return errors.New("agent: unknown session entry")
+	}
+	m.leafID = id
+	return nil
+}
+
+// ResetLeaf starts a new root on a detached manager, keeping existing trees.
+func (m *SessionManager) ResetLeaf() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attached {
+		return ErrBusy
+	}
+	m.leafID = ""
+	return nil
 }
 
 // AppendMessage seeds a detached manager. While attached, the session is
@@ -76,15 +191,23 @@ func (m *SessionManager) BuildSessionContext() []ai.Message {
 // synthesized summary has no message entry and cannot be a retention point.
 // usageStart marks the first message whose usage can describe this context.
 func (m *SessionManager) active() (messages []ai.Message, indexes []int, usageStart int) {
-	if m.summary != "" {
-		messages = append(messages, ai.UserMessage{Content: []ai.Content{
-			ai.TextContent{Text: "Summary of earlier conversation:\n" + m.summary},
+	path := m.path(m.leafID)
+	for i := len(path) - 1; i >= 0; i-- {
+		e := m.entries[path[i]]
+		if e.FirstKeptEntryID == "" {
+			continue
+		}
+		messages = append(messages, ai.UserMessage{Timestamp: e.Timestamp, Content: []ai.Content{
+			ai.TextContent{Text: "Summary of earlier conversation:\n" + e.Summary},
 		}})
 		indexes = append(indexes, -1)
+		first := m.index(e.FirstKeptEntryID)
+		path = path[slices.Index(path, first):]
+		break
 	}
-	for i := m.first; i < len(m.entries); i++ {
+	for _, i := range path {
 		e := m.entries[i]
-		if e.Summary != "" {
+		if e.FirstKeptEntryID != "" {
 			usageStart = len(messages)
 		}
 		if e.Message != nil {
@@ -103,23 +226,18 @@ func (m *SessionManager) AppendCompaction(summary, firstKeptEntryID string, toke
 	if m.attached {
 		return "", ErrBusy
 	}
-	for i := m.first; i < len(m.entries); i++ {
-		if m.entries[i].ID == firstKeptEntryID {
-			return m.compact(summary, i, tokensBefore)
-		}
-	}
-	return "", errors.New("agent: unknown retention point")
+	return m.compact(summary, m.index(firstKeptEntryID), tokensBefore)
 }
 
 func (m *SessionManager) compact(summary string, first, tokens int) (string, error) {
-	if first <= m.first || first >= len(m.entries) || m.entries[first].Message == nil || strings.TrimSpace(summary) == "" {
+	_, indexes, _ := m.active()
+	pos := slices.Index(indexes, first)
+	if first < 0 || pos <= 0 || pos == 1 && indexes[0] < 0 || strings.TrimSpace(summary) == "" {
 		return "", errors.New("agent: invalid compaction")
 	}
 	switch m.entries[first].Message.(type) {
 	case ai.ToolResultMessage, ai.SystemMessage, ToolStateChanges:
 		return "", errors.New("agent: cannot split a tool call")
 	}
-	m.first = first
-	m.summary = summary
 	return m.append(SessionEntry{Summary: summary, FirstKeptEntryID: m.entries[first].ID, TokensBefore: tokens}), nil
 }
