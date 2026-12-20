@@ -117,6 +117,12 @@ Use `agent.RunAgentLoop` with `agent.Context`, a slice of prompt messages and `a
 
 Expose only trusted tools. Arguments are validated against the tool schema before `BeforeToolCall` authorizes each operation. Tools receive a cancellation context. They run in parallel by default, with results recorded in call order. Use `agent.Sequential` on the loop or any tool in a batch to serialize the batch. Return a model-safe `ToolResult` with `IsError` for actionable feedback. Unexpected tool errors and panics become generic failures. The loop does not retry a tool on its own.
 
+### Optional session history
+
+`agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: history})` attaches one idle agent to an in-memory `*agent.SessionManager`. A nil manager starts a new history. Use `session.Prompt` or `session.Continue`. Only completed messages are appended. Call `session.Close()` before attaching the manager to another agent. The host owns durable conversation storage.
+
+Automatic compaction can issue an extra model request. The defaults reserve 16,384 tokens and aim to retain the most recent 20,000 tokens. Supply `Compaction: &compaction.Settings{Enabled: false}` to disable automatic summaries, or set `Summarize` to a host callback. `session.Compact(ctx)` explicitly requests compaction. Original entries remain available through `history.Entries()`. The active transcript uses the newest summary and retained messages with tool calls and results kept together.
+
 ## Verify locally
 
 Run these commands from `ai/`. The normal suite uses fakes and local HTTP servers.

@@ -1,0 +1,246 @@
+package agent_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tokove/gi/agent-core"
+	"github.com/tokove/gi/agent-core/compaction"
+	"github.com/tokove/gi/ai"
+)
+
+func TestSessionRestore(t *testing.T) {
+	ctx := context.Background()
+	m := &agent.SessionManager{}
+	tool := lookup()
+	tool.Execute = func(context.Context, string, map[string]any, func(agent.ToolResult)) (agent.ToolResult, error) {
+		return agent.ToolResult{Content: []ai.Content{ai.TextContent{Text: "ok"}}}, nil
+	}
+	requests := 0
+	opts := agent.Options{
+		InitialState: agent.Context{SystemPrompt: "system", Tools: []agent.Tool{tool}},
+		LoopConfig: agent.LoopConfig{
+			Stream: func(ctx context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				requests++
+				if requests == 1 {
+					return reply(ai.ToolUse, invoke("call"))
+				}
+				if requests == 4 {
+					if len(in.Messages) != 5 || in.SystemPrompt != "new" || len(in.Tools) != 1 {
+						t.Fatal(in)
+					}
+					if in.Messages[2].(ai.ToolResultMessage).ToolCallID != "call" {
+						t.Fatal(in.Messages)
+					}
+				}
+				return reply(ai.Stop, ai.TextContent{Text: "done"})
+			},
+		},
+	}
+	a := agent.New(opts)
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: agent.New(opts), SessionManager: m}); !errors.Is(err, agent.ErrBusy) {
+		t.Fatal(err)
+	}
+	if err := s.Prompt(ctx, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Entries()) != 4 {
+		t.Fatal("stream deltas should not be recorded", m.Entries())
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prompt(ctx, "closed"); !errors.Is(err, agent.ErrSessionClosed) {
+		t.Fatal(err)
+	}
+	if err := a.Prompt(ctx, "detached"); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Entries()) != 4 {
+		t.Fatal("subscriber not removed")
+	}
+	opts.InitialState.SystemPrompt = "new"
+	restored, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: agent.New(opts), SessionManager: m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	if err := restored.Prompt(ctx, "next"); err != nil {
+		t.Fatal(err)
+	}
+	entries := m.Entries()
+	if len(entries) != 6 || entries[5].ParentID != entries[4].ID {
+		t.Fatal(entries)
+	}
+}
+
+func TestSessionAutoCompaction(t *testing.T) {
+	ctx := context.Background()
+	m := &agent.SessionManager{}
+	for _, msg := range []ai.Message{
+		ai.User("first"),
+		ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: 90}},
+	} {
+		if _, err := m.AppendMessage(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	summaries := 0
+	a := agent.New(agent.Options{
+		InitialState: agent.Context{SystemPrompt: "active", Tools: []agent.Tool{lookup()}},
+		LoopConfig: agent.LoopConfig{
+			Model: ai.Model{ContextWindow: 100},
+			Stream: func(ctx context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				if in.SystemPrompt != "active" || len(in.Tools) != 1 || len(in.Messages) != 2 {
+					t.Fatal(in)
+				}
+				summary := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
+				if !strings.Contains(summary, "recap") {
+					t.Fatal("missing summary")
+				}
+				return reply(ai.Stop, ai.TextContent{Text: "finished"})
+			},
+		},
+	})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+		Agent: a, SessionManager: m,
+		Compaction: &compaction.Settings{Enabled: true, KeepRecentTokens: 1, ReserveTokens: 20},
+		Summarize: func(ctx context.Context, prefix []ai.Message) (string, error) {
+			summaries++
+			if len(prefix) != 2 {
+				t.Fatal(prefix)
+			}
+			return "recap", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prompt(ctx, "second"); err != nil {
+		t.Fatal(err)
+	}
+	entries := m.Entries()
+	if len(entries) != 5 || entries[3].Summary != "recap" || entries[3].FirstKeptEntryID != entries[2].ID || entries[3].TokensBefore != 92 {
+		t.Fatal(entries)
+	}
+	if summaries != 1 || len(a.State().Messages) != 3 || len(m.BuildSessionContext()) != 3 {
+		t.Fatal("incorrect projection")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.AppendCompaction("new summary", entries[4].ID, 123); err != nil {
+		t.Fatal(err)
+	}
+	active := m.BuildSessionContext()
+	if len(active) != 2 || !strings.Contains(active[0].(ai.UserMessage).Content[0].(ai.TextContent).Text, "new summary") {
+		t.Fatal(active)
+	}
+	if len(m.Entries()) != 6 {
+		t.Fatal("lost original entries")
+	}
+}
+
+func TestCompactPreservesToolBatch(t *testing.T) {
+	messages := []ai.Message{
+		ai.User("old"),
+		ai.AssistantMessage{StopReason: ai.ToolUse, Content: []ai.Content{invoke("a"), invoke("b")}},
+		ai.ToolResultMessage{ToolCallID: "a"},
+		ai.ToolResultMessage{ToolCallID: "b", Content: []ai.Content{ai.TextContent{Text: "large output"}}},
+	}
+	a := agent.New(agent.Options{InitialState: agent.Context{Messages: messages}})
+	cfg := agent.AgentSessionConfig{
+		Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1},
+		Summarize: func(ctx context.Context, old []ai.Message) (string, error) {
+			if len(old) != 1 {
+				t.Fatal("split a tool batch", old)
+			}
+			return "old summary", nil
+		},
+	}
+	s, err := agent.NewAgentSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := s.Compact(context.Background())
+	if !changed || err != nil {
+		t.Fatal(changed, err)
+	}
+	m := s.SessionManager()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entries := m.Entries()
+	if entries[4].FirstKeptEntryID != entries[1].ID {
+		t.Fatal(entries)
+	}
+	if _, err := m.AppendCompaction("bad", entries[2].ID, 42); err == nil {
+		t.Fatal("accepted tool result as cut point")
+	}
+	active := m.BuildSessionContext()
+	if len(active) != 4 || active[1].Role() != "assistant" || active[3].Role() != "toolResult" {
+		t.Fatal(active)
+	}
+}
+
+func TestCancelCompaction(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	a := agent.New(agent.Options{InitialState: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}}})
+	entered := make(chan struct{})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+		Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1},
+		Summarize: func(ctx context.Context, old []ai.Message) (string, error) {
+			close(entered)
+			<-ctx.Done()
+			return "late result", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	done := make(chan error, 1)
+	go func() { _, err := s.Compact(ctx); done <- err }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("did not start")
+	}
+	if err := s.Prompt(ctx, "overlap"); !errors.Is(err, agent.ErrBusy) {
+		t.Fatal(err)
+	}
+	a.Abort()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(s.SessionManager().Entries()) != 2 || len(a.State().Messages) != 2 {
+		t.Fatal("canceled compaction changed history")
+	}
+}
+
+func TestFailedSummaryKeepsHistory(t *testing.T) {
+	cause := errors.New("summary unavailable")
+	a := agent.New(agent.Options{
+		InitialState: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}},
+	})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+		Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1},
+		Summarize: func(context.Context, []ai.Message) (string, error) { return "", cause },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	changed, err := s.Compact(context.Background())
+	if changed || !errors.Is(err, cause) || len(s.SessionManager().Entries()) != 2 || len(a.State().Messages) != 2 {
+		t.Fatal("failed summary changed history", changed, err)
+	}
+}

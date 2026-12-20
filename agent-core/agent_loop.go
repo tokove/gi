@@ -84,6 +84,13 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 		for _, m := range pending {
 			deliver(m)
 		}
+		if cfg.PrepareRequest != nil {
+			current, err = cfg.PrepareRequest(ctx, snapshot(current))
+			if err != nil {
+				emit(Event{Type: TurnEnd, Err: err})
+				return added, err
+			}
+		}
 		msg, modelErr := streamAssistantResponse(ctx, current, cfg, emit)
 		record(msg)
 		emit(Event{Type: MessageEnd, Message: msg, Err: modelErr})

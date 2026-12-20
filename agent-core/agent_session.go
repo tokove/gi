@@ -1,0 +1,220 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+
+	"github.com/tokove/gi/agent-core/compaction"
+	"github.com/tokove/gi/ai"
+)
+
+// AgentSessionConfig binds an idle agent to an optional existing history.
+// Nil Compaction uses Pi's defaults. Pass disabled settings to opt out of
+// automatic summaries. Nil Summarize uses the active model, which can incur
+// a separate model charge when compaction occurs.
+type AgentSessionConfig struct {
+	Agent          *Agent
+	SessionManager *SessionManager
+	Compaction     *compaction.Settings
+	Summarize      compaction.SummarizeFunc
+}
+
+// AgentSession coordinates history and compaction around a single Agent.
+// A session does not own a second execution loop. Use independent pairs
+// for simultaneous conversations. Call Close to detach the agent.
+type AgentSession struct {
+	mu        sync.Mutex
+	agent     *Agent
+	manager   *SessionManager
+	settings  compaction.Settings
+	summarize compaction.SummarizeFunc
+	previous  func(context.Context, Context) (Context, error)
+	listener  *subscription
+	closed    bool
+}
+
+// NewAgentSession restores an existing transcript or seeds an empty manager
+// with the agent's current messages. Active instructions and tools are kept.
+func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
+	if cfg.Agent == nil {
+		return nil, errors.New("agent: missing session agent")
+	}
+	a, m := cfg.Agent, cfg.SessionManager
+	if m == nil {
+		m = &SessionManager{}
+	}
+	s := &AgentSession{agent: a, manager: m, settings: compaction.DefaultSettings(), summarize: cfg.Summarize}
+	if cfg.Compaction != nil {
+		s.settings = *cfg.Compaction
+	}
+	if s.settings.ReserveTokens < 0 || s.settings.KeepRecentTokens < 0 {
+		return nil, errors.New("agent: negative compaction budget")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a.done != nil || a.attached || m.attached {
+		return nil, ErrBusy
+	}
+	if len(m.entries) == 0 {
+		for _, msg := range a.state.Messages {
+			m.append(SessionEntry{Message: msg})
+		}
+	} else {
+		a.state.Messages, _ = m.active()
+		a.state.Err = nil
+	}
+	a.attached = true
+	m.attached = true
+	s.listener = &subscription{fn: func(e Event) {
+		if e.Type == MessageEnd {
+			m.mu.Lock()
+			m.append(SessionEntry{Message: e.Message})
+			m.mu.Unlock()
+		}
+	}}
+	a.listeners = append([]*subscription{s.listener}, a.listeners...)
+	s.previous = a.cfg.PrepareRequest
+	a.cfg.PrepareRequest = s.prepare
+	return s, nil
+}
+
+// SessionManager returns the history, including entries no longer in context.
+func (s *AgentSession) SessionManager() *SessionManager { return s.manager }
+
+var ErrSessionClosed = errors.New("agent: session closed")
+
+// Close detaches an idle session without discarding the agent's context.
+func (s *AgentSession) Close() error {
+	if !s.mu.TryLock() {
+		return ErrBusy
+	}
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	a, m := s.agent, s.manager
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.done != nil {
+		return ErrBusy
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a.cfg.PrepareRequest = s.previous
+	a.listeners = slices.DeleteFunc(a.listeners, func(sub *subscription) bool { return sub == s.listener })
+	a.attached = false
+	m.attached = false
+	s.closed = true
+	return nil
+}
+
+// Prompt submits a user message through the attached agent.
+func (s *AgentSession) Prompt(ctx context.Context, text string, images ...ai.ImageContent) error {
+	if !s.mu.TryLock() {
+		return ErrBusy
+	}
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrSessionClosed
+	}
+	return s.agent.Prompt(ctx, text, images...)
+}
+
+// Continue resumes the active transcript without replaying previous events.
+func (s *AgentSession) Continue(ctx context.Context) error {
+	if !s.mu.TryLock() {
+		return ErrBusy
+	}
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrSessionClosed
+	}
+	return s.agent.Continue(ctx)
+}
+
+func (s *AgentSession) prepare(ctx context.Context, current Context) (Context, error) {
+	if s.settings.Enabled {
+		changed, err := s.compact(ctx, false)
+		if err != nil {
+			return current, err
+		}
+		if changed {
+			current.Messages = s.manager.BuildSessionContext()
+		}
+	}
+	if s.previous != nil {
+		return s.previous(ctx, current)
+	}
+	return current, nil
+}
+
+// Compact explicitly summarizes an older prefix. It returns false without
+// a model call when the retention budget leaves nothing to summarize.
+// Abort or cancellation interrupts a context-aware summarizer.
+func (s *AgentSession) Compact(ctx context.Context) (changed bool, err error) {
+	if !s.mu.TryLock() {
+		return false, ErrBusy
+	}
+	defer s.mu.Unlock()
+	if s.closed {
+		return false, ErrSessionClosed
+	}
+	a := s.agent
+	a.mu.Lock()
+	if a.done != nil {
+		a.mu.Unlock()
+		return false, ErrBusy
+	}
+	ctx = a.begin(ctx)
+	a.mu.Unlock()
+	defer func() { a.finish(err) }()
+	return s.compact(ctx, true)
+}
+
+func (s *AgentSession) compact(ctx context.Context, manual bool) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	a, m := s.agent, s.manager
+	a.mu.Lock()
+	cfg := a.cfg
+	a.mu.Unlock()
+	m.mu.RLock()
+	messages, indexes := m.active()
+	m.mu.RUnlock()
+	tokens := compaction.EstimateContextTokens(messages)
+	if !manual && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
+		return false, nil
+	}
+	cut := compaction.FindCutPoint(messages, s.settings.KeepRecentTokens)
+	if cut == 0 || cut == 1 && indexes[0] < 0 {
+		return false, nil
+	}
+	prefix := messages[:cut:cut]
+	var summary string
+	var err error
+	if s.summarize != nil {
+		summary, err = s.summarize(ctx, prefix)
+	} else {
+		summary, err = compaction.Summarize(ctx, prefix, cfg.Model, cfg.Stream, cfg.StreamOptions)
+	}
+	if err != nil {
+		return false, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if _, err := m.compact(summary, indexes[cut], tokens); err != nil {
+		return false, err
+	}
+	a.state.Messages, _ = m.active()
+	return true, nil
+}

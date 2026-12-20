@@ -1,0 +1,51 @@
+package compaction_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/tokove/gi/agent-core/compaction"
+	"github.com/tokove/gi/ai"
+)
+
+func TestThreshold(t *testing.T) {
+	settings := compaction.DefaultSettings()
+	if compaction.ShouldCompact(10, 0, settings) || compaction.ShouldCompact(100, settings.ReserveTokens+100, settings) {
+		t.Fatal("early compaction")
+	}
+	if !compaction.ShouldCompact(101, settings.ReserveTokens+100, settings) {
+		t.Fatal("missing compaction")
+	}
+	settings.Enabled = false
+	if compaction.ShouldCompact(500, 10, settings) {
+		t.Fatal("disabled compaction")
+	}
+}
+
+func TestSummaryFailure(t *testing.T) {
+	stream := func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		if len(in.Tools) != 0 || o.ToolChoice != ai.ToolChoiceNone || len(in.Messages) != 2 {
+			t.Fatal("bad summary request")
+		}
+		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				StopReason: ai.Length, Content: []ai.Content{ai.TextContent{Text: "truncated"}},
+			}})
+		})
+	}
+	if _, err := compaction.Summarize(context.Background(), []ai.Message{ai.User("old")}, ai.Model{}, stream, ai.SimpleStreamOptions{}); err == nil {
+		t.Fatal("accepted partial summary")
+	}
+}
+
+func TestSystemUpdateInsideToolBatch(t *testing.T) {
+	input := []ai.Message{
+		ai.User("old"),
+		ai.AssistantMessage{Content: []ai.Content{ai.ToolCall{ID: "id", Name: "lookup"}}},
+		ai.SystemMessage{Text: "updated"},
+		ai.ToolResultMessage{ToolCallID: "id", Content: []ai.Content{ai.TextContent{Text: "result"}}},
+	}
+	if got := compaction.FindCutPoint(input, 1); got != 1 {
+		t.Fatal("split tool call", got)
+	}
+}

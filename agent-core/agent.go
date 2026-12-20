@@ -70,6 +70,7 @@ type Agent struct {
 	listeners          []*subscription
 	cancel             context.CancelFunc
 	done               chan struct{}
+	attached           bool
 }
 
 // New constructs an idle agent. Supply a Stream in opts.LoopConfig before
@@ -229,7 +230,7 @@ func (a *Agent) WaitForIdle(ctx context.Context) error {
 func (a *Agent) Reset() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.done != nil {
+	if a.done != nil || a.attached {
 		return ErrBusy
 	}
 	a.state.Messages = nil
@@ -243,7 +244,7 @@ func (a *Agent) Reset() error {
 func (a *Agent) ReplaceMessages(messages []ai.Message) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.done != nil {
+	if a.done != nil || a.attached {
 		return ErrBusy
 	}
 	a.state.Messages = slices.Clone(messages)
@@ -339,26 +340,11 @@ func (a *Agent) run(ctx context.Context, prompts []ai.Message) (err error) {
 			}
 		}
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	a.cancel = cancel
-	a.done = make(chan struct{})
-	a.state.IsStreaming = true
-	a.state.Err = nil
+	ctx = a.begin(ctx)
 	input := a.state.Context
 	cfg := a.cfg
 	a.mu.Unlock()
-	defer func() {
-		cancel()
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.state.IsStreaming = false
-		a.state.StreamingMessage = nil
-		a.state.PendingToolCalls = nil
-		a.state.Err = err
-		a.cancel = nil
-		close(a.done)
-		a.done = nil
-	}()
+	defer func() { a.finish(err) }()
 	steering, followUp := cfg.GetSteeringMessages, cfg.GetFollowUpMessages
 	cfg.GetSteeringMessages = func() []ai.Message {
 		if skipSteering {
@@ -370,4 +356,26 @@ func (a *Agent) run(ctx context.Context, prompts []ai.Message) (err error) {
 	cfg.GetFollowUpMessages = func() []ai.Message { return a.drain(&a.followUp, followUp) }
 	_, err = runLoop(ctx, prompts, input, cfg, a.process)
 	return err
+}
+
+// begin is called with a.mu held.
+func (a *Agent) begin(ctx context.Context) context.Context {
+	ctx, a.cancel = context.WithCancel(ctx)
+	a.done = make(chan struct{})
+	a.state.IsStreaming = true
+	a.state.Err = nil
+	return ctx
+}
+
+func (a *Agent) finish(err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cancel()
+	a.state.IsStreaming = false
+	a.state.StreamingMessage = nil
+	a.state.PendingToolCalls = nil
+	a.state.Err = err
+	a.cancel = nil
+	close(a.done)
+	a.done = nil
 }

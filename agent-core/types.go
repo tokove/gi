@@ -87,10 +87,12 @@ const (
 // changes history. BeforeToolCall runs in call order after schema validation.
 // AfterToolCall can replace the result and may run concurrently in parallel mode.
 type LoopConfig struct {
-	Model               ai.Model
-	Stream              ai.StreamFunc
-	StreamOptions       ai.SimpleStreamOptions
-	ToolExecution       ToolExecutionMode
+	Model         ai.Model
+	Stream        ai.StreamFunc
+	StreamOptions ai.SimpleStreamOptions
+	ToolExecution ToolExecutionMode
+	// PrepareRequest may replace the active context before transforms run.
+	PrepareRequest      func(context.Context, Context) (Context, error)
 	TransformContext    func(context.Context, []ai.Message) ([]ai.Message, error)
 	ConvertToLLM        func(context.Context, []ai.Message) ([]ai.Message, error)
 	BeforeToolCall      func(context.Context, ToolCallContext) (BeforeToolCallResult, error)
