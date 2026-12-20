@@ -81,6 +81,8 @@ A provider may implement `OAuth.ToAuth` and `OAuth.Refresh`. Refresh is serializ
 
 For OpenRouter, `openrouter.Login(ctx, httpClient, callbackBase, authorize)` runs the PKCE exchange. The host owns the callback handler and browser. Use a loopback or HTTPS URL prefix. The handler must accept a random path segment under that prefix. The `authorize` function receives the sign-in URL and returns the full redirect URL. On success, save the permanent key returned as an `auth.Credential` through `models.Credentials.Modify` under `"openrouter"`. Never log the callback URL or the key.
 
+For device login, configure `p.OAuth = xai.OAuth(clientID, httpClient)` or `p.OAuth = meta.OAuth(clientID, httpClient)` before registering the provider. Supply the host application's OAuth client ID. Call `p.OAuth.LoginDevice(ctx, notify)` where `notify` presents the `auth.DeviceCode` to the initiating user. Store the returned credential under `p.ID` with `models.Credentials.Modify`. The SDK refreshes xAI tokens or requests a new Meta API key from the saved identity token when needed.
+
 ### Usage and errors
 
 `message.Usage.Cost` estimates USD from catalog prices per million tokens. DeepSeek uses the [published peak rates](https://api-docs.deepseek.com/quick_start/pricing/) and excludes off-peak discounts. A zero estimate can mean pricing is unavailable. Use your provider's statement for billing.

@@ -159,10 +159,21 @@ type ModelAuth struct {
 	Headers http.Header
 }
 
+// DeviceCode contains the user-facing part of a device login. Present the
+// code and URL only to the user initiating the login. Do not log them.
+type DeviceCode struct {
+	UserCode        string
+	VerificationURI string
+	Expires         time.Time
+}
+
 // OAuthProvider adapts the service's token format to a model request.
 // Functions are called concurrently and must respect their contexts.
 // Refresh may be nil for permanent access tokens.
 type OAuthProvider struct {
-	Refresh func(context.Context, Credential) (Credential, error)
-	ToAuth  func(context.Context, Credential) (ModelAuth, error)
+	// LoginDevice is optional. The host presents the code, then saves the
+	// returned credential via CredentialStore.Modify.
+	LoginDevice func(context.Context, func(context.Context, DeviceCode) error) (Credential, error)
+	Refresh     func(context.Context, Credential) (Credential, error)
+	ToAuth      func(context.Context, Credential) (ModelAuth, error)
 }
