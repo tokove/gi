@@ -8,8 +8,8 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-// run keeps recovery outside the stateless loop. A retry resumes from the
-// projected history after the failed response, never from the original prompt.
+// run keeps recovery outside the stateless loop. Transient retries resume
+// after turn preparation and before request-specific message changes.
 func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig) (err error) {
 	a := s.agent
 	attempt := 0
@@ -38,14 +38,19 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 
 	// Preserve scoped instructions, tool restrictions and routing across a
 	// retry even when PrepareNextTurn changed them only for this run.
-	prepare := cfg.PrepareRequest
-	cfg.PrepareRequest = func(ctx context.Context, req PrepareRequestContext) (RequestUpdate, error) {
-		update, err := prepare(ctx, req)
-		current := req.Context
-		if update.Context != nil {
-			current = *update.Context
+	prepare := func(ctx context.Context, current *Context, cfg LoopConfig) (RequestUpdate, error) {
+		var update RequestUpdate
+		var err error
+		if attempt == 0 {
+			update, err = s.prepare(ctx, current, cfg)
+		} else {
+			// Re-projecting history here could undo PrepareNextTurn's replacement.
+			update, err = cfg.prepareRequest(ctx, *current)
 		}
-		input.SystemPrompt, input.Tools = current.SystemPrompt, current.Tools
+		input = *current
+		if update.Context != nil {
+			input.SystemPrompt, input.Tools = update.Context.SystemPrompt, update.Context.Tools
+		}
 		return update, err
 	}
 
@@ -99,7 +104,7 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 				e.WillRetry = retry
 			}
 			a.process(e)
-		})
+		}, prepare)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -132,7 +137,7 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 		attempt++
 		delay := s.retry.Delay(attempt)
 		a.process(Event{Type: AutoRetryStart, Attempt: attempt, MaxAttempts: s.retry.MaxRetries, Delay: delay, Err: err})
-		input.Messages = s.omitAttempt()
+		s.omitAttempt()
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -201,7 +206,7 @@ func needsRecovery(msg ai.AssistantMessage, cfg LoopConfig, err error) bool {
 
 // The session owns the only writer while the agent is reserved. A failed
 // response has no executed tool calls, even if the stream contained fragments.
-func (s *AgentSession) omitAttempt() []ai.Message {
+func (s *AgentSession) omitAttempt() {
 	a, m := s.agent, s.manager
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -210,7 +215,6 @@ func (s *AgentSession) omitAttempt() []ai.Message {
 	m.append(SessionEntry{Type: SessionContextEdit, TargetID: m.leafID})
 	a.state.Messages = m.project(m.leafID).Messages
 	a.state.Err = nil
-	return a.state.Messages
 }
 
 // summaryStream retries one model request, never a host summarizer or a

@@ -85,6 +85,7 @@ type Agent struct {
 	done               chan struct{}
 	// While attached, record idle selection changes under mu before applying them.
 	onSelection func(ai.Model, ai.ThinkingLevel)
+	prepare     sessionPrepare
 }
 
 // New constructs an idle agent. Supply a Stream in opts.LoopConfig before
@@ -383,6 +384,7 @@ func (a *Agent) run(ctx context.Context, prompts []ai.Message, execute func(cont
 	ctx = a.begin(ctx)
 	input := a.state.Context
 	cfg := a.cfg
+	prepare := a.prepare
 	a.mu.Unlock()
 	defer func() { a.finish(err) }()
 	steering, followUp := cfg.GetSteeringMessages, cfg.GetFollowUpMessages
@@ -397,7 +399,7 @@ func (a *Agent) run(ctx context.Context, prompts []ai.Message, execute func(cont
 	if execute != nil {
 		return execute(ctx, prompts, input, cfg)
 	}
-	_, err = runLoop(ctx, prompts, input, cfg, a.process)
+	_, err = runLoop(ctx, prompts, input, cfg, a.process, prepare)
 	return err
 }
 

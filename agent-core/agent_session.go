@@ -38,7 +38,6 @@ type AgentSession struct {
 	settings     compaction.Settings
 	retry        ai.RetryPolicy
 	summarize    compaction.SummarizeFunc
-	previous     func(context.Context, PrepareRequestContext) (RequestUpdate, error)
 	listener     *subscription
 	closed       bool
 	pendingLevel bool // guarded by agent.mu
@@ -124,8 +123,7 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 		}
 	}}
 	a.listeners = append([]*subscription{s.listener}, a.listeners...)
-	s.previous = a.cfg.PrepareRequest
-	a.cfg.PrepareRequest = s.prepare
+	a.prepare = s.prepare
 	return s, nil
 }
 
@@ -180,7 +178,7 @@ func (s *AgentSession) Close() error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	a.cfg.PrepareRequest = s.previous
+	a.prepare = nil
 	a.listeners = slices.DeleteFunc(a.listeners, func(sub *subscription) bool { return sub == s.listener })
 	a.onSelection = nil
 	m.attached = false
@@ -212,26 +210,25 @@ func (s *AgentSession) Continue(ctx context.Context) error {
 	return s.agent.run(ctx, nil, s.run)
 }
 
-func (s *AgentSession) prepare(ctx context.Context, req PrepareRequestContext) (RequestUpdate, error) {
-	var update RequestUpdate
+func (s *AgentSession) prepare(ctx context.Context, current *Context, cfg LoopConfig) (RequestUpdate, error) {
+	var changed bool
 	if s.settings.Enabled {
-		changed, err := s.compact(ctx, &req, CompactionThreshold, false)
+		req := PrepareRequestContext{Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions)}
+		var err error
+		changed, err = s.compact(ctx, &req, CompactionThreshold, false)
 		if err != nil {
 			return RequestUpdate{}, err
 		}
 		if changed {
-			req.Context.Messages = s.manager.BuildSessionContext()
-			update.Context = &req.Context
+			current.Messages = s.manager.BuildSessionContext()
 		}
 	}
-	if s.previous != nil {
-		prior, err := s.previous(ctx, req)
-		if prior.Context == nil {
-			prior.Context = update.Context
-		}
-		return prior, err
+	update, err := cfg.prepareRequest(ctx, *current)
+	if changed && update.Context == nil {
+		// Re-declare tools whose earlier declarations were compacted.
+		update.Context = current
 	}
-	return update, nil
+	return update, err
 }
 
 // Compact explicitly summarizes an older prefix. It returns false without

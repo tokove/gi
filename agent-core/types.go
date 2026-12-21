@@ -103,7 +103,9 @@ type PrepareRequestContext struct {
 	ThinkingLevel ai.ThinkingLevel
 }
 
-// RequestUpdate overrides options for the remainder of this run. Nil fields
+// RequestUpdate overrides options for the remainder of this run. With an
+// attached session, Context.Messages applies to this request only. Use
+// TurnUpdate.Context for changes that must survive a retry. Nil fields
 // and an empty thinking level keep the current values. Use ai.ThinkingOff
 // to explicitly disable reasoning.
 type RequestUpdate struct {

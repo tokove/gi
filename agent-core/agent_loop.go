@@ -16,7 +16,7 @@ func RunAgentLoop(ctx context.Context, prompts []ai.Message, input Context, cfg 
 	if len(prompts) == 0 {
 		return nil, ErrNoMessages
 	}
-	return runLoop(ctx, prompts, input, cfg, emit)
+	return runLoop(ctx, prompts, input, cfg, emit, nil)
 }
 
 // RunAgentLoopContinue resumes after a user or tool message without replaying
@@ -25,7 +25,7 @@ func RunAgentLoopContinue(ctx context.Context, input Context, cfg LoopConfig, em
 	if err := canContinue(input.Messages); err != nil {
 		return nil, err
 	}
-	return runLoop(ctx, nil, input, cfg, emit)
+	return runLoop(ctx, nil, input, cfg, emit, nil)
 }
 
 func canContinue(history []ai.Message) error {
@@ -89,7 +89,20 @@ func applyUpdate(current *Context, cfg *LoopConfig, update RequestUpdate) error 
 	return nil
 }
 
-func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig, emit EventSink) (added []ai.Message, err error) {
+// An attached session can compact the turn before the host prepares a
+// request. The host receives a snapshot and cannot mutate the turn base.
+type sessionPrepare func(context.Context, *Context, LoopConfig) (RequestUpdate, error)
+
+func (cfg LoopConfig) prepareRequest(ctx context.Context, current Context) (RequestUpdate, error) {
+	if cfg.PrepareRequest == nil {
+		return RequestUpdate{}, nil
+	}
+	return cfg.PrepareRequest(ctx, PrepareRequestContext{
+		Context: snapshot(current), Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions),
+	})
+}
+
+func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig, emit EventSink, prepare sessionPrepare) (added []ai.Message, err error) {
 	if cfg.Stream == nil {
 		return nil, ErrMissingStream
 	}
@@ -120,10 +133,19 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 		for _, m := range declareToolChanges(current, pending) {
 			deliver(m)
 		}
-		if cfg.PrepareRequest != nil {
-			update, hookErr := cfg.PrepareRequest(ctx, PrepareRequestContext{
-				Context: snapshot(current), Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions),
-			})
+		var base []ai.Message
+		var restore bool
+		before := len(added)
+		if prepare != nil || cfg.PrepareRequest != nil {
+			var update RequestUpdate
+			var hookErr error
+			if prepare != nil {
+				update, hookErr = prepare(ctx, &current, cfg)
+				base = current.Messages
+				restore = update.Context != nil
+			} else {
+				update, hookErr = cfg.prepareRequest(ctx, current)
+			}
 			if hookErr == nil {
 				hookErr = applyUpdate(&current, &cfg, update)
 			}
@@ -147,6 +169,11 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 			for _, result := range results {
 				record(result)
 			}
+		}
+		if restore {
+			// Only recorded messages survive the request. This includes tool
+			// declarations, the assistant response and paired tool results.
+			current.Messages = append(base, added[before:]...)
 		}
 		var decision TurnDecision
 		err = modelErr

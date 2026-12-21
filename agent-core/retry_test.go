@@ -50,6 +50,78 @@ func TestRetryRebuildsPreparedMessages(t *testing.T) {
 	}
 }
 
+func TestSessionRequestMessagesStayLocal(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		calls := 0
+		cfg := agent.LoopConfig{
+			PrepareRequest: func(_ context.Context, req agent.PrepareRequestContext) (agent.RequestUpdate, error) {
+				req.Context.Messages = append(req.Context.Messages, ai.User("temporary"))
+				return agent.RequestUpdate{Context: &req.Context}, nil
+			},
+			FinishTurn: func(context.Context, agent.TurnContext) (agent.TurnDecision, error) {
+				if calls == 1 {
+					return agent.ContinueTurn, nil
+				}
+				return "", nil
+			},
+			Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				calls++
+				var users []string
+				for _, msg := range in.Messages {
+					if u, ok := msg.(ai.UserMessage); ok {
+						users = append(users, u.Content[0].(ai.TextContent).Text)
+					}
+				}
+				want := []string{"original", "temporary"}
+				if replace && calls > 1 {
+					want = []string{"replacement", "prepared", "temporary"}
+				}
+				if replace && calls == 3 {
+					want = []string{"replacement", "prepared", "queued", "temporary"}
+				}
+				if !slices.Equal(users, want) {
+					t.Errorf("replace %v request %d: got %v, want %v", replace, calls, users, want)
+				}
+				if calls == 2 {
+					return failStream(io.ErrUnexpectedEOF)
+				}
+				return reply(ai.Stop)
+			},
+		}
+		if replace {
+			cfg.PrepareNextTurn = func(_ context.Context, turn agent.TurnContext) (agent.TurnUpdate, error) {
+				turn.Context.Messages = []ai.Message{ai.User("replacement")}
+				return agent.TurnUpdate{Context: &turn.Context, Messages: []ai.Message{ai.User("prepared")}}, nil
+			}
+		}
+		a := agent.New(agent.Options{LoopConfig: cfg})
+		if replace {
+			a.Subscribe(func(e agent.Event) {
+				if e.Type == agent.AutoRetryStart {
+					a.Steer(ai.User("queued"))
+				}
+			})
+		}
+		s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Prompt(context.Background(), "original"); err != nil || calls != 3 {
+			t.Fatal(err, calls)
+		}
+		want := 3
+		if replace {
+			want += 2
+		}
+		if got := s.SessionManager().BuildSessionContext(); len(got) != want || got[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "original" {
+			t.Fatal("request changed history", got)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestRetryAfterTool(t *testing.T) {
 	tool := lookup()
 	executions, calls := 0, 0
