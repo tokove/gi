@@ -246,6 +246,9 @@ func (ms *Models) options(ctx context.Context, p Provider, model Model, opts Str
 	if opts.OnResponse == nil {
 		opts.OnResponse = p.Defaults.OnResponse
 	}
+	if opts.OnProviderStreamEvent == nil {
+		opts.OnProviderStreamEvent = p.Defaults.OnProviderStreamEvent
+	}
 	if p.Defaults.SamplingParams != nil {
 		params := maps.Clone(p.Defaults.SamplingParams)
 		maps.Copy(params, opts.SamplingParams)

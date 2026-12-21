@@ -200,8 +200,12 @@ type StreamOptions struct {
 	OnPayload func(context.Context, map[string]any, Model) (map[string]any, error)
 	// OnResponse runs before reading each HTTP response, including failures.
 	// Hook errors stop the request. Shared callbacks must be concurrency-safe.
-	OnResponse     func(context.Context, ProviderResponse, Model) error
-	SamplingParams SamplingParams
+	OnResponse func(context.Context, ProviderResponse, Model) error
+	// OnProviderStreamEvent runs synchronously before each native JSON event
+	// is normalized. The detached snapshot uses json.Number and may contain
+	// private data. Return an error to stop the stream.
+	OnProviderStreamEvent func(context.Context, map[string]any, Model) error
+	SamplingParams        SamplingParams
 	// MaxRetries opts into retries of transient HTTP status codes before
 	// streaming begins. Zero disables retries. MaxRetryDelay defaults to 60s.
 	MaxRetries     int

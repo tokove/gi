@@ -100,7 +100,7 @@ func (s *responseStream) request(ctx context.Context, endpoint string, model ai.
 	if !s.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: s.msg, Partial: s.msg}) {
 		return errStopped
 	}
-	return s.read(response)
+	return s.read(ctx, response, opts)
 }
 
 func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Compat) ([]byte, error) {

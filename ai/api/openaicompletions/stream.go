@@ -1,6 +1,7 @@
 package openaicompletions
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -96,9 +97,9 @@ type responseStream struct {
 
 // read consumes data-only SSE. A missing terminal marker is a transport
 // failure, even if the connection closed cleanly.
-func (s *responseStream) read(r io.Reader) error {
+func (s *responseStream) read(ctx context.Context, r io.Reader, opts ai.StreamOptions) error {
 	done := false
-	err := wire.ReadSSE(r, func(payload []byte) error {
+	err := wire.ReadSSE(ctx, r, s.model, opts, func(payload []byte) error {
 		if strings.TrimSpace(string(payload)) == "[DONE]" {
 			done = true
 			return io.EOF

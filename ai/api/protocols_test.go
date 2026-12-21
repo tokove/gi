@@ -103,6 +103,59 @@ func TestGoogleThinkingBudgets(t *testing.T) {
 	}
 }
 
+func TestProviderStreamEvent(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, `data: {"id":"raw","n":9007199254740993,"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
+		fmt.Fprint(w, "\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	for name, bind := range map[string]func(string) ai.ProviderStreams{
+		"chat": openaicompletions.API, "responses": openairesponses.API,
+		"anthropic": anthropicmessages.API, "google": googlegenerative.API,
+		"mistral": mistralconversations.API,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			reg := ai.NewModels()
+			m := ai.Model{ID: "model", API: name, Provider: "test"}
+			p := ai.Provider{ID: m.Provider, API: bind(server.URL), Models: []ai.Model{m}}
+			count := 0
+			p.Defaults.OnProviderStreamEvent = func(c context.Context, event map[string]any, model ai.Model) error {
+				count++
+				if c.Err() != nil || model.ID != m.ID || event["n"] != json.Number("9007199254740993") {
+					t.Errorf("unexpected hook arguments %v %v", model, event)
+				}
+				clear(event)
+				if name == "chat" {
+					return nil
+				}
+				return io.EOF
+			}
+			if err := reg.SetProvider(p); err != nil {
+				t.Fatal(err)
+			}
+			in := ai.Context{Messages: []ai.Message{ai.User("question")}}
+			msg, err := reg.CompleteSimple(ctx, m, in, ai.SimpleStreamOptions{})
+			if name == "chat" {
+				if err != nil || msg.Text() != "ok" || msg.ResponseID != "raw" {
+					t.Fatal(msg, err)
+				}
+			} else if !errors.Is(err, io.EOF) || msg.StopReason != ai.Error {
+				t.Fatal(msg, err)
+			}
+			opts := ai.StreamOptions{OnProviderStreamEvent: func(context.Context, map[string]any, ai.Model) error {
+				cancel()
+				return nil
+			}}
+			msg, err = reg.Complete(ctx, m, in, opts)
+			if !errors.Is(err, context.Canceled) || msg.StopReason != ai.Aborted || msg.Text() != "" || count != 1 {
+				t.Fatal(count, msg, err)
+			}
+		})
+	}
+}
+
 func TestRequestHooksAndSampling(t *testing.T) {
 	for name, bind := range map[string]func(string) ai.ProviderStreams{"chat": openaicompletions.API, "responses": openairesponses.API} {
 		t.Run(name, func(t *testing.T) {

@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -92,10 +93,7 @@ func (o *Output) run(ctx context.Context, in ai.Context, opts ai.StreamOptions, 
 	if !o.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: o.Msg, Partial: o.Msg}) {
 		return ErrStopped
 	}
-	if err := ReadSSE(r, func(data []byte) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if err := ReadSSE(ctx, r, o.Model, opts, func(data []byte) error {
 		if string(data) == "[DONE]" {
 			return io.EOF
 		}
@@ -124,7 +122,7 @@ func (o *Output) run(ctx context.Context, in ai.Context, opts ai.StreamOptions, 
 
 // ReadSSE passes complete data events to fn. io.EOF from fn is an explicit
 // protocol terminator. Callers check that a terminal status was received.
-func ReadSSE(r io.Reader, fn func([]byte) error) error {
+func ReadSSE(ctx context.Context, r io.Reader, model ai.Model, opts ai.StreamOptions, fn func([]byte) error) error {
 	const limit = 8 << 20
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 4096), limit)
@@ -145,6 +143,23 @@ func ReadSSE(r io.Reader, fn func([]byte) error) error {
 		}
 		if len(data) == 0 {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if hook := opts.OnProviderStreamEvent; hook != nil && string(bytes.TrimSpace(data)) != "[DONE]" {
+			var event map[string]any
+			dec := json.NewDecoder(bytes.NewReader(data))
+			dec.UseNumber()
+			if !json.Valid(data) || dec.Decode(&event) != nil || event == nil {
+				return errors.New("ai: invalid stream JSON event")
+			}
+			if err := hook(ctx, event, model); err != nil {
+				return fmt.Errorf("ai: provider stream event: %w", err)
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 		err := fn(data)
 		data = data[:0]
