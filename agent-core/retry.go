@@ -70,7 +70,9 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 	stream := cfg.Stream
 	cfg.Stream = func(ctx context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 		called = true
-		cfg.Model, cfg.StreamOptions = model, opts
+		// Keep routing and reasoning changes, never a request-local API key.
+		cfg.Model = model
+		cfg.StreamOptions.Reasoning, cfg.StreamOptions.Thinking = opts.Reasoning, opts.Thinking
 		return stream(ctx, model, in, opts)
 	}
 	for {

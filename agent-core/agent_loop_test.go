@@ -120,6 +120,67 @@ func TestLoop(t *testing.T) {
 	}
 }
 
+func TestRequestAPIKey(t *testing.T) {
+	var stages []string
+	calls := 0
+	cfg := agent.LoopConfig{
+		Model:         ai.Model{Provider: "p"},
+		StreamOptions: ai.SimpleStreamOptions{StreamOptions: ai.StreamOptions{APIKey: "fallback"}},
+		ConvertToLLM: func(_ context.Context, messages []ai.Message) ([]ai.Message, error) {
+			stages = append(stages, "convert")
+			return messages, nil
+		},
+		GetAPIKey: func(_ context.Context, provider string) (string, error) {
+			stages = append(stages, provider)
+			if calls == 0 {
+				return "temporary", nil
+			}
+			return "", nil
+		},
+		Stream: func(_ context.Context, _ ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			stages = append(stages, "stream")
+			calls++
+			if calls == 1 && opts.APIKey != "temporary" || calls == 2 && opts.APIKey != "fallback" {
+				t.Fatalf("wrong key on request %d", calls)
+			}
+			return reply(ai.Stop)
+		},
+		FinishTurn: func(context.Context, agent.TurnContext) (agent.TurnDecision, error) {
+			if calls == 1 {
+				return agent.ContinueTurn, nil
+			}
+			return agent.EndTurn, nil
+		},
+	}
+	input := agent.Context{Messages: []ai.Message{ai.User("start")}}
+	_, err := agent.RunAgentLoopContinue(context.Background(), input, cfg, nil)
+	if err != nil || strings.Join(stages, ",") != "convert,p,stream,convert,p,stream" {
+		t.Fatal(err, stages)
+	}
+}
+
+func TestCancelAPIKeyLookup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := agent.LoopConfig{
+		GetAPIKey: func(c context.Context, _ string) (string, error) {
+			cancel()
+			if !errors.Is(c.Err(), context.Canceled) {
+				t.Fatal("lookup did not receive request cancellation")
+			}
+			return "late", nil
+		},
+		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			t.Fatal("model called after cancellation")
+			return nil
+		},
+	}
+	msgs, err := agent.RunAgentLoop(ctx, []ai.Message{ai.User("start")}, agent.Context{}, cfg, nil)
+	if !errors.Is(err, context.Canceled) || len(msgs) != 2 || msgs[1].(ai.AssistantMessage).StopReason != ai.Aborted {
+		t.Fatal(err, msgs)
+	}
+}
+
 func TestToolPolicy(t *testing.T) {
 	for _, name := range []string{"invalid", "unknown", "denied", "hook error", "truncated", "duplicate", "failure", "panic"} {
 		t.Run(name, func(t *testing.T) {

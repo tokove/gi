@@ -19,6 +19,49 @@ func failStream(err error, blocks ...ai.Content) ai.AssistantMessageEventStream 
 	})
 }
 
+func TestSessionAPIKeyPerAttempt(t *testing.T) {
+	var lookups []string
+	calls := 0
+	cfg := agent.LoopConfig{
+		Model: ai.Model{Provider: "initial"},
+		PrepareRequest: func(context.Context, agent.PrepareRequestContext) (agent.RequestUpdate, error) {
+			if calls == 0 {
+				return agent.RequestUpdate{Model: &ai.Model{Provider: "first"}}, nil
+			}
+			return agent.RequestUpdate{Model: &ai.Model{Provider: "second"}}, nil
+		},
+		GetAPIKey: func(_ context.Context, provider string) (string, error) {
+			lookups = append(lookups, provider)
+			if provider == "first" {
+				return "temporary", nil
+			}
+			return "", nil
+		},
+		Stream: func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			calls++
+			if calls == 1 {
+				if model.Provider != "first" || opts.APIKey != "temporary" {
+					t.Fatal("missing first provider credential")
+				}
+				return failStream(io.ErrUnexpectedEOF)
+			}
+			if model.Provider != "second" || opts.APIKey != "" {
+				t.Fatal("retry reused the first provider credential")
+			}
+			return reply(ai.Stop)
+		},
+	}
+	a := agent.New(agent.Options{LoopConfig: cfg})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Prompt(context.Background(), "start"); err != nil || calls != 2 || !slices.Equal(lookups, []string{"first", "second"}) {
+		t.Fatal(err, calls, lookups)
+	}
+}
+
 func TestRetryRebuildsPreparedMessages(t *testing.T) {
 	calls := 0
 	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
@@ -184,7 +227,7 @@ func TestRetryAfterTool(t *testing.T) {
 }
 
 func TestSessionRetryLimits(t *testing.T) {
-	for _, mode := range []string{"disabled", "quota", "exhausted", "transform", "abort", "plain"} {
+	for _, mode := range []string{"disabled", "quota", "exhausted", "transform", "key", "abort", "plain"} {
 		t.Run(mode, func(t *testing.T) {
 			calls, ends := 0, 0
 			p := &ai.RetryPolicy{Enabled: mode != "disabled", MaxRetries: 2}
@@ -201,6 +244,10 @@ func TestSessionRetryLimits(t *testing.T) {
 			}}
 			if mode == "transform" {
 				cfg.TransformContext = func(context.Context, []ai.Message) ([]ai.Message, error) { return nil, cause }
+			}
+			if mode == "key" {
+				cfg.StreamOptions.APIKey = "fallback"
+				cfg.GetAPIKey = func(context.Context, string) (string, error) { return "", cause }
 			}
 			a := agent.New(agent.Options{LoopConfig: cfg})
 			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: p})
@@ -231,7 +278,7 @@ func TestSessionRetryLimits(t *testing.T) {
 			switch mode {
 			case "exhausted":
 				want, finished = 3, 1
-			case "transform":
+			case "transform", "key":
 				want = 0
 			case "abort":
 				cause = context.Canceled
@@ -251,13 +298,19 @@ func TestSummaryRetries(t *testing.T) {
 			first := appendMessage(t, &m, ai.User("old"))
 			appendMessage(t, &m, ai.User("next"))
 			calls := 0
-			a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-				calls++
-				if calls == 1 {
-					return failStream(io.ErrUnexpectedEOF)
-				}
-				return reply(ai.Stop, ai.TextContent{Text: "summary"})
-			}}})
+			a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+				GetAPIKey: func(context.Context, string) (string, error) {
+					t.Error("summary invoked the assistant loop key lookup")
+					return "", nil
+				},
+				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+					calls++
+					if calls == 1 {
+						return failStream(io.ErrUnexpectedEOF)
+					}
+					return reply(ai.Stop, ai.TextContent{Text: "summary"})
+				},
+			}})
 			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
 			if err != nil {
 				t.Fatal(err)

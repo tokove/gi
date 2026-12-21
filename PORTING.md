@@ -1,6 +1,6 @@
 # Porting status
 
-This snapshot covers gi through `4d4aaa4` on `main`. The comparison uses [Pi at `1a801c3`](https://github.com/earendil-works/pi/tree/1a801c34731f57d06804f96fa60d439bf7795b07/packages). The [catalog notice](ai/THIRD_PARTY_NOTICES.md) separately records the Pi AI 1.10.0 archive used to generate model data. DeepSeek has its own catalog.
+The baseline is gi `4d4aaa4` on `main` with subsequent changes tracked in [Unreleased](CHANGELOG.md#unreleased). The comparison uses [Pi at `1a801c3`](https://github.com/earendil-works/pi/tree/1a801c34731f57d06804f96fa60d439bf7795b07/packages). The [catalog notice](ai/THIRD_PARTY_NOTICES.md) separately records the Pi AI 1.10.0 archive used to generate model data. DeepSeek has its own catalog.
 
 The target is public SDK behavior in Pi AI and Pi Agent Core. The session, compaction, skills, MCP and tool rows cover selected reusable features only. See the [README](README.md) for usage and the [changelog](CHANGELOG.md) for changes.
 
@@ -13,7 +13,7 @@ The target is public SDK behavior in Pi AI and Pi Agent Core. The session, compa
 | Partial | A subset works. The row states a limit or missing case. |
 | Missing | No equivalent public behavior was found in gi at this revision. |
 
-The evidence comes from the prior offline Go test runs through `4d4aaa4`. The Pi links identify source and test expectations. We did not run Pi and gi against the same live services. A passing case covers only the stated behavior. Update the relevant row, evidence and reviewed revision when behavior changes.
+The evidence comes from offline Go test runs. The Pi links identify source and test expectations. We did not run Pi and gi against the same live services. A passing case covers only the stated behavior. Update the relevant row, evidence and reviewed revision when behavior changes.
 
 ## AI
 
@@ -38,7 +38,7 @@ The evidence comes from the prior offline Go test runs through `4d4aaa4`. The Pi
 | [Agent state][agent] and [queues][agent-tests] | Test-verified | [Agent tests](agent-core/agent_test.go) cover steering, follow-up, reset, cancellation, overlapping prompts, independent agents and restoring undelivered input. |
 | [Loop][loop] and [turn preparation][loop-tests] | Test-verified | [Loop tests](agent-core/agent_loop_test.go) cover event order, request updates, tool ordering and model failures. [Tool change tests](agent-core/tool_changes_test.go) cover declaration changes between requests. |
 | [Tool execution][loop] | Test-verified | [Standalone calls](agent-core/tool_call_test.go) and the [round trip](agent-core/examples/tools/main_test.go) cover validation, rejection, result patches and returning tool results to a model. |
-| [Per-request key lookup][loop] | Partial | Pi calls `getApiKey(provider)` before streaming. gi resolves provider credentials through `ai.Models`. [Provider switch tests](agent-core/agent_test.go) cover explicit credentials and defaults. A separate `LoopConfig` key callback is missing. |
+| [Per-request key lookup][loop] | Test-verified | [Loop tests](agent-core/agent_loop_test.go) cover lookup after conversion, a one-request override, fallback and cancellation. [Session tests](agent-core/retry_test.go) cover fresh lookup on retry, provider changes and separate [summary credentials][session]. Go's `LoopConfig.GetAPIKey` accepts a context and returns an error to stop a request. |
 | [Proxy streaming][proxy] | Test-verified | [Proxy tests](agent-core/proxy_test.go) cover reconstruction, failures and cancellation using a local server. Compatibility with a deployed Pi proxy remains unverified. |
 
 ## Selected session and tool features

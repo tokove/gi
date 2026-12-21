@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -286,7 +287,20 @@ func streamAssistantResponse(ctx context.Context, current Context, cfg LoopConfi
 	for _, t := range current.Tools {
 		input.Tools = append(input.Tools, t.Tool)
 	}
-	stream := cfg.Stream(ctx, cfg.Model, input, cfg.StreamOptions)
+	opts := cfg.StreamOptions
+	if cfg.GetAPIKey != nil {
+		key, err := cfg.GetAPIKey(ctx, cfg.Model.Provider)
+		if err != nil {
+			return fail(fmt.Errorf("agent: resolving API key for %q: %w", cfg.Model.Provider, err))
+		}
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		if key != "" {
+			opts.APIKey = key
+		}
+	}
+	stream := cfg.Stream(ctx, cfg.Model, input, opts)
 	if stream == nil {
 		return fail(errors.New("agent: nil model stream"))
 	}

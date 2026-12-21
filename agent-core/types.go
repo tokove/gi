@@ -153,6 +153,12 @@ type LoopConfig struct {
 	Model         ai.Model
 	Stream        ai.StreamFunc
 	StreamOptions ai.SimpleStreamOptions
+	// GetAPIKey runs after message conversion for each assistant request,
+	// including session retries. A non-empty key overrides StreamOptions.APIKey
+	// for that request only. Return "", nil to keep the configured fallback.
+	// An error stops the request. Respect ctx and keep errors free of secrets.
+	// Built-in summaries use the configured stream's own credential resolution.
+	GetAPIKey     func(ctx context.Context, provider string) (string, error)
 	ToolExecution ToolExecutionMode
 	// PrepareNextTurn runs after turn_end only when another turn is scheduled.
 	PrepareNextTurn func(context.Context, TurnContext) (TurnUpdate, error)
