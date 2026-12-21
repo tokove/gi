@@ -30,9 +30,27 @@ func API(baseURL string) ai.ProviderStreams {
 		body, err := encode(m, in, o)
 		var d decoder
 		return endpoint, h, body, d.accept, err
-	}, func(m ai.Model, o ai.SimpleStreamOptions) any {
+	}, func(m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.StreamOptions {
 		e, b := wire.Reasoning(m, o)
-		return Options{ThinkingBudgetTokens: b, Effort: e, ToolChoice: o.ToolChoice}
+		// A caller's output target excludes budget-based thinking. Add the
+		// budget before fitting the combined request to both limits.
+		if !m.AdaptiveThinking && b > 0 && o.MaxTokens > 0 && m.MaxTokens > 0 {
+			o.MaxTokens = min(o.MaxTokens, m.MaxTokens)
+			o.MaxTokens += min(b, m.MaxTokens-o.MaxTokens)
+		}
+		if m.MaxTokens <= 0 && o.MaxTokens <= 0 {
+			o.MaxTokens = 4096
+		}
+		base := wire.BaseOptions(m, in, o)
+		if !m.AdaptiveThinking && b > 0 {
+			b = min(b, base.MaxTokens-1024)
+			// An enabled budget must itself be at least 1024 tokens.
+			if b < 1024 {
+				b = 0
+			}
+		}
+		base.ProtocolOptions = Options{ThinkingBudgetTokens: b, Effort: e, ToolChoice: o.ToolChoice}
+		return base
 	})
 }
 

@@ -68,9 +68,8 @@ func (compat Compat) API(baseURL string) ai.ProviderStreams {
 		})
 	}
 	simple := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-		resolved := opts.StreamOptions
+		resolved := wire.BaseOptions(model, input, opts)
 		effort, _ := wire.Reasoning(model, opts)
-		resolved.SamplingParams = ai.ResolveSamplingParams(model, wire.ThinkingLevel(opts), opts.SamplingParams)
 		if effort == "" && model.Reasoning {
 			effort = model.ThinkingLevelMap[ai.ThinkingOff]
 		}

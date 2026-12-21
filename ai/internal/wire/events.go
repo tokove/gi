@@ -30,7 +30,7 @@ type Output struct {
 type Decode func(*Output, []byte) error
 type Encode func(ai.Model, ai.Context, ai.StreamOptions) (string, http.Header, any, Decode, error)
 
-func API(encode Encode, simple func(ai.Model, ai.SimpleStreamOptions) any) ai.ProviderStreams {
+func API(encode Encode, simple func(ai.Model, ai.Context, ai.SimpleStreamOptions) ai.StreamOptions) ai.ProviderStreams {
 	raw := func(ctx context.Context, m ai.Model, in ai.Context, opts ai.StreamOptions) ai.AssistantMessageEventStream {
 		return ai.NewEventStream(func(y func(ai.AssistantMessageEvent) bool) {
 			o := &Output{
@@ -70,10 +70,7 @@ func API(encode Encode, simple func(ai.Model, ai.SimpleStreamOptions) any) ai.Pr
 				yield(ai.ErrorEvent(msg, errors.New("ai: invalid portable tool choice")))
 			})
 		}
-		base := opts.StreamOptions
-		base.SamplingParams = ai.ResolveSamplingParams(m, ThinkingLevel(opts), opts.SamplingParams)
-		base.ProtocolOptions = simple(m, opts)
-		return raw(ctx, m, in, base)
+		return raw(ctx, m, in, simple(m, in, opts))
 	}
 	return ai.ProviderStreams{Stream: raw, StreamSimple: streamSimple}
 }
@@ -296,6 +293,9 @@ func Reasoning(m ai.Model, opts ai.SimpleStreamOptions) (string, int) {
 	effort := string(level)
 	if name, ok := m.ThinkingLevelMap[level]; ok && name != "" {
 		effort = name
+	}
+	if level == ai.ThinkingXHigh || level == ai.ThinkingMax {
+		level = ai.ThinkingHigh
 	}
 	budget := opts.ThinkingBudgets[level]
 	if budget <= 0 {

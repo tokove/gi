@@ -15,9 +15,93 @@ import (
 	"github.com/tokove/gi/ai"
 	"github.com/tokove/gi/ai/api/anthropicmessages"
 	"github.com/tokove/gi/ai/api/googlegenerative"
+	"github.com/tokove/gi/ai/api/mistralconversations"
 	"github.com/tokove/gi/ai/api/openaicompletions"
 	"github.com/tokove/gi/ai/api/openairesponses"
 )
+
+func simplePayload(t *testing.T, api ai.ProviderStreams, m ai.Model, opts ai.SimpleStreamOptions) map[string]any {
+	t.Helper()
+	stop := errors.New("payload captured")
+	var payload map[string]any
+	opts.OnPayload = func(_ context.Context, body map[string]any, _ ai.Model) (map[string]any, error) {
+		payload = body
+		return nil, stop
+	}
+	_, err := api.StreamSimple(context.Background(), m, ai.Context{Messages: []ai.Message{ai.User("abc")}}, opts).Result()
+	if !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	return payload
+}
+
+func TestSimpleOutputLimit(t *testing.T) {
+	for _, tc := range []struct {
+		api   ai.ProviderStreams
+		field string
+	}{
+		{openaicompletions.API(""), "max_tokens"},
+		{openairesponses.API(""), "max_output_tokens"},
+		{mistralconversations.API(""), "max_tokens"},
+		{anthropicmessages.API(""), "max_tokens"},
+		{googlegenerative.API(""), "maxOutputTokens"},
+	} {
+		body := simplePayload(t, tc.api, ai.Model{ID: "test", ContextWindow: 8192, MaxTokens: 8192}, ai.SimpleStreamOptions{})
+		if tc.field == "maxOutputTokens" {
+			body = body["generationConfig"].(map[string]any)
+		}
+		if fmt.Sprint(body[tc.field]) != "4095" {
+			t.Fatal(tc.field, body)
+		}
+	}
+}
+
+func TestAnthropicAnswerRoom(t *testing.T) {
+	for _, tc := range []struct {
+		window, request     int
+		wantMax, wantBudget string
+	}{
+		{8192, 4096, "4095", "3071"},
+		{64000, 4096, "8192", "7168"},
+		{5121, 4096, "1024", "<nil>"},
+	} {
+		opts := ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh}
+		opts.MaxTokens = tc.request
+		body := simplePayload(t, anthropicmessages.API(""), ai.Model{Reasoning: true, ContextWindow: tc.window, MaxTokens: 8192}, opts)
+		thinking, _ := body["thinking"].(map[string]any)
+		if fmt.Sprint(body["max_tokens"]) != tc.wantMax || fmt.Sprint(thinking["budget_tokens"]) != tc.wantBudget {
+			t.Fatal(body)
+		}
+	}
+	opts := ai.SimpleStreamOptions{Reasoning: ai.ThinkingLow}
+	opts.MaxTokens = 2048
+	body := simplePayload(t, anthropicmessages.API(""), ai.Model{Reasoning: true, MaxTokens: 8192}, opts)
+	if fmt.Sprint(body["max_tokens"]) != "4096" {
+		t.Fatal(body)
+	}
+}
+
+func TestGoogleThinkingBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		id    string
+		level ai.ThinkingLevel
+		want  string
+	}{
+		{"gemini-2.5-pro", ai.ThinkingHigh, "32768"},
+		{"gemini-2.5-flash", ai.ThinkingHigh, "24576"},
+		{"gemini-2.5-flash-lite", ai.ThinkingMinimal, "512"},
+		{"gemini-2.5-pro", ai.ThinkingMinimal, "128"},
+		{"gemini-2.0-flash", ai.ThinkingHigh, "-1"},
+		{"gemini-2.5-pro", ai.ThinkingMedium, "0"},
+	} {
+		opts := ai.SimpleStreamOptions{Reasoning: tc.level, ThinkingBudgets: map[ai.ThinkingLevel]int{ai.ThinkingMedium: 0}}
+		body := simplePayload(t, googlegenerative.API(""), ai.Model{ID: tc.id, Reasoning: true}, opts)
+		cfg := body["generationConfig"].(map[string]any)["thinkingConfig"].(map[string]any)
+		if fmt.Sprint(cfg["thinkingBudget"]) != tc.want {
+			t.Fatal(tc, cfg)
+		}
+	}
+}
 
 func TestRequestHooksAndSampling(t *testing.T) {
 	for name, bind := range map[string]func(string) ai.ProviderStreams{"chat": openaicompletions.API, "responses": openairesponses.API} {

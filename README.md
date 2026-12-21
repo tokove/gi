@@ -58,6 +58,8 @@ Use `StreamOptions.OnPayload` to edit or replace the JSON object before the firs
 
 Chat Completions and Responses merge `SamplingParams` by key from the model, the effective thinking level and request options, in that order. Provider defaults supply missing request options. Nested values are shared and must be immutable.
 
+The bundled `StreamSimple` adapters estimate input size and fit the output budget to the remaining model window, independently of session compaction. This also applies to summaries sent through `StreamSimple`. For budget-based Anthropic models the adapter adds thinking tokens to an explicit answer target within the model limits, reserves 1,024 tokens for the answer and skips thinking when its minimum budget cannot fit. Gemini uses model-specific thinking budgets unless overridden. Native `Stream` leaves output limits under caller control.
+
 ### Catalog refresh
 
 `models.Refresh(ctx, ai.ModelsRefreshOptions{})` calls only providers with a `FetchModels` function. The callback gets the provider's resolved credentials and HTTP client. Each valid response overlays that provider's original catalog by model ID. A failed refresh keeps the last good snapshot. Inspect the returned `Errors` by provider and `Aborted` for caller cancellation.

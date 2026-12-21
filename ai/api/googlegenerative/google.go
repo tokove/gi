@@ -34,21 +34,57 @@ func API(root string) ai.ProviderStreams {
 		body, err := encode(m, in, opts)
 		d := decoder{ids: make(map[string]bool)}
 		return endpoint, headers, body, d.accept, err
-	}, func(m ai.Model, opts ai.SimpleStreamOptions) any {
+	}, func(m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.StreamOptions {
+		base := wire.BaseOptions(m, in, opts)
 		result := Options{ToolChoice: opts.ToolChoice}
 		if m.Reasoning {
-			effort, budget := wire.Reasoning(m, opts)
+			effort, _ := wire.Reasoning(m, opts)
 			if usesLevels(m.ID) {
 				if effort == "" {
 					effort = "minimal"
 				}
 				result.ThinkingLevel = strings.ToUpper(effort)
 			} else {
+				budget := googleBudget(m.ID, ai.ThinkingLevel(strings.ToLower(effort)), opts.ThinkingBudgets)
 				result.ThinkingBudget = &budget
 			}
 		}
-		return result
+		base.ProtocolOptions = result
+		return base
 	})
+}
+
+func googleBudget(id string, level ai.ThinkingLevel, budgets map[ai.ThinkingLevel]int) int {
+	if level == "" || level == ai.ThinkingOff {
+		return 0
+	}
+	if level == ai.ThinkingXHigh || level == ai.ThinkingMax {
+		level = ai.ThinkingHigh
+	}
+	if n, ok := budgets[level]; ok {
+		return n
+	}
+	pro := strings.Contains(id, "2.5-pro")
+	if !pro && !strings.Contains(id, "2.5-flash") {
+		return -1
+	}
+	switch level {
+	case ai.ThinkingMinimal:
+		if strings.Contains(id, "2.5-flash-lite") {
+			return 512
+		}
+		return 128
+	case ai.ThinkingLow:
+		return 2048
+	case ai.ThinkingMedium:
+		return 8192
+	case ai.ThinkingHigh:
+		if pro {
+			return 32768
+		}
+		return 24576
+	}
+	return -1
 }
 
 func usesLevels(id string) bool {

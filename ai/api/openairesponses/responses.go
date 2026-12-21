@@ -24,12 +24,14 @@ func API(root string) ai.ProviderStreams {
 		body, err := encode(m, in, o)
 		d := &decoder{}
 		return strings.TrimRight(root, "/") + "/responses", wire.Bearer(o.APIKey), body, d.accept, err
-	}, func(m ai.Model, o ai.SimpleStreamOptions) any {
+	}, func(m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.StreamOptions {
+		base := wire.BaseOptions(m, in, o)
 		e, _ := wire.Reasoning(m, o)
 		if e == "" {
 			e = m.ThinkingLevelMap[ai.ThinkingOff]
 		}
-		return Options{ReasoningEffort: e, ToolChoice: o.ToolChoice}
+		base.ProtocolOptions = Options{ReasoningEffort: e, ToolChoice: o.ToolChoice}
+		return base
 	})
 }
 

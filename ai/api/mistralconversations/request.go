@@ -32,10 +32,12 @@ func API(root string) ai.ProviderStreams {
 		}
 		d := decoder{calls: make(map[string]*call)}
 		return endpoint, headers, payload, d.accept, err
-	}, func(m ai.Model, o ai.SimpleStreamOptions) any {
+	}, func(m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.StreamOptions {
+		base := wire.BaseOptions(m, in, o)
 		native := Options{ToolChoice: string(o.ToolChoice)}
 		if !m.Reasoning {
-			return native
+			base.ProtocolOptions = native
+			return base
 		}
 		level := o.Reasoning
 		if level == "" && o.Thinking != nil && *o.Thinking {
@@ -54,7 +56,8 @@ func API(root string) ai.ProviderStreams {
 				native.ReasoningEffort = "high"
 			}
 		}
-		return native
+		base.ProtocolOptions = native
+		return base
 	})
 }
 
