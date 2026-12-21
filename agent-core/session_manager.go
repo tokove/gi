@@ -326,9 +326,14 @@ func (m *SessionManager) AppendCompaction(summary, firstKeptEntryID string, toke
 	return m.compact(compaction.Result{Summary: summary}, m.index(firstKeptEntryID), tokensBefore, false)
 }
 
-func (m *SessionManager) compact(result compaction.Result, first, tokens int, omitAttempt bool) (string, error) {
+func (m *SessionManager) compact(result compaction.Result, first, tokens int, omittedBoundary bool) (string, error) {
 	p := m.project(m.leafID)
 	pos := slices.Index(p.indexes, first)
+	if omittedBoundary {
+		// The failed assistant entry is still in the branch but has no
+		// projected message. Every visible message precedes this boundary.
+		pos = len(p.Messages)
+	}
 	if first < 0 || pos <= p.checkpointLen() || strings.TrimSpace(result.Summary) == "" {
 		return "", errors.New("agent: invalid compaction")
 	}
@@ -339,9 +344,6 @@ func (m *SessionManager) compact(result compaction.Result, first, tokens int, om
 	// Instructions in the retained tail stay in place. Tool declarations
 	// remain the responsibility of the live agent.
 	instructions := transcript.SystemText(p.Messages[:pos])
-	if omitAttempt {
-		m.append(SessionEntry{Type: SessionContextEdit, TargetID: m.leafID})
-	}
 	return m.append(SessionEntry{
 		Type: SessionCompaction, Summary: result.Summary, Usage: result.Usage, Details: result.Details,
 		SystemMessage:    ai.SystemMessage{Text: instructions},

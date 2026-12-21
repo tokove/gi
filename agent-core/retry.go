@@ -206,15 +206,17 @@ func needsRecovery(msg ai.AssistantMessage, cfg LoopConfig, err error) bool {
 
 // The session owns the only writer while the agent is reserved. A failed
 // response has no executed tool calls, even if the stream contained fragments.
-func (s *AgentSession) omitAttempt() {
+func (s *AgentSession) omitAttempt() int {
 	a, m := s.agent, s.manager
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	omitted := m.index(m.leafID)
 	m.append(SessionEntry{Type: SessionContextEdit, TargetID: m.leafID})
 	a.state.Messages = m.project(m.leafID).Messages
 	a.state.Err = nil
+	return omitted
 }
 
 // summaryStream retries one model request, never a host summarizer or a

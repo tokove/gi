@@ -276,6 +276,12 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	omitted := -1
+	if retry {
+		// Exclude the interrupted response before estimating the active
+		// context, even if there is no cut or the summary later fails.
+		omitted = s.omitAttempt()
+	}
 	a, m := s.agent, s.manager
 	a.mu.Lock()
 	cfg, active := a.cfg, a.state.Context
@@ -298,13 +304,6 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	projection := m.project(m.leafID)
 	m.mu.RUnlock()
 	messages := projection.Messages
-	if retry {
-		// Stage the omission. A failed summary must not hide a partial answer.
-		if len(messages) == 0 || messages[len(messages)-1].Role() != "assistant" {
-			return false, nil
-		}
-		messages = messages[:len(messages)-1]
-	}
 	// gi keeps the host prompt outside history. Include it in a fresh
 	// estimate without adding it to the cut candidates or the summary.
 	budget, usageStart := messages, projection.usageStart
@@ -326,9 +325,9 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	}
 	start := projection.checkpointLen()
 	cut := compaction.FindCutPoint(messages[start:], settings.KeepRecentTokens)
-	if retry && oversizedInput(messages[start:], settings.KeepRecentTokens, cfg.Model.ContextWindow) {
-		// The failed assistant entry will be omitted on commit. It can serve
-		// as a retention boundary even when no visible suffix fits.
+	if retry && len(messages) > start && exceedsRetention(messages[len(messages)-1], settings.KeepRecentTokens) {
+		// Only an omitted attempt follows the last input. Use it as the
+		// retention boundary when that input alone reaches the budget.
 		cut = len(messages) - start
 	}
 	if cut == 0 {
@@ -392,7 +391,11 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if _, err := m.compact(result, projection.indexes[cut], tokens, retry); err != nil {
+	first := omitted
+	if cut < len(messages) {
+		first = projection.indexes[cut]
+	}
+	if _, err := m.compact(result, first, tokens, cut == len(messages)); err != nil {
 		return false, err
 	}
 	committed := m.entries[len(m.entries)-1]
@@ -401,14 +404,9 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	return true, nil
 }
 
-// A lone text request can use up the entire retention budget. Keep tool
-// batches intact and never replace images with a text-only checkpoint.
-func oversizedInput(messages []ai.Message, keep, window int) bool {
-	if len(messages) == 0 {
-		return false
-	}
-	last := len(messages) - 1
-	user, ok := messages[last].(ai.UserMessage)
+// Never replace images or a tool batch with a text-only checkpoint.
+func exceedsRetention(message ai.Message, keep int) bool {
+	user, ok := message.(ai.UserMessage)
 	if !ok {
 		return false
 	}
@@ -417,11 +415,6 @@ func oversizedInput(messages []ai.Message, keep, window int) bool {
 			return false
 		}
 	}
-	for _, msg := range messages[:last] {
-		if msg.Role() != "system" {
-			return false
-		}
-	}
 	tokens := compaction.EstimateTokens(user)
-	return tokens > 0 && (tokens >= keep || window > 0 && tokens >= window)
+	return tokens > 0 && tokens >= keep
 }

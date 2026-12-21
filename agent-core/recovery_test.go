@@ -24,7 +24,7 @@ func TestOverflowRecovery(t *testing.T) {
 						t.Fatal("unbounded recovery")
 					}
 					if calls == 2 {
-						if len(in.Messages) != 2 || !strings.Contains(in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text, "recap") || in.Messages[1].(ai.UserMessage).Content[0].(ai.TextContent).Text != "new" {
+						if len(in.Messages) != 3 || !strings.Contains(in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text, "recap") || in.Messages[1].Role() != "assistant" || in.Messages[2].(ai.UserMessage).Content[0].(ai.TextContent).Text != "new" {
 							t.Fatal(in.Messages)
 						}
 						if mode != "repeated" {
@@ -47,9 +47,11 @@ func TestOverflowRecovery(t *testing.T) {
 			if mode == "limit" {
 				cfg.StreamOptions.MaxTokens = 5
 			}
-			a := agent.New(agent.Options{InitialState: agent.Context{Messages: []ai.Message{ai.User("old")}}, LoopConfig: cfg})
+			a := agent.New(agent.Options{InitialState: agent.Context{Messages: []ai.Message{
+				ai.User("old"), ai.AssistantMessage{StopReason: ai.Stop, Content: []ai.Content{ai.TextContent{Text: "kept"}}},
+			}}, LoopConfig: cfg})
 			s, err := agent.NewAgentSession(agent.AgentSessionConfig{
-				Agent: a, Compaction: &compaction.Settings{Enabled: mode != "disabled", KeepRecentTokens: 1},
+				Agent: a, Compaction: &compaction.Settings{Enabled: mode != "disabled", KeepRecentTokens: 2},
 				Retry: &ai.RetryPolicy{},
 				Summarize: func(_ context.Context, prefix []ai.Message) (string, error) {
 					summaries++
@@ -124,7 +126,7 @@ func TestOverflowRecovery(t *testing.T) {
 			}
 			entries := m.Entries()
 			i := len(entries) - 3
-			if entries[i].Type != agent.SessionContextEdit || entries[i].TargetID != entries[i-1].ID || entries[i+1].Type != agent.SessionCompaction || len(m.BuildSessionContext()) != 3 {
+			if entries[i].Type != agent.SessionContextEdit || entries[i].TargetID != entries[i-1].ID || entries[i+1].Type != agent.SessionCompaction || len(m.BuildSessionContext()) != 4 {
 				t.Fatal(entries)
 			}
 		})
@@ -169,7 +171,7 @@ func TestOverflowSummaryRejectionStopsRecovery(t *testing.T) {
 }
 
 func TestSingleInputOverflowRecovery(t *testing.T) {
-	for _, mode := range []string{"builtin", "custom", "failed", "repeated", "disabled", "short", "image", "system"} {
+	for _, mode := range []string{"builtin", "custom", "failed", "repeated", "disabled", "short", "image", "system", "below retention", "with history"} {
 		t.Run(mode, func(t *testing.T) {
 			text := strings.Repeat("input ", 100)
 			if mode == "short" {
@@ -180,6 +182,9 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 				images = append(images, ai.ImageContent{Data: "image"})
 			}
 			var initial agent.Context
+			if mode == "with history" {
+				initial.Messages = []ai.Message{ai.User("prior")}
+			}
 			if mode == "system" {
 				initial.Messages = []ai.Message{ai.SystemMessage{Text: "instructions"}}
 			}
@@ -216,7 +221,7 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 				},
 			}
 			settings := compaction.Settings{Enabled: mode != "disabled", KeepRecentTokens: 10}
-			if mode == "custom" {
+			if mode == "below retention" {
 				cfg.Model.ContextWindow = 100
 				settings.KeepRecentTokens = 20000
 			}
@@ -240,12 +245,19 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 			m := s.SessionManager()
 			entries := m.GetBranch("")
 			switch mode {
-			case "disabled", "short", "image", "failed":
+			case "disabled", "short", "image", "failed", "below retention":
 				want := 0
 				if mode == "failed" {
 					want = 1
 				}
-				if !errors.Is(err, ai.ErrContextOverflow) || calls != 1 || summaries != want || len(m.BuildSessionContext()) != 2 {
+				visible := 1
+				if mode == "disabled" {
+					visible = 2
+				} else if entries[len(entries)-1].Type != agent.SessionContextEdit ||
+					entries[len(entries)-2].Message.(ai.AssistantMessage).Text() != "partial" {
+					t.Fatal("the failed attempt should remain in history only")
+				}
+				if !errors.Is(err, ai.ErrContextOverflow) || calls != 1 || summaries != want || len(m.BuildSessionContext()) != visible {
 					t.Fatal(err, calls, summaries)
 				}
 				return
