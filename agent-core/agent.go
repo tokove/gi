@@ -345,11 +345,7 @@ func (a *Agent) run(ctx context.Context, prompts []ai.Message, execute func(cont
 	if len(prompts) == 0 {
 		if reason := canContinue(a.state.Messages); reason != nil {
 			if reason == ErrAssistantLast {
-				prompts = a.steering.drain()
-				skipSteering = len(prompts) > 0
-				if !skipSteering {
-					prompts = a.followUp.drain()
-				}
+				prompts, skipSteering = a.queuedContinuation()
 			}
 			if len(prompts) == 0 {
 				a.mu.Unlock()
@@ -376,6 +372,15 @@ func (a *Agent) run(ctx context.Context, prompts []ai.Message, execute func(cont
 	}
 	_, err = runLoop(ctx, prompts, input, cfg, a.process)
 	return err
+}
+
+// queuedContinuation takes one batch with steering priority under a.mu.
+// The bool reports whether this turn has already consumed its steering.
+func (a *Agent) queuedContinuation() ([]ai.Message, bool) {
+	if messages := a.steering.drain(); len(messages) > 0 {
+		return messages, true
+	}
+	return a.followUp.drain(), false
 }
 
 // begin is called with a.mu held.

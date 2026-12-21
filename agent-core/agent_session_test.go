@@ -257,6 +257,7 @@ func TestFailedSummaryKeepsHistory(t *testing.T) {
 }
 
 func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
+	requests := 0
 	m := &agent.SessionManager{}
 	if _, err := m.AppendMessage(ai.User("old")); err != nil {
 		t.Fatal(err)
@@ -275,6 +276,10 @@ func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
 	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
 		Model: ai.Model{ContextWindow: 100},
 		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			requests++
+			if requests == 2 {
+				return reply(ai.Stop, ai.TextContent{Text: "done"})
+			}
 			return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
 				yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
 					StopReason: ai.Stop, Usage: ai.Usage{Input: 81, Output: 2, CacheRead: 3, CacheWrite: 1},
@@ -286,7 +291,13 @@ func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
 	session, err := agent.NewAgentSession(agent.AgentSessionConfig{
 		Agent: a, SessionManager: m,
 		Compaction: &compaction.Settings{Enabled: true, ReserveTokens: 20, KeepRecentTokens: 1},
-		Summarize:  func(context.Context, []ai.Message) (string, error) { calls++; return "updated", nil },
+		Summarize: func(context.Context, []ai.Message) (string, error) {
+			if requests != 1 {
+				t.Fatal("stale usage triggered compaction", requests)
+			}
+			calls++
+			return "updated", nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -295,15 +306,19 @@ func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
 	if err := session.Prompt(context.Background(), "one"); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 0 {
-		t.Errorf("retained usage caused %d unnecessary summaries", calls)
+	if calls != 1 {
+		t.Fatal("missing post-run compaction", calls)
+	}
+	entry, _ := m.Entry(m.LeafID())
+	if entry.Type != agent.SessionCompaction || entry.TokensBefore != 87 {
+		t.Fatal(entry)
 	}
 	if err := session.Prompt(context.Background(), "two"); err != nil {
 		t.Fatal(err)
 	}
 	entries := m.Entries()
-	if calls != 1 || entries[len(entries)-2].TokensBefore != 88 {
-		t.Fatalf("fresh usage should trigger one summary at 88 tokens, got %d summaries, %d tokens", calls, entries[len(entries)-2].TokensBefore)
+	if calls != 1 || requests != 2 {
+		t.Fatal("unexpected repeated compaction", calls, requests)
 	}
 	if entries[1].Message.(ai.AssistantMessage).Usage.TotalTokens != 90 {
 		t.Fatal("original usage was changed")

@@ -163,3 +163,94 @@ func TestCompactionReasons(t *testing.T) {
 		})
 	}
 }
+
+func TestPostRunQueueAndSettlement(t *testing.T) {
+	for _, mode := range []string{"agent_end", "compaction", "failed summary", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			calls, settled := 0, 0
+			cause := errors.New("summary unavailable")
+			var a *agent.Agent
+			a = agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+				Model: ai.Model{ContextWindow: 100},
+				Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+					calls++
+					if calls > 1 {
+						last := in.Messages[len(in.Messages)-1].(ai.UserMessage)
+						if last.Content[0].(ai.TextContent).Text != []string{"first", "second", "third"}[calls-2] {
+							t.Fatal(in.Messages)
+						}
+						return reply(ai.Stop, ai.TextContent{Text: "ok"})
+					}
+					if mode == "agent_end" {
+						return reply(ai.Stop, ai.TextContent{Text: "done"})
+					}
+					return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+						yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{StopReason: ai.Stop, Content: []ai.Content{ai.TextContent{Text: "done"}}, Usage: ai.Usage{TotalTokens: 90}}})
+					})
+				},
+			}})
+			queue := func() {
+				a.FollowUp(ai.User("third"))
+				a.Steer(ai.User("first"))
+				a.Steer(ai.User("second"))
+			}
+			s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+				Agent: a, Compaction: &compaction.Settings{Enabled: true, KeepRecentTokens: 1, ReserveTokens: 20},
+				Summarize: func(context.Context, []ai.Message) (string, error) {
+					switch mode {
+					case "compaction":
+						queue()
+					case "failed summary":
+						return "", cause
+					case "cancel":
+						a.Abort()
+					default:
+						t.Fatal("unexpected summary")
+					}
+					return "recap", nil
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			var end agent.Event
+			a.Subscribe(func(e agent.Event) {
+				if settled > 0 {
+					t.Error("event after settlement", e.Type)
+				}
+				switch e.Type {
+				case agent.AgentEnd:
+					if mode == "agent_end" && calls == 1 {
+						queue()
+					}
+				case agent.CompactionEnd:
+					end = e
+				case agent.AgentSettled:
+					settled++
+					if e.Aborted != (mode == "cancel") || a.HasQueuedMessages() {
+						t.Error(e)
+					}
+				}
+			})
+			err = s.Prompt(context.Background(), "start")
+			if settled != 1 || a.State().IsStreaming {
+				t.Fatal(settled)
+			}
+			switch mode {
+			case "cancel":
+				if !errors.Is(err, context.Canceled) || !end.Aborted {
+					t.Fatal(end, err)
+				}
+			case "failed summary":
+				if err != nil || !errors.Is(end.Err, cause) || calls != 1 || a.State().Messages[1].(ai.AssistantMessage).Text() != "done" {
+					t.Fatal(err, end)
+				}
+			default:
+				if err != nil || calls != 4 {
+					t.Fatal(err, calls)
+				}
+			}
+		})
+	}
+}

@@ -20,7 +20,21 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 			attempt = 0
 		}
 	}
-	defer func() { finish(false, err) }()
+	defer func() {
+		finish(false, err)
+		a.process(Event{Type: AgentSettled, Err: err, Aborted: errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)})
+	}()
+
+	// A continuation can already have consumed a steering batch.
+	steering := cfg.GetSteeringMessages
+	skipSteering := false
+	cfg.GetSteeringMessages = func() []ai.Message {
+		if skipSteering {
+			skipSteering = false
+			return nil
+		}
+		return steering()
+	}
 
 	// Preserve scoped instructions, tool restrictions and routing across a
 	// retry even when PrepareNextTurn changed them only for this run.
@@ -32,6 +46,16 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 			input = snapshot(*update.Context)
 		}
 		return update, err
+	}
+
+	// An explicit host stop leaves pending input for a future continuation.
+	stopped := false
+	if finishTurn := cfg.FinishTurn; finishTurn != nil {
+		cfg.FinishTurn = func(ctx context.Context, turn TurnContext) (TurnDecision, error) {
+			decision, err := finishTurn(ctx, turn)
+			stopped = decision == EndTurn || err != nil
+			return decision, err
+		}
 	}
 
 	// A transform or hook may return the same error as a transport. Only
@@ -70,7 +94,7 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 					msg = ai.AssistantMessage{}
 				}
 			case AgentEnd:
-				retry = ctx.Err() == nil && s.retry.Enabled && attempt < s.retry.MaxRetries && ai.IsRetryableAssistantError(msg, e.Err)
+				retry = !stopped && ctx.Err() == nil && s.retry.Enabled && attempt < s.retry.MaxRetries && ai.IsRetryableAssistantError(msg, e.Err)
 				e.WillRetry = retry
 			}
 			a.process(e)
@@ -78,30 +102,30 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if stopped {
+			return err
+		}
 		if !retry {
-			if !s.settings.Enabled || !needsRecovery(msg, cfg, err) {
-				return err
-			}
 			finish(false, err)
-			repeat := msg.StopReason != ai.Stop
-			if repeat && overflowRetried {
-				if err == nil {
-					err = errors.New("agent: response still truncated after compaction")
+			repeat, postErr := s.afterRun(ctx, msg, cfg, err, overflowRetried)
+			if postErr != nil {
+				return postErr
+			}
+			if repeat {
+				overflowRetried = true
+				prompts = nil
+			} else {
+				// AgentEnd listeners and the summarizer can enqueue messages
+				// after the low-level loop's last queue check.
+				a.mu.Lock()
+				prompts, skipSteering = a.queuedContinuation()
+				a.mu.Unlock()
+				if len(prompts) == 0 {
+					return nil
 				}
-				a.process(Event{Type: CompactionEnd, Reason: CompactionOverflow, Err: err})
-				return err
+				overflowRetried = false
 			}
-			req := PrepareRequestContext{Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions)}
-			changed, compactErr := s.compact(ctx, &req, CompactionOverflow, repeat)
-			if compactErr != nil {
-				return errors.Join(err, compactErr)
-			}
-			if !repeat || !changed {
-				return err
-			}
-			overflowRetried = true
 			input.Messages = s.manager.BuildSessionContext()
-			prompts = nil
 			continue
 		}
 		attempt++
@@ -117,6 +141,44 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 		}
 		prompts = nil
 	}
+}
+
+// afterRun decides whether to repeat an interrupted request. Failure to
+// summarize a completed response is reported through CompactionEnd only.
+func (s *AgentSession) afterRun(ctx context.Context, msg ai.AssistantMessage, cfg LoopConfig, runErr error, overflowRetried bool) (bool, error) {
+	if !s.settings.Enabled || msg.StopReason == "" {
+		return false, runErr
+	}
+	reason := CompactionThreshold
+	repeat := false
+	if needsRecovery(msg, cfg, runErr) {
+		reason = CompactionOverflow
+		repeat = msg.StopReason != ai.Stop
+		if repeat && overflowRetried {
+			if runErr == nil {
+				runErr = errors.New("agent: response still truncated after compaction")
+			}
+			s.agent.process(Event{Type: CompactionEnd, Reason: reason, Err: runErr})
+			return false, runErr
+		}
+	} else if runErr != nil || cfg.Model.ContextWindow <= 0 {
+		return false, runErr
+	}
+	req := PrepareRequestContext{Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions)}
+	changed, err := s.compact(ctx, &req, reason, repeat)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if !repeat {
+		return false, runErr
+	}
+	if err != nil {
+		return false, errors.Join(runErr, err)
+	}
+	if !changed {
+		return false, runErr
+	}
+	return true, nil
 }
 
 // Only the current model's terminal response can trigger recovery. An

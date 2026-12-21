@@ -165,6 +165,7 @@ const (
 type EventType string
 
 const (
+	AgentSettled                   EventType = "agent_settled"
 	CompactionStart                EventType = "compaction_start"
 	CompactionEnd                  EventType = "compaction_end"
 	AutoRetryStart                 EventType = "auto_retry_start"
@@ -187,6 +188,8 @@ const (
 // Event is a read-only snapshot. MessageUpdate wraps a model event. Tool
 // events carry the original call and any partial or final result. TurnEnd
 // carries ToolResults in model order. AgentEnd contains only new messages.
+// AgentSettled is the last synchronous session event after recovery and queued
+// continuations. The agent remains reserved until listeners return.
 type Event struct {
 	Type                  EventType
 	Message               ai.Message
