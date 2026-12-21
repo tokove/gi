@@ -41,10 +41,11 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 	prepare := cfg.PrepareRequest
 	cfg.PrepareRequest = func(ctx context.Context, req PrepareRequestContext) (RequestUpdate, error) {
 		update, err := prepare(ctx, req)
-		input = req.Context
+		current := req.Context
 		if update.Context != nil {
-			input = snapshot(*update.Context)
+			current = *update.Context
 		}
+		input.SystemPrompt, input.Tools = current.SystemPrompt, current.Tools
 		return update, err
 	}
 
@@ -131,7 +132,7 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 		attempt++
 		delay := s.retry.Delay(attempt)
 		a.process(Event{Type: AutoRetryStart, Attempt: attempt, MaxAttempts: s.retry.MaxRetries, Delay: delay, Err: err})
-		s.omitAttempt()
+		input.Messages = s.omitAttempt()
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -200,7 +201,7 @@ func needsRecovery(msg ai.AssistantMessage, cfg LoopConfig, err error) bool {
 
 // The session owns the only writer while the agent is reserved. A failed
 // response has no executed tool calls, even if the stream contained fragments.
-func (s *AgentSession) omitAttempt() {
+func (s *AgentSession) omitAttempt() []ai.Message {
 	a, m := s.agent, s.manager
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -209,6 +210,7 @@ func (s *AgentSession) omitAttempt() {
 	m.append(SessionEntry{Type: SessionContextEdit, TargetID: m.leafID})
 	a.state.Messages = m.project(m.leafID).Messages
 	a.state.Err = nil
+	return a.state.Messages
 }
 
 // summaryStream retries one model request, never a host summarizer or a

@@ -19,6 +19,37 @@ func failStream(err error, blocks ...ai.Content) ai.AssistantMessageEventStream 
 	})
 }
 
+func TestRetryRebuildsPreparedMessages(t *testing.T) {
+	calls := 0
+	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+		PrepareRequest: func(_ context.Context, req agent.PrepareRequestContext) (agent.RequestUpdate, error) {
+			req.Context.Messages = append(req.Context.Messages, ai.User("temporary"))
+			return agent.RequestUpdate{Context: &req.Context}, nil
+		},
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			calls++
+			if len(in.Messages) != 2 || in.Messages[1].(ai.UserMessage).Content[0].(ai.TextContent).Text != "temporary" {
+				t.Fatalf("attempt %d: unexpected prepared messages %v", calls, in.Messages)
+			}
+			if calls < 3 {
+				return failStream(io.ErrUnexpectedEOF)
+			}
+			return reply(ai.Stop)
+		},
+	}})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Prompt(context.Background(), "start"); err != nil || calls != 3 {
+		t.Fatal(calls, err)
+	}
+	if got := s.SessionManager().BuildSessionContext(); len(got) != 2 || got[1].Role() != "assistant" {
+		t.Fatal(got)
+	}
+}
+
 func TestRetryAfterTool(t *testing.T) {
 	tool := lookup()
 	executions, calls := 0, 0
