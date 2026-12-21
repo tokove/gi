@@ -27,6 +27,9 @@ func New() ai.Provider {
 			"openai-completions": openaicompletions.Compat{ThinkingFormat: "openrouter"}.API("https://openrouter.ai/api/v1"),
 		},
 		OAuth: auth.OAuthProvider{
+			Login: func(ctx context.Context, in auth.Interaction) (auth.Credential, error) {
+				return Login(ctx, in.HTTPClient, in.CallbackBase, in.Authorize)
+			},
 			ToAuth: func(ctx context.Context, c auth.Credential) (auth.ModelAuth, error) {
 				return auth.ModelAuth{APIKey: c.Access}, ctx.Err()
 			},

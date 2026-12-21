@@ -17,6 +17,25 @@ const (
 	OAuth  Type = "oauth"
 )
 
+// Check identifies the configured credential without revealing its value.
+// Anonymous providers have an empty Type.
+type Check struct {
+	Type   Type
+	Source string
+}
+
+// Interaction supplies host callbacks for one login. Prompt receives the
+// provider ID and returns a secret key. Notify presents a device code.
+// Authorize receives a browser sign-in URL and returns the full redirect.
+// Supply only the callbacks needed by the provider. Each must honor ctx.
+type Interaction struct {
+	Prompt       func(ctx context.Context, providerID string) (string, error)
+	Notify       func(context.Context, DeviceCode) error
+	Authorize    func(context.Context, string) (string, error)
+	CallbackBase string
+	HTTPClient   *http.Client
+}
+
 // Credential is a value snapshot. Never log it. OAuth access tokens with
 // zero Expires do not expire. Key is only used for APIKey credentials.
 type Credential struct {
@@ -171,6 +190,9 @@ type DeviceCode struct {
 // Functions are called concurrently and must respect their contexts.
 // Refresh may be nil for permanent access tokens.
 type OAuthProvider struct {
+	// Login handles an interactive sign-in. Models.Login falls back to
+	// LoginDevice for providers using the device authorization flow.
+	Login func(context.Context, Interaction) (Credential, error)
 	// LoginDevice is optional. The host presents the code, then saves the
 	// returned credential via CredentialStore.Modify.
 	LoginDevice func(context.Context, func(context.Context, DeviceCode) error) (Credential, error)

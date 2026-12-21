@@ -128,7 +128,7 @@ func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalog
 	if options.Offline || ctx.Err() != nil {
 		return ctx.Err()
 	}
-	credentials, err := ms.resolveAuth(ctx, p, Model{}, StreamOptions{}, false)
+	credentials, err := ms.resolveAuth(ctx, p, Model{}, StreamOptions{}, nil)
 	if err != nil {
 		return err
 	}

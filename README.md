@@ -79,6 +79,10 @@ The OpenRouter helper retains the original list for HTTP 401, 403 and 404, match
 
 ### Credentials
 
+Use `models.CheckAuth(ctx, id)` to inspect configured access without exchanging or refreshing OAuth tokens. A nil check with no error means credentials are missing. A provider that requires no authentication has source `anonymous`.
+
+Use `models.Login(ctx, id, auth.APIKey, auth.Interaction{Prompt: prompt})` to prompt for and save a key. For `auth.OAuth`, supply `Notify` for device codes or `CallbackBase` and `Authorize` for OpenRouter. The host owns all interaction. Login saves the credential on success. `models.Logout(ctx, id)` removes the local credential. Environment keys and provider defaults remain available.
+
 `ai.NewModels()` gives each registry an independent in-memory credential store. Supply your own `auth.CredentialStore` through `models.Credentials` before sharing the registry. Use `Modify` to save a credential and `Delete` to sign out. An environment key may still be available after deletion.
 
 `models.GetAvailable(ctx)` checks configured credentials without refreshing OAuth or querying remote access. `models.GetAuth(ctx, id)` resolves credentials for a request. Explicit request credentials take precedence over defaults, stored credentials and environment keys. Keep these values out of logs.

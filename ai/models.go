@@ -234,7 +234,7 @@ func (ms *Models) GetModel(provider, id string) (Model, error) {
 }
 
 func (ms *Models) options(ctx context.Context, p Provider, model Model, opts StreamOptions) (StreamOptions, error) {
-	resolved, err := ms.resolveAuth(ctx, p, model, opts, false)
+	resolved, err := ms.resolveAuth(ctx, p, model, opts, nil)
 	if err != nil {
 		return StreamOptions{}, err
 	}

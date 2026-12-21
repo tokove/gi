@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tokove/gi/ai/auth"
@@ -15,6 +16,90 @@ import (
 // and no usable credential was configured.
 var ErrMissingCredentials = errors.New("ai: missing credentials")
 
+// CheckAuth reports configuration, not remote validity. Missing credentials
+// return nil, nil. OAuth tokens are neither refreshed nor exchanged.
+func (ms *Models) CheckAuth(ctx context.Context, id string) (*auth.Check, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p, err := ms.provider(id)
+	if err != nil {
+		return nil, err
+	}
+	return ms.checkProviderAuth(ctx, p)
+}
+
+func (ms *Models) checkProviderAuth(ctx context.Context, p Provider) (*auth.Check, error) {
+	check := auth.Check{Type: auth.APIKey, Source: "provider"}
+	_, err := ms.resolveAuth(ctx, p, Model{}, StreamOptions{}, &check)
+	if errors.Is(err, ErrMissingCredentials) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &check, nil
+}
+
+// Login obtains and saves a provider credential. Host callbacks run without
+// registry or store locks. Cancellation before the store update leaves the
+// old credential intact. Never log the returned credential.
+func (ms *Models) Login(ctx context.Context, id string, kind auth.Type, in auth.Interaction) (auth.Credential, error) {
+	if err := ctx.Err(); err != nil {
+		return auth.Credential{}, err
+	}
+	p, err := ms.provider(id)
+	if err != nil {
+		return auth.Credential{}, err
+	}
+	if ms.Credentials == nil {
+		return auth.Credential{}, errors.New("ai: missing credential store")
+	}
+	var c auth.Credential
+	switch {
+	case kind == auth.APIKey && p.APIKey != nil:
+		if in.Prompt == nil {
+			return auth.Credential{}, errors.New("ai: missing API key prompt")
+		}
+		var key string
+		key, err = in.Prompt(ctx, id)
+		c = auth.Credential{Type: kind, Key: strings.TrimSpace(key)}
+	case kind == auth.OAuth && p.OAuth.ToAuth != nil && p.OAuth.Login != nil:
+		c, err = p.OAuth.Login(ctx, in)
+	case kind == auth.OAuth && p.OAuth.ToAuth != nil && p.OAuth.LoginDevice != nil:
+		if in.Notify == nil {
+			return auth.Credential{}, errors.New("ai: missing device code callback")
+		}
+		c, err = p.OAuth.LoginDevice(ctx, in.Notify)
+	default:
+		return auth.Credential{}, fmt.Errorf("ai: provider %q does not support %q login", id, kind)
+	}
+	if ctx.Err() != nil {
+		return auth.Credential{}, ctx.Err()
+	}
+	if err != nil {
+		return auth.Credential{}, err
+	}
+	if c.Type != kind || (kind == auth.APIKey && c.Key == "") || (kind == auth.OAuth && c.Access == "") {
+		return auth.Credential{}, errors.New("ai: invalid login credential")
+	}
+	return ms.Credentials.Modify(ctx, id, func(auth.Credential) (auth.Credential, error) {
+		return c, nil
+	})
+}
+
+// Logout deletes the stored credential, even for an unregistered provider.
+// It does not revoke remote access or clear provider defaults or environment keys.
+func (ms *Models) Logout(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if ms.Credentials == nil {
+		return errors.New("ai: missing credential store")
+	}
+	return ms.Credentials.Delete(ctx, id)
+}
+
 // GetAuth resolves a provider's default request credentials. A successful
 // call may refresh an expiring token. Never log the returned values.
 func (ms *Models) GetAuth(ctx context.Context, id string) (auth.ModelAuth, error) {
@@ -22,7 +107,7 @@ func (ms *Models) GetAuth(ctx context.Context, id string) (auth.ModelAuth, error
 	if err != nil {
 		return auth.ModelAuth{}, err
 	}
-	return ms.resolveAuth(ctx, p, Model{}, StreamOptions{}, false)
+	return ms.resolveAuth(ctx, p, Model{}, StreamOptions{}, nil)
 }
 
 // GetAvailable returns a detached catalog in registration order. It checks
@@ -47,12 +132,12 @@ func (ms *Models) GetAvailable(ctx context.Context, provider ...string) ([]Model
 	}
 	var available []Model
 	for _, p := range entries {
-		_, err := ms.resolveAuth(ctx, p, Model{}, StreamOptions{}, true)
-		if errors.Is(err, ErrMissingCredentials) {
-			continue
-		}
+		check, err := ms.checkProviderAuth(ctx, p)
 		if err != nil {
 			return nil, err
+		}
+		if check == nil {
+			continue
 		}
 		available = append(available, p.Models...)
 	}
@@ -72,7 +157,7 @@ func hasCredential(h http.Header) bool {
 	return h.Get("Authorization") != "" || h.Get("X-Api-Key") != "" || h.Get("X-Goog-Api-Key") != ""
 }
 
-func (ms *Models) resolveAuth(ctx context.Context, p Provider, m Model, opts StreamOptions, check bool) (auth.ModelAuth, error) {
+func (ms *Models) resolveAuth(ctx context.Context, p Provider, m Model, opts StreamOptions, check *auth.Check) (auth.ModelAuth, error) {
 	if err := ctx.Err(); err != nil {
 		return auth.ModelAuth{}, err
 	}
@@ -107,17 +192,24 @@ func (ms *Models) resolveAuth(ctx context.Context, p Provider, m Model, opts Str
 	switch stored.Type {
 	case auth.OAuth:
 		if p.OAuth.ToAuth != nil && stored.Access != "" {
-			if check {
+			if check != nil {
+				*check = auth.Check{Type: auth.OAuth, Source: "OAuth"}
 				return auth.ModelAuth{}, ctx.Err()
 			}
 			resolved, err = ms.resolveOAuth(ctx, p, stored)
 		}
 	case auth.APIKey:
+		if check != nil {
+			check.Source = "store"
+		}
 		resolved.APIKey = stored.Key
 	case "":
 		if p.APIKey != nil {
 			resolved.APIKey, err = p.APIKey(ctx)
 		} else if p.OAuth.ToAuth == nil {
+			if check != nil {
+				*check = auth.Check{Source: "anonymous"}
+			}
 			mergeHeaders(h, request)
 			return auth.ModelAuth{Headers: h}, nil
 		}

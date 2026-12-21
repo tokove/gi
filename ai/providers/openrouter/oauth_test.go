@@ -58,16 +58,12 @@ func TestLogin(t *testing.T) {
 		}
 		return response(200, `{"key":"permanent"}`), nil
 	})}
-	c, err := openrouter.Login(ctx, client, base, authorize)
-	if err != nil || c.Type != auth.OAuth || !c.Expires.IsZero() {
-		t.Fatal(err)
-	}
 	ms := ai.NewModels()
 	if err := ms.SetProvider(openrouter.New()); err != nil {
 		t.Fatal(err)
 	}
-	_, err = ms.Credentials.Modify(ctx, "openrouter", func(auth.Credential) (auth.Credential, error) { return c, nil })
-	if err != nil {
+	c, err := ms.Login(ctx, "openrouter", auth.OAuth, auth.Interaction{HTTPClient: client, CallbackBase: base, Authorize: authorize})
+	if err != nil || c.Type != auth.OAuth || !c.Expires.IsZero() {
 		t.Fatal(err)
 	}
 	got, err := ms.GetAuth(ctx, "openrouter")
