@@ -139,6 +139,8 @@ Session prompts, continuations and built-in summaries retry transient model fail
 
 A session checks context usage before a request and again after the final reply. A failed post-reply summary reports an error through `CompactionEnd` and preserves the completed reply. Input queued during `AgentEnd` or post-reply compaction is processed before `AgentSettled`. This final session event is synchronous. Wait for `Prompt` or `Continue` to return before starting another run.
 
+Session summaries apply `TransformContext` and then `ConvertToLLM` to the selected messages before serialization or a custom `Summarize` call. Split summaries transform each part separately. With either hook installed, the prior checkpoint goes through the same filtering as history. File lists are derived from the converted messages so removed paths cannot return through unfiltered metadata. A hook error stops summarization before any session changes.
+
 Observe `AutoRetryStart`, `AutoRetryEnd` and the `SummarizationRetry` events via `a.Subscribe`. `AgentEnd.WillRetry` signals a planned transient retry. Cancel the context or call `a.Abort()` to interrupt backoff. Treat event errors as private diagnostics.
 
 With automatic compaction enabled, an explicit context overflow or an early length stop can trigger one compact-and-retry per interrupted turn. Reaching the requested output cap alone does not trigger recovery. A complete response over the context window can trigger compaction without replay. `CompactionStart` and `CompactionEnd` report `manual`, `threshold` or `overflow`. `CompactionEnd.WillRetry` indicates whether a successful recovery will resume the turn. If no safe cut exists, the original outcome is preserved.

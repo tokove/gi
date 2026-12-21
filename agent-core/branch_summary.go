@@ -78,6 +78,14 @@ func (s *AgentSession) navigateTree(ctx context.Context, id string, options *com
 	if err != nil {
 		return "", err
 	}
+	if len(messages) > 0 && (cfg.TransformContext != nil || cfg.ConvertToLLM != nil) {
+		messages, err = cfg.convertMessages(ctx, messages)
+		if err != nil {
+			return "", err
+		}
+		// Historical file paths may have been removed by the host.
+		files = compaction.Details{}
+	}
 	result, err := compaction.GenerateBranchSummary(ctx, messages, files, cfg.Model, s.summaryStream(cfg.Stream, "branchSummary", ""), cfg.StreamOptions, *options)
 	if err != nil {
 		return "", err

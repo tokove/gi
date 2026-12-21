@@ -207,6 +207,28 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 	}
 }
 
+// Convert the selected transcript before either streaming it directly or
+// serializing it into a summary prompt. Hooks may rearrange the slice.
+func (cfg LoopConfig) convertMessages(ctx context.Context, source []ai.Message) ([]ai.Message, error) {
+	messages := slices.Clone(source)
+	for _, transform := range []func(context.Context, []ai.Message) ([]ai.Message, error){cfg.TransformContext, cfg.ConvertToLLM} {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if transform != nil {
+			var err error
+			messages, err = transform(ctx, messages)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return modelMessages(messages), nil
+}
+
 func streamAssistantResponse(ctx context.Context, current Context, cfg LoopConfig, emit EventSink) (ai.AssistantMessage, error) {
 	msg := ai.AssistantMessage{
 		Model:     cfg.Model.ID,
@@ -228,23 +250,11 @@ func streamAssistantResponse(ctx context.Context, current Context, cfg LoopConfi
 		start(msg)
 		return ai.ErrorEvent(msg, err).Message, err
 	}
-	messages := slices.Clone(current.Messages)
-	for _, transform := range []func(context.Context, []ai.Message) ([]ai.Message, error){cfg.TransformContext, cfg.ConvertToLLM} {
-		if err := ctx.Err(); err != nil {
-			return fail(err)
-		}
-		if transform != nil {
-			var err error
-			messages, err = transform(ctx, messages)
-			if err != nil {
-				return fail(err)
-			}
-		}
-	}
-	if err := ctx.Err(); err != nil {
+	messages, err := cfg.convertMessages(ctx, current.Messages)
+	if err != nil {
 		return fail(err)
 	}
-	input := ai.Context{SystemPrompt: current.SystemPrompt, Messages: modelMessages(messages)}
+	input := ai.Context{SystemPrompt: current.SystemPrompt, Messages: messages}
 	for _, t := range current.Tools {
 		input.Tools = append(input.Tools, t.Tool)
 	}

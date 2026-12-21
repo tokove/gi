@@ -506,6 +506,93 @@ func TestSessionResetLeafStartsWithOwnSettings(t *testing.T) {
 	}
 }
 
+func TestSummaryContextTransforms(t *testing.T) {
+	for _, mode := range []string{"checkpoint", "split", "branch", "custom", "blocked", "blocked branch"} {
+		t.Run(mode, func(t *testing.T) {
+			var m agent.SessionManager
+			root := appendMessage(t, &m, ai.User("private old"))
+			keep := appendMessage(t, &m, ai.User("private new"))
+			if _, err := m.AppendCompaction("private recap", keep, 50); err != nil {
+				t.Fatal(err)
+			}
+			appendMessage(t, &m, ai.User("private last"))
+			if mode == "split" {
+				appendMessage(t, &m, ai.AssistantMessage{Content: []ai.Content{ai.TextContent{Text: "kept"}}})
+			}
+			blocked := strings.HasPrefix(mode, "blocked")
+			cause := errors.New("conversion failed")
+			calls := 0
+			cfg := agent.LoopConfig{
+				TransformContext: func(_ context.Context, msgs []ai.Message) ([]ai.Message, error) {
+					for i, msg := range msgs {
+						if u, ok := msg.(ai.UserMessage); ok {
+							msgs[i] = ai.User(strings.ReplaceAll(u.Content[0].(ai.TextContent).Text, "private", "filtered"))
+						}
+					}
+					return msgs, nil
+				},
+				ConvertToLLM: func(_ context.Context, msgs []ai.Message) ([]ai.Message, error) {
+					if blocked {
+						return nil, cause
+					}
+					for i, msg := range msgs {
+						if u, ok := msg.(ai.UserMessage); ok {
+							msgs[i] = ai.User(strings.ReplaceAll(u.Content[0].(ai.TextContent).Text, "filtered", "public"))
+						}
+					}
+					return msgs, nil
+				},
+				Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+					calls++
+					text := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
+					if strings.Contains(text, "private") || !strings.Contains(text, "public") || calls == 1 && !strings.Contains(text, "public recap") {
+						t.Fatal("summary bypassed conversion", text)
+					}
+					return reply(ai.Stop, ai.TextContent{Text: "summary"})
+				},
+			}
+			opts := agent.AgentSessionConfig{Agent: agent.New(agent.Options{LoopConfig: cfg}), SessionManager: &m,
+				Compaction: &compaction.Settings{KeepRecentTokens: 1}}
+			if mode == "custom" {
+				opts.Summarize = func(_ context.Context, msgs []ai.Message) (string, error) {
+					calls++
+					for _, msg := range msgs {
+						if !strings.Contains(msg.(ai.UserMessage).Content[0].(ai.TextContent).Text, "public") {
+							t.Fatal("unfiltered custom summary")
+						}
+					}
+					return "summary", nil
+				}
+			}
+			s, err := agent.NewAgentSession(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			before := m.LeafID()
+			if strings.HasSuffix(mode, "branch") {
+				_, err = s.NavigateTreeWithSummary(context.Background(), root, compaction.BranchSummaryOptions{})
+			} else {
+				_, err = s.Compact(context.Background())
+			}
+			if blocked {
+				if !errors.Is(err, cause) || calls != 0 || m.LeafID() != before {
+					t.Fatal(err, calls, m.LeafID())
+				}
+				return
+			}
+			want := 1
+			if mode == "split" {
+				want = 2
+			}
+			original, _ := m.Entry(keep)
+			if err != nil || calls != want || original.Message.(ai.UserMessage).Content[0].(ai.TextContent).Text != "private new" {
+				t.Fatal(err, calls, original)
+			}
+		})
+	}
+}
+
 func TestIncrementalCompaction(t *testing.T) {
 	var m agent.SessionManager
 	appendMessage(t, &m, ai.User("original"))

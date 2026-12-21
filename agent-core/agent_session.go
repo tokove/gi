@@ -317,11 +317,31 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 		if len(modelMessages(messages[start:cut:cut])) == 0 {
 			return false, nil
 		}
-		// Preserve the host callback's original single-call contract.
-		result.Summary, err = s.summarize(ctx, modelMessages(messages[:cut:cut]))
+		var prefix []ai.Message
+		prefix, err = cfg.convertMessages(ctx, messages[:cut])
+		if err != nil || len(prefix) == 0 {
+			return false, err
+		}
+		result.Summary, err = s.summarize(ctx, prefix)
 	} else {
 		p := compaction.PrepareCompaction(messages[start:], cut-start)
-		if start > 0 {
+		if cfg.TransformContext != nil || cfg.ConvertToLLM != nil {
+			// Include the projected checkpoint in the filtered history. Passing
+			// its raw text or file lists separately would bypass the hooks.
+			history := messages[:cut-len(p.TurnPrefix)]
+			if len(history) > 0 {
+				p.Messages, err = cfg.convertMessages(ctx, history)
+				if err != nil {
+					return false, err
+				}
+			}
+			if len(p.TurnPrefix) > 0 {
+				p.TurnPrefix, err = cfg.convertMessages(ctx, p.TurnPrefix)
+				if err != nil {
+					return false, err
+				}
+			}
+		} else if start > 0 {
 			previous := projection.Entries[0].SourceEntry
 			p.PreviousSummary, p.PreviousDetails = previous.Summary, previous.Details
 		}
