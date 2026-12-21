@@ -24,6 +24,31 @@ func TestThreshold(t *testing.T) {
 	}
 }
 
+func TestOversizedCheckpointFailureIsAtomic(t *testing.T) {
+	calls := 0
+	stream := func(_ context.Context, _ ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		calls++
+		if opts.MaxTokens > 256 || len(in.Tools) != 0 {
+			t.Fatal("unexpected summary options")
+		}
+		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+			stop := ai.Stop
+			if calls > 1 {
+				stop = ai.Length
+			}
+			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				StopReason: stop, Content: []ai.Content{ai.TextContent{Text: "partial"}},
+			}})
+		})
+	}
+	input := []ai.Message{ai.User(strings.Repeat("large input ", 1000))}
+	p := compaction.PrepareCompaction(input, len(input))
+	result, err := compaction.Compact(context.Background(), p, ai.Model{ContextWindow: 1024}, stream, ai.SimpleStreamOptions{})
+	if err == nil || result.Summary != "" || calls != 2 {
+		t.Fatal(err, result, calls)
+	}
+}
+
 func TestSummaryFailure(t *testing.T) {
 	stream := func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 		if len(in.Tools) != 0 || o.ToolChoice != ai.ToolChoiceNone || len(in.Messages) != 1 {

@@ -54,13 +54,14 @@ type Preparation struct {
 }
 
 // PrepareCompaction partitions messages before cut. Exclude the synthetic
-// checkpoint before calling. Returned slices share the caller's read-only data.
+// checkpoint before calling. A cut at len(messages) summarizes the entire
+// visible input for overflow recovery. Returned slices share the caller's data.
 func PrepareCompaction(messages []ai.Message, cut int) Preparation {
-	if cut <= 0 || cut >= len(messages) {
+	if cut <= 0 || cut > len(messages) {
 		return Preparation{}
 	}
 	p := Preparation{Messages: messages[:cut:cut]}
-	if messages[cut].Role() == "assistant" {
+	if cut < len(messages) && messages[cut].Role() == "assistant" {
 		for i := cut - 1; i >= 0; i-- {
 			if messages[i].Role() == "user" {
 				p.Messages, p.TurnPrefix = messages[:i:i], messages[i:cut:cut]
@@ -82,7 +83,7 @@ func Summarize(ctx context.Context, messages []ai.Message, model ai.Model, strea
 }
 
 // Compact summarizes complete turns and, if needed, the start of a split
-// turn. It passes ctx to both calls. A failure discards both results.
+// turn. It passes ctx to every call. A failure discards all partial results.
 // A prefix without visible text or calls returns a zero Result without a request.
 func Compact(ctx context.Context, p Preparation, model ai.Model, stream ai.StreamFunc, opts ai.SimpleStreamOptions) (Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -95,7 +96,7 @@ func Compact(ctx context.Context, p Preparation, model ai.Model, stream ai.Strea
 	}
 	if history != "" {
 		var err error
-		r, err = summarize(ctx, history, p.PreviousSummary, checkpoint, p.CustomInstructions, model, stream, opts)
+		r, err = summarizeHistory(ctx, history, p, model, stream, opts)
 		if err != nil {
 			return Result{}, err
 		}
@@ -117,13 +118,62 @@ func Compact(ctx context.Context, p Preparation, model ai.Model, stream ai.Strea
 	return r, nil
 }
 
-func summarize(ctx context.Context, history, previous, instruction, focus string, model ai.Model, stream ai.StreamFunc, opts ai.SimpleStreamOptions) (Result, error) {
-	if err := ctx.Err(); err != nil {
-		return Result{}, err
+// A single oversized request can exceed the window even without tools or
+// the live system prompt. Update the same checkpoint incrementally, keeping
+// intermediate summaries local until every part succeeds.
+func summarizeHistory(ctx context.Context, history string, p Preparation, model ai.Model, stream ai.StreamFunc, opts ai.SimpleStreamOptions) (Result, error) {
+	previous := p.PreviousSummary
+	window := model.ContextWindow
+	single := func() (Result, error) {
+		return summarize(ctx, history, previous, checkpoint, p.CustomInstructions, model, stream, opts)
 	}
-	if stream == nil {
-		return Result{}, errors.New("compaction: missing model stream")
+	if window <= 0 {
+		return single()
 	}
+	// Keep multi-message history and tool batches on the regular path.
+	users := 0
+	for _, msg := range p.Messages {
+		if msg.Role() == "user" {
+			users++
+		}
+		if users > 1 || msg.Role() != "user" && msg.Role() != "system" {
+			return single()
+		}
+	}
+	// Leave space for both the incoming and outgoing checkpoints.
+	reserve := model.MaxTokens
+	if reserve <= 0 || reserve > window/4 {
+		reserve = window / 4
+	}
+	available := func() int {
+		base := summaryPrompt("", previous, checkpoint, p.CustomInstructions)
+		return window - reserve - EstimateTokens(ai.User(summarySystem)) - EstimateTokens(ai.User(base))
+	}
+	if EstimateTokens(ai.User(history)) <= available() {
+		return single()
+	}
+	model.MaxTokens = reserve
+	var result Result
+	remaining := []rune(history)
+	for len(remaining) > 0 {
+		budget := available()
+		if budget <= 0 || budget < window/4 {
+			return Result{}, ai.ErrContextOverflow
+		}
+		n := min(len(remaining), budget*4)
+		part, err := summarize(ctx, string(remaining[:n]), previous, checkpoint, p.CustomInstructions, model, stream, opts)
+		if err != nil {
+			return Result{}, err
+		}
+		remaining = remaining[n:]
+		previous = part.Summary
+		result.Summary = previous
+		result.Usage = combineUsage(result.Usage, part.Usage)
+	}
+	return result, nil
+}
+
+func summaryPrompt(history, previous, instruction, focus string) string {
 	prompt := "<conversation>\n" + history + "\n</conversation>\n\n"
 	if previous != "" {
 		prompt += "<previous-summary>\n" + previous + "\n</previous-summary>\n\nUpdate the existing checkpoint with the new conversation. Preserve still-relevant information, move finished tasks to Done, and revise blockers and next steps.\n"
@@ -132,6 +182,17 @@ func summarize(ctx context.Context, history, previous, instruction, focus string
 	if focus != "" {
 		prompt += "\n\nAdditional focus\n" + focus
 	}
+	return prompt
+}
+
+func summarize(ctx context.Context, history, previous, instruction, focus string, model ai.Model, stream ai.StreamFunc, opts ai.SimpleStreamOptions) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if stream == nil {
+		return Result{}, errors.New("compaction: missing model stream")
+	}
+	prompt := summaryPrompt(history, previous, instruction, focus)
 	input := ai.Context{SystemPrompt: summarySystem, Messages: []ai.Message{ai.User(prompt)}}
 	opts.ToolChoice = ai.ToolChoiceNone
 	opts.CacheRetention = ai.CacheNone

@@ -14,7 +14,7 @@ import (
 // AgentSessionConfig binds an idle agent to an optional existing history.
 // Nil Compaction uses Pi's defaults. Pass disabled settings to opt out of
 // automatic summaries. Nil Summarize uses the active model, which can incur
-// one or two extra model charges when compaction occurs.
+// extra model charges, especially for split turns or oversized text.
 type AgentSessionConfig struct {
 	Agent          *Agent
 	SessionManager *SessionManager
@@ -281,14 +281,13 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	}
 	projection := m.project(m.leafID)
 	m.mu.RUnlock()
-	messages, indexes := projection.Messages, projection.indexes
+	messages := projection.Messages
 	if retry {
 		// Stage the omission. A failed summary must not hide a partial answer.
 		if len(messages) == 0 || messages[len(messages)-1].Role() != "assistant" {
 			return false, nil
 		}
 		messages = messages[:len(messages)-1]
-		indexes = indexes[:len(indexes)-1]
 	}
 	tokens := compaction.EstimateProjectedContextTokens(messages, projection.usageStart)
 	if reason == CompactionThreshold && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
@@ -296,6 +295,11 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	}
 	start := projection.checkpointLen()
 	cut := compaction.FindCutPoint(messages[start:], s.settings.KeepRecentTokens)
+	if retry && oversizedInput(messages[start:], s.settings.KeepRecentTokens, cfg.Model.ContextWindow) {
+		// The failed assistant entry will be omitted on commit. It can serve
+		// as a retention boundary even when no visible suffix fits.
+		cut = len(messages) - start
+	}
 	if cut == 0 {
 		return false, nil
 	}
@@ -357,11 +361,36 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if _, err := m.compact(result, indexes[cut], tokens, retry); err != nil {
+	if _, err := m.compact(result, projection.indexes[cut], tokens, retry); err != nil {
 		return false, err
 	}
 	committed := m.entries[len(m.entries)-1]
 	entry = &committed
 	a.state.Messages = m.project(m.leafID).Messages
 	return true, nil
+}
+
+// A lone text request can use up the entire retention budget. Keep tool
+// batches intact and never replace images with a text-only checkpoint.
+func oversizedInput(messages []ai.Message, keep, window int) bool {
+	if len(messages) == 0 {
+		return false
+	}
+	last := len(messages) - 1
+	user, ok := messages[last].(ai.UserMessage)
+	if !ok {
+		return false
+	}
+	for _, block := range user.Content {
+		if _, ok := block.(ai.TextContent); !ok {
+			return false
+		}
+	}
+	for _, msg := range messages[:last] {
+		if msg.Role() != "system" {
+			return false
+		}
+	}
+	tokens := compaction.EstimateTokens(user)
+	return tokens > 0 && (tokens >= keep || window > 0 && tokens >= window)
 }
