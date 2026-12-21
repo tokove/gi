@@ -13,6 +13,60 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
+func TestResetKeepsActiveInstructions(t *testing.T) {
+	a := agent.New(agent.Options{InitialState: agent.Context{
+		SystemPrompt: "base",
+		Messages: []ai.Message{
+			ai.SystemMessage{Text: "one"}, ai.User("forget"),
+			agent.ToolStateChanges{SystemMessage: ai.SystemMessage{Text: "two"}, ToolsAdded: []ai.Tool{{Name: "old"}}},
+		},
+		Tools: []agent.Tool{{Tool: ai.Tool{Name: "live"}}},
+	}})
+	for range 2 {
+		if err := a.Reset(); err != nil {
+			t.Fatal(err)
+		}
+		s := a.State()
+		if s.SystemPrompt != "base" || len(s.Messages) != 1 {
+			t.Fatal(s)
+		}
+		m := s.Messages[0].(agent.ToolStateChanges)
+		if m.Text != "one\n\ntwo" || len(m.ToolsAdded) != 1 || m.ToolsAdded[0].Name != "live" {
+			t.Fatal(m)
+		}
+	}
+}
+
+func TestQueueModeDuringRun(t *testing.T) {
+	calls := 0
+	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			calls++
+			if len(in.Messages) != 1+(calls-1)*3 {
+				t.Fatal(in.Messages)
+			}
+			return reply(ai.Stop)
+		},
+	}})
+	if a.SteeringMode() != agent.OneAtATime || a.FollowUpMode() != agent.OneAtATime {
+		t.Fatal("unexpected defaults")
+	}
+	a.Subscribe(func(e agent.Event) {
+		if e.Type == agent.TurnEnd && calls == 1 {
+			for range 2 {
+				a.Steer(ai.User("steer"))
+				a.FollowUp(ai.User("follow"))
+			}
+			a.SetSteeringMode(agent.All)
+			a.SetFollowUpMode(agent.All)
+		}
+	})
+	if err := a.Prompt(context.Background(), "start"); err != nil || calls != 3 ||
+		a.SteeringMode() != agent.All || a.FollowUpMode() != agent.All {
+		t.Fatal(err, calls)
+	}
+}
+
 func TestProviderSwitchWithExplicitOptions(t *testing.T) {
 	ctx := context.Background()
 	first := ai.Model{Provider: "first", ID: "base"}

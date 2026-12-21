@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/tokove/gi/agent-core/internal/transcript"
 	"github.com/tokove/gi/ai"
 )
 
@@ -91,6 +92,12 @@ type Agent struct {
 // New constructs an idle agent. Supply a Stream in opts.LoopConfig before
 // first use, typically the StreamSimple method of an ai.Models instance.
 func New(opts Options) *Agent {
+	if opts.SteeringMode == "" {
+		opts.SteeringMode = OneAtATime
+	}
+	if opts.FollowUpMode == "" {
+		opts.FollowUpMode = OneAtATime
+	}
 	level := thinkingLevel(opts.LoopConfig.StreamOptions)
 	initial := snapshot(opts.InitialState)
 	if len(initial.Messages) == 0 {
@@ -164,6 +171,34 @@ func (a *Agent) process(e Event) {
 	for _, sub := range listeners {
 		sub.fn(e)
 	}
+}
+
+// SteeringMode returns the current steering queue mode.
+func (a *Agent) SteeringMode() QueueMode {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.steering.mode
+}
+
+// SetSteeringMode takes effect at the next drain, even during a run.
+func (a *Agent) SetSteeringMode(mode QueueMode) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.steering.mode = mode
+}
+
+// FollowUpMode returns the current follow-up queue mode.
+func (a *Agent) FollowUpMode() QueueMode {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.followUp.mode
+}
+
+// SetFollowUpMode takes effect at the next drain, even during a run.
+func (a *Agent) SetFollowUpMode(mode QueueMode) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.followUp.mode = mode
 }
 
 // Steer inserts a message before the next model call, after any tool batch.
@@ -250,14 +285,19 @@ func (a *Agent) WaitForIdle(ctx context.Context) error {
 	}
 }
 
-// Reset drops history, errors and queues, preserving configuration.
+// Reset clears an idle, detached agent's conversation and queues, retaining
+// the current instructions and executable tool declarations.
 func (a *Agent) Reset() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.done != nil || a.onSelection != nil {
 		return ErrBusy
 	}
-	a.state.Messages = declareToolChanges(Context{Tools: a.state.Tools}, nil)
+	var baseline []ai.Message
+	if text := transcript.SystemText(a.state.Messages); text != "" {
+		baseline = []ai.Message{ai.SystemMessage{Text: text}}
+	}
+	a.state.Messages = declareToolChanges(Context{Tools: a.state.Tools}, baseline)
 	a.state.Err = nil
 	a.steering.clear()
 	a.followUp.clear()
