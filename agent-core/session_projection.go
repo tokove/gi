@@ -9,8 +9,8 @@ type ProjectedSessionEntry struct {
 	Messages    []ai.Message
 }
 
-// SessionProjection is a snapshot in context order, with the latest summary
-// first. Messages flattens Entries. Treat nested data as immutable.
+// SessionProjection starts with the latest checkpoint's instructions and
+// summary. Messages flattens Entries. Treat nested data as immutable.
 type SessionProjection struct {
 	// Settings come from the entire path, including compacted entries.
 	Provider, ModelID string
@@ -88,10 +88,22 @@ func (m *SessionManager) project(leaf string) SessionProjection {
 	return p
 }
 
+func (p SessionProjection) checkpointLen() int {
+	if len(p.Entries) > 0 && p.Entries[0].SourceEntry.Type == SessionCompaction {
+		return len(p.Entries[0].Messages)
+	}
+	return 0
+}
+
 func (p *SessionProjection) add(e SessionEntry, message ai.Message, index int) {
 	entry := ProjectedSessionEntry{SourceEntry: e}
 	if message != nil {
-		entry.Messages = []ai.Message{message}
+		if e.SystemMessage.Text != "" {
+			entry.Messages = append(entry.Messages, e.SystemMessage)
+			p.Messages = append(p.Messages, e.SystemMessage)
+			p.indexes = append(p.indexes, index)
+		}
+		entry.Messages = append(entry.Messages, message)
 		p.Messages = append(p.Messages, message)
 		p.indexes = append(p.indexes, index)
 	}

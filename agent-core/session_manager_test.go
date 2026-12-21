@@ -104,6 +104,61 @@ func TestBranchLocalCompaction(t *testing.T) {
 	}
 }
 
+func TestCompactionRetainsSystemInstructions(t *testing.T) {
+	var m agent.SessionManager
+	appendMessage(t, &m, ai.SystemMessage{Text: "base"})
+	appendMessage(t, &m, ai.User("old"))
+	appendMessage(t, &m, agent.ToolStateChanges{
+		SystemMessage: ai.SystemMessage{Text: "extra"}, ToolsAdded: []ai.Tool{lookup().Tool},
+	})
+	first := appendMessage(t, &m, ai.User("middle"))
+	appendMessage(t, &m, ai.SystemMessage{Text: "recent"})
+	last := appendMessage(t, &m, ai.User("latest"))
+	if _, err := m.AppendCompaction("checkpoint", first, 100); err != nil {
+		t.Fatal(err)
+	}
+	p := m.BuildSessionProjection()
+	if len(p.Entries[0].Messages) != 2 || len(p.Messages) != 5 ||
+		p.Messages[0].(ai.SystemMessage).Text != "base\n\nextra" || p.Messages[3].(ai.SystemMessage).Text != "recent" {
+		t.Fatal("wrong system snapshot or duplicated retained text", p.Messages)
+	}
+	if _, err := m.AppendCompaction("unchanged", first, 50); err == nil {
+		t.Fatal("accepted a cut after only synthetic messages")
+	}
+	calls := 0
+	a := agent.New(agent.Options{InitialState: agent.Context{SystemPrompt: "host"}, LoopConfig: agent.LoopConfig{
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			calls++
+			if calls == 1 {
+				prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
+				if !strings.Contains(prompt, "checkpoint") || !strings.Contains(prompt, "middle") || strings.Contains(prompt, "recent") {
+					t.Fatal(prompt)
+				}
+				return reply(ai.Stop, ai.TextContent{Text: "updated"})
+			}
+			if in.SystemPrompt != "host" || len(in.Tools) != 0 || len(in.Messages) != 3 ||
+				in.Messages[0].(ai.SystemMessage).Text != "base\n\nextra\n\nrecent" {
+				t.Fatal(in)
+			}
+			return reply(ai.Stop)
+		},
+	}})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ok, err := s.Compact(context.Background()); err != nil || !ok {
+		t.Fatal(err)
+	}
+	if entry, _ := m.Entry(m.LeafID()); entry.FirstKeptEntryID != last {
+		t.Fatal(entry)
+	}
+	if err := s.Continue(context.Background()); err != nil || calls != 2 {
+		t.Fatal(err, calls)
+	}
+}
+
 func TestSessionProjection(t *testing.T) {
 	var m agent.SessionManager
 	root := appendMessage(t, &m, ai.User("original"))

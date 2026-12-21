@@ -39,6 +39,8 @@ type SessionEntry struct {
 	Summary           string
 	FirstKeptEntryID  string
 	TokensBefore      int
+	// SystemMessage carries instructions from the compacted prefix only.
+	SystemMessage ai.SystemMessage
 	// Usage and Details describe the summary, not the original transcript.
 	// Nested file lists, like message content, are read-only.
 	Usage   ai.Usage
@@ -72,6 +74,9 @@ func (m *SessionManager) append(e SessionEntry) string {
 	e.ParentID = m.leafID
 	m.leafID = e.ID
 	e.Timestamp = time.Now().UnixMilli()
+	if e.SystemMessage.Text != "" {
+		e.SystemMessage.Timestamp = e.Timestamp
+	}
 	m.entries = append(m.entries, e)
 	return e.ID
 }
@@ -321,20 +326,29 @@ func (m *SessionManager) AppendCompaction(summary, firstKeptEntryID string, toke
 }
 
 func (m *SessionManager) compact(result compaction.Result, first, tokens int, omitAttempt bool) (string, error) {
-	indexes := m.project(m.leafID).indexes
-	pos := slices.Index(indexes, first)
-	if first < 0 || pos <= 0 || pos == 1 && indexes[0] < 0 || strings.TrimSpace(result.Summary) == "" {
+	p := m.project(m.leafID)
+	pos := slices.Index(p.indexes, first)
+	if first < 0 || pos <= p.checkpointLen() || strings.TrimSpace(result.Summary) == "" {
 		return "", errors.New("agent: invalid compaction")
 	}
 	switch m.entries[first].Message.(type) {
 	case ai.ToolResultMessage, ai.SystemMessage, ToolStateChanges:
 		return "", errors.New("agent: cannot split a tool call")
 	}
+	// Instructions in the retained tail stay in place. Tool declarations
+	// remain the responsibility of the live agent.
+	var instructions []string
+	for _, message := range modelMessages(p.Messages[:pos]) {
+		if system, ok := message.(ai.SystemMessage); ok && system.Text != "" {
+			instructions = append(instructions, system.Text)
+		}
+	}
 	if omitAttempt {
 		m.append(SessionEntry{Type: SessionContextEdit, TargetID: m.leafID})
 	}
 	return m.append(SessionEntry{
 		Type: SessionCompaction, Summary: result.Summary, Usage: result.Usage, Details: result.Details,
+		SystemMessage:    ai.SystemMessage{Text: strings.Join(instructions, "\n\n")},
 		FirstKeptEntryID: m.entries[first].ID, TokensBefore: tokens,
 	}), nil
 }

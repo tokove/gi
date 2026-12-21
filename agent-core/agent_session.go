@@ -294,10 +294,7 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	if reason == CompactionThreshold && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
 		return false, nil
 	}
-	start := 0
-	if len(indexes) > 0 && indexes[0] < 0 {
-		start = 1
-	}
+	start := projection.checkpointLen()
 	cut := compaction.FindCutPoint(messages[start:], s.settings.KeepRecentTokens)
 	if cut == 0 {
 		return false, nil
