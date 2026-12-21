@@ -115,6 +115,8 @@ if err := a.Prompt(ctx, "Explain Go interfaces."); err != nil {
 
 `Prompt` and `Continue` block until completion. A second concurrent prompt returns `agent.ErrBusy`. Use `Steer` to insert instructions before the next model call, `FollowUp` to queue input for after tool activity, and `Abort` to cancel. Make a separate agent for each simultaneous conversation.
 
+If next-turn preparation fails or is canceled, the agent restores undelivered `Steer` and `FollowUp` messages ahead of later arrivals in their original queue. Clearing a queue during preparation prevents restoration. Hosts manage recovery for input supplied through `GetSteeringMessages` or `GetFollowUpMessages`.
+
 Use `agent.RunAgentLoop` with `agent.Context`, a slice of prompt messages and `agent.LoopConfig{Model: model, Stream: models.StreamSimple}`. The return value contains new messages only. Use `agent.RunAgentLoopContinue` after restoring a user or tool message. A synchronous event sink observes agent and turn boundaries, messages, model updates and tool progress.
 
 Use `LoopConfig.PrepareNextTurn` to update the next turn after `turn_end` when execution continues. Its messages precede steering or follow-up input and are recorded normally. `PrepareRequest` now takes `agent.PrepareRequestContext` and returns `(agent.RequestUpdate, error)`. Migrate an existing context replacement by reading `req.Context` and returning `agent.RequestUpdate{Context: &replacement}`. Both hooks can change the model or thinking level for the rest of the run. Zero updates preserve the current values. Use `ai.ThinkingOff` to disable reasoning.

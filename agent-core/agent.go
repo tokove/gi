@@ -43,6 +43,7 @@ type subscription struct{ fn EventSink }
 type queue struct {
 	mode     QueueMode
 	messages []ai.Message
+	pending  []ai.Message // selected for the next turn, awaiting delivery
 }
 
 func (q *queue) drain() []ai.Message {
@@ -50,14 +51,26 @@ func (q *queue) drain() []ai.Message {
 		return nil
 	}
 	if q.mode == All || len(q.messages) == 1 {
-		out := q.messages
+		q.pending = q.messages
 		q.messages = nil
-		return out
+	} else {
+		q.pending = []ai.Message{q.messages[0]}
+		q.messages[0] = nil
+		q.messages = q.messages[1:]
 	}
-	m := q.messages[0]
-	q.messages[0] = nil
-	q.messages = q.messages[1:]
-	return []ai.Message{m}
+	return q.pending
+}
+
+func (q *queue) restorePending() {
+	if len(q.pending) > 0 {
+		q.messages = slices.Concat(q.pending, q.messages)
+		q.pending = nil
+	}
+}
+
+func (q *queue) clear() {
+	q.messages = nil
+	q.pending = nil
 }
 
 // Agent owns one conversation. Its methods are safe for concurrent use.
@@ -120,7 +133,13 @@ func (a *Agent) Subscribe(fn EventSink) func() {
 func (a *Agent) process(e Event) {
 	a.mu.Lock()
 	switch e.Type {
-	case MessageStart, MessageUpdate:
+	case MessageStart:
+		// Once delivery starts, the loop records the whole input batch
+		// before running another hook or checking cancellation.
+		a.steering.pending = nil
+		a.followUp.pending = nil
+		a.state.StreamingMessage = e.Message
+	case MessageUpdate:
 		a.state.StreamingMessage = e.Message
 	case MessageEnd:
 		a.state.StreamingMessage = nil
@@ -131,7 +150,12 @@ func (a *Agent) process(e Event) {
 		if i := slices.Index(a.state.PendingToolCalls, e.ToolCall.ID); i >= 0 {
 			a.state.PendingToolCalls = slices.Delete(a.state.PendingToolCalls, i, i+1)
 		}
-	case TurnEnd, AgentEnd:
+	case AgentEnd:
+		// Preparation can fail after polling but before the next turn starts.
+		a.steering.restorePending()
+		a.followUp.restorePending()
+		a.state.Err = e.Err
+	case TurnEnd:
 		a.state.Err = e.Err
 	}
 	listeners := slices.Clone(a.listeners)
@@ -171,20 +195,20 @@ func (a *Agent) HasQueuedMessages() bool {
 func (a *Agent) ClearSteeringQueue() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.steering.messages = nil
+	a.steering.clear()
 }
 
 func (a *Agent) ClearFollowUpQueue() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.followUp.messages = nil
+	a.followUp.clear()
 }
 
 func (a *Agent) ClearAllQueues() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.steering.messages = nil
-	a.followUp.messages = nil
+	a.steering.clear()
+	a.followUp.clear()
 }
 
 func (a *Agent) drain(q *queue, external func() []ai.Message) []ai.Message {
@@ -234,8 +258,8 @@ func (a *Agent) Reset() error {
 	}
 	a.state.Messages = declareToolChanges(Context{Tools: a.state.Tools}, nil)
 	a.state.Err = nil
-	a.steering.messages = nil
-	a.followUp.messages = nil
+	a.steering.clear()
+	a.followUp.clear()
 	return nil
 }
 
@@ -398,6 +422,9 @@ func (a *Agent) begin(ctx context.Context) context.Context {
 func (a *Agent) finish(err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Continue can take a batch and be canceled before AgentStart.
+	a.steering.restorePending()
+	a.followUp.restorePending()
 	a.cancel()
 	a.state.IsStreaming = false
 	a.state.StreamingMessage = nil

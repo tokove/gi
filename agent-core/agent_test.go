@@ -189,6 +189,99 @@ func TestAgentQueues(t *testing.T) {
 	}
 }
 
+func TestPendingInputSurvivesFailedTurnPreparation(t *testing.T) {
+	for _, mode := range []string{"steer", "follow-up", "cancel", "switch", "clear"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			var enqueue func(ai.Message)
+			var a *agent.Agent
+			calls := 0
+			cfg := agent.LoopConfig{
+				Model: ai.Model{Provider: "first"},
+				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+					calls++
+					if calls == 1 {
+						enqueue(ai.User("one"))
+						enqueue(ai.User("two"))
+					}
+					return reply(ai.Stop)
+				},
+				PrepareNextTurn: func(context.Context, agent.TurnContext) (agent.TurnUpdate, error) {
+					if calls != 1 {
+						return agent.TurnUpdate{}, nil
+					}
+					if mode == "clear" {
+						a.ClearAllQueues()
+					}
+					enqueue(ai.User("late"))
+					switch mode {
+					case "cancel":
+						a.Abort()
+						return agent.TurnUpdate{}, nil
+					case "switch":
+						return agent.TurnUpdate{Model: &ai.Model{Provider: "other"}}, nil
+					}
+					return agent.TurnUpdate{}, errors.New("prepare failed")
+				},
+			}
+			cfg.StreamOptions.APIKey = "test-key"
+			a = agent.New(agent.Options{LoopConfig: cfg, FollowUpMode: agent.All})
+			enqueue = a.Steer
+			if mode == "follow-up" {
+				enqueue = a.FollowUp
+			}
+			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			err = s.Prompt(ctx, "start")
+			if err == nil || calls != 1 || len(s.SessionManager().BuildSessionContext()) != 2 {
+				t.Fatal("expected one completed turn and a preparation error", err)
+			}
+			want := []string{"one", "two", "late"}
+			if mode == "clear" {
+				want = []string{"late"}
+			}
+			if got := len(a.PeekQueuedMessages()); got != len(want) {
+				t.Fatalf("queued %d messages, want %d", got, len(want))
+			}
+			if err := s.Continue(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, m := range s.SessionManager().BuildSessionContext()[2:] {
+				if user, ok := m.(ai.UserMessage); ok {
+					got = append(got, user.Content[0].(ai.TextContent).Text)
+				}
+			}
+			if !slices.Equal(got, want) || a.HasQueuedMessages() {
+				t.Fatal("resumed input", got)
+			}
+		})
+	}
+}
+
+func TestRequestFailureKeepsDeliveredInputOutOfQueue(t *testing.T) {
+	cause := errors.New("request blocked")
+	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			t.Fatal("unexpected model request")
+			return nil
+		},
+		PrepareRequest: func(context.Context, agent.PrepareRequestContext) (agent.RequestUpdate, error) {
+			return agent.RequestUpdate{}, cause
+		},
+	}})
+	a.Steer(ai.User("delivered"))
+	if err := a.Prompt(context.Background(), "start"); !errors.Is(err, cause) {
+		t.Fatal(err)
+	}
+	if a.HasQueuedMessages() || len(a.State().Messages) != 2 {
+		t.Fatal("input should remain in history only")
+	}
+}
+
 func TestAgentAbortAndExclusion(t *testing.T) {
 	for _, where := range []string{"model", "tool"} {
 		t.Run(where, func(t *testing.T) {
