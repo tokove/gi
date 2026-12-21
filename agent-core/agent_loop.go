@@ -63,17 +63,30 @@ func thinkingLevel(opts ai.SimpleStreamOptions) ai.ThinkingLevel {
 	return ai.ThinkingOff
 }
 
-func applyUpdate(current *Context, cfg *LoopConfig, update RequestUpdate) {
+// Explicit request options take precedence over the target provider's defaults.
+// Even custom headers can carry credentials.
+func (cfg *LoopConfig) setModel(model ai.Model) error {
+	if model.Provider != cfg.Model.Provider && (cfg.StreamOptions.APIKey != "" || len(cfg.StreamOptions.Headers) != 0) {
+		return errors.New("agent: cannot switch providers with an explicit request API key or headers")
+	}
+	cfg.Model = model
+	return nil
+}
+
+func applyUpdate(current *Context, cfg *LoopConfig, update RequestUpdate) error {
+	if update.Model != nil {
+		if err := cfg.setModel(*update.Model); err != nil {
+			return err
+		}
+	}
 	if update.Context != nil {
 		*current = snapshot(*update.Context)
-	}
-	if update.Model != nil {
-		cfg.Model = *update.Model
 	}
 	if update.ThinkingLevel != "" {
 		cfg.StreamOptions.Reasoning = update.ThinkingLevel
 		cfg.StreamOptions.Thinking = nil
 	}
+	return nil
 }
 
 func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig, emit EventSink) (added []ai.Message, err error) {
@@ -111,11 +124,13 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 			update, hookErr := cfg.PrepareRequest(ctx, PrepareRequestContext{
 				Context: snapshot(current), Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions),
 			})
+			if hookErr == nil {
+				hookErr = applyUpdate(&current, &cfg, update)
+			}
 			if hookErr != nil {
 				emit(Event{Type: TurnEnd, Err: hookErr})
 				return added, hookErr
 			}
-			applyUpdate(&current, &cfg, update)
 			if update.Context != nil {
 				for _, m := range declareToolChanges(current, nil) {
 					deliver(m)
@@ -176,9 +191,11 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 			if ctx.Err() != nil {
 				return added, ctx.Err()
 			}
-			applyUpdate(&current, &cfg, RequestUpdate{
+			if err := applyUpdate(&current, &cfg, RequestUpdate{
 				Context: update.Context, Model: update.Model, ThinkingLevel: update.ThinkingLevel,
-			})
+			}); err != nil {
+				return added, err
+			}
 			// Preparation may block while the user queues steering. Preserve a
 			// previously drained batch, including one-at-a-time queue semantics.
 			if len(pending) == 0 {

@@ -97,11 +97,10 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 			if err != nil {
 				return nil, err
 			}
-			opts := a.cfg.StreamOptions
-			if model.Provider != a.state.Model.Provider && (opts.APIKey != "" || len(opts.Headers) != 0) {
-				return nil, errors.New("agent: cannot restore a different provider with explicit request credentials or headers")
+			if err := a.cfg.setModel(model); err != nil {
+				return nil, err
 			}
-			a.state.Model, a.cfg.Model = model, model
+			a.state.Model = model
 		}
 		if p.hasLevel {
 			a.setThinkingLevel(p.ThinkingLevel)
@@ -267,7 +266,9 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	cfg := a.cfg
 	a.mu.Unlock()
 	if req != nil {
-		cfg.Model = req.Model
+		if err := cfg.setModel(req.Model); err != nil {
+			return false, err
+		}
 		if req.ThinkingLevel != thinkingLevel(cfg.StreamOptions) {
 			cfg.StreamOptions.Reasoning = req.ThinkingLevel
 			cfg.StreamOptions.Thinking = nil

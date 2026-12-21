@@ -129,6 +129,8 @@ const (
 )
 
 // LoopConfig is read-only during a run. A typical Stream is models.StreamSimple.
+// An explicit API key or any headers in StreamOptions bind this configuration
+// to Model.Provider. Configure credentials per provider to allow switching.
 // Context transforms receive a copy of the message slice. Neither transform
 // changes history. BeforeToolCall runs in call order after schema validation.
 // AfterToolCall can replace the result and may run concurrently in parallel mode.

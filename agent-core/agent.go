@@ -263,17 +263,20 @@ func (a *Agent) SetTools(tools []Tool) error {
 }
 
 // SetModel selects a model for subsequent prompts while idle.
+// Switching providers requires StreamOptions without an API key or headers.
 func (a *Agent) SetModel(model ai.Model) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.done != nil {
 		return ErrBusy
 	}
+	if err := a.cfg.setModel(model); err != nil {
+		return err
+	}
 	if a.onSelection != nil {
 		a.onSelection(model, a.state.ThinkingLevel)
 	}
 	a.state.Model = model
-	a.cfg.Model = model
 	return nil
 }
 

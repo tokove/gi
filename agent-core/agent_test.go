@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -11,6 +12,110 @@ import (
 	"github.com/tokove/gi/agent-core"
 	"github.com/tokove/gi/ai"
 )
+
+func TestProviderSwitchWithExplicitOptions(t *testing.T) {
+	ctx := context.Background()
+	first := ai.Model{Provider: "first", ID: "base"}
+	other := ai.Model{Provider: "other", ID: "base"}
+	for _, tc := range []struct {
+		name string
+		opts ai.StreamOptions
+	}{
+		{"key", ai.StreamOptions{APIKey: "test-key"}},
+		{"header", ai.StreamOptions{Headers: http.Header{"X-Custom": {"test-value"}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			cfg := agent.LoopConfig{
+				Model:         first,
+				StreamOptions: ai.SimpleStreamOptions{StreamOptions: tc.opts},
+				Stream: func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+					calls++
+					if model.Provider != first.Provider || opts.APIKey != tc.opts.APIKey || opts.Headers.Get("X-Custom") != tc.opts.Headers.Get("X-Custom") {
+						t.Fatal("unexpected provider or request credentials")
+					}
+					return reply(ai.Stop)
+				},
+			}
+			a := agent.New(agent.Options{LoopConfig: cfg})
+			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			leaf := s.SessionManager().LeafID()
+			if err := a.SetModel(other); err == nil || a.State().Model.Provider != first.Provider || s.SessionManager().LeafID() != leaf {
+				t.Fatal("rejected switch must leave model and history unchanged")
+			}
+			if err := a.SetModel(ai.Model{Provider: first.Provider, ID: "alternate"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Prompt(ctx, "same provider"); err != nil || calls != 1 {
+				t.Fatal(err, calls)
+			}
+
+			calls = 0
+			cfg.PrepareRequest = func(context.Context, agent.PrepareRequestContext) (agent.RequestUpdate, error) {
+				return agent.RequestUpdate{Model: &other}, nil
+			}
+			if err := agent.New(agent.Options{LoopConfig: cfg}).Prompt(ctx, "request"); err == nil || calls != 0 {
+				t.Fatal("request override must fail before streaming")
+			}
+			cfg.PrepareRequest = nil
+			cfg.FinishTurn = func(context.Context, agent.TurnContext) (agent.TurnDecision, error) {
+				return agent.ContinueTurn, nil
+			}
+			cfg.PrepareNextTurn = func(context.Context, agent.TurnContext) (agent.TurnUpdate, error) {
+				return agent.TurnUpdate{Model: &other}, nil
+			}
+			if err := agent.New(agent.Options{LoopConfig: cfg}).Prompt(ctx, "next turn"); err == nil || calls != 1 {
+				t.Fatal("turn override must fail before the second request")
+			}
+		})
+	}
+}
+
+func TestProviderSwitchUsesProviderDefaults(t *testing.T) {
+	ctx := context.Background()
+	models := ai.NewModels()
+	var providers []string
+	streams := ai.ProviderStreams{
+		Stream: func(context.Context, ai.Model, ai.Context, ai.StreamOptions) ai.AssistantMessageEventStream {
+			t.Fatal("unexpected raw stream")
+			return nil
+		},
+		StreamSimple: func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			providers = append(providers, model.Provider)
+			if opts.APIKey != "key-"+model.Provider || opts.Headers.Get("X-Provider") != model.Provider {
+				t.Fatal("wrong provider defaults")
+			}
+			return reply(ai.Stop)
+		},
+	}
+	for _, id := range []string{"first", "second"} {
+		if err := models.SetProvider(ai.Provider{
+			ID: id, API: streams, Models: []ai.Model{{ID: "test", API: "fake"}},
+			Defaults: ai.StreamOptions{APIKey: "key-" + id, Headers: http.Header{"X-Provider": {id}}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := ai.Model{Provider: "first", ID: "test", API: "fake"}
+	second := ai.Model{Provider: "second", ID: "test", API: "fake"}
+	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Model: first, Stream: models.StreamSimple}})
+	if err := a.Prompt(ctx, "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetModel(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Prompt(ctx, "two"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(providers, []string{"first", "second"}) {
+		t.Fatal(providers)
+	}
+}
 
 func TestAgentQueues(t *testing.T) {
 	ctx := context.Background()
