@@ -222,6 +222,8 @@ func (c *preparedCall) publish(emit EventSink) ai.ToolResultMessage {
 		ToolName:   c.info.ToolCall.Name,
 		Content:    c.result.Content,
 		Details:    c.result.Details,
+		Usage:      c.result.Usage,
+		Duration:   c.duration,
 		IsError:    c.result.IsError,
 	}
 	emit(Event{Type: MessageStart, Message: m})

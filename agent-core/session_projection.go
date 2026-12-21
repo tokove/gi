@@ -18,9 +18,10 @@ type SessionProjection struct {
 	Entries           []ProjectedSessionEntry
 	Messages          []ai.Message
 	// A synthetic compaction summary has no valid retention index.
-	indexes    []int
-	usageStart int
-	hasLevel   bool
+	indexes         []int
+	usageStart      int
+	checkpointIndex int
+	hasLevel        bool
 }
 
 // BuildSessionProjection applies compaction and the latest edit for each
@@ -59,6 +60,7 @@ func (m *SessionManager) project(leaf string) SessionProjection {
 		}
 	}
 	if latest >= 0 {
+		p.checkpointIndex = latest
 		summary := m.entries[latest]
 		p.add(summary, projectMessage(summary, nil), -1)
 		first := m.index(summary.FirstKeptEntryID)

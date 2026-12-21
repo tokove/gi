@@ -23,6 +23,7 @@ const (
 	SessionCompaction          SessionEntryType = "compaction"
 	SessionContextEdit         SessionEntryType = "context_edit"
 	SessionBranchSummary       SessionEntryType = "branch_summary"
+	SessionUsage               SessionEntryType = "usage"
 )
 
 // SessionEntry is one immutable history record. IDs are
@@ -42,7 +43,9 @@ type SessionEntry struct {
 	TokensBefore      int
 	// SystemMessage carries instructions from the compacted prefix only.
 	SystemMessage ai.SystemMessage
-	// Usage and Details describe the summary, not the original transcript.
+	// Kind and Note identify standalone usage outside the transcript.
+	Kind, Note string
+	// Usage accounts for a summary or standalone usage entry.
 	// Nested file lists, like message content, are read-only.
 	Usage   ai.Usage
 	Details compaction.Details
@@ -211,6 +214,17 @@ func (m *SessionManager) AppendMessage(message ai.Message) (string, error) {
 		return "", errors.New("agent: missing session message")
 	}
 	return m.append(SessionEntry{Message: message}), nil
+}
+
+// AppendUsage records a non-message charge on a detached manager. It does
+// not affect model selection or the active transcript.
+func (m *SessionManager) AppendUsage(kind, provider, model string, usage ai.Usage, note string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attached {
+		return "", ErrBusy
+	}
+	return m.append(SessionEntry{Type: SessionUsage, Kind: kind, Provider: provider, ModelID: model, Usage: usage, Note: note}), nil
 }
 
 // AppendModelChange records only the model identity on a detached manager.

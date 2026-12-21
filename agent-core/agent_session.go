@@ -304,18 +304,7 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	projection := m.project(m.leafID)
 	m.mu.RUnlock()
 	messages := projection.Messages
-	// gi keeps the host prompt outside history. Include it in a fresh
-	// estimate without adding it to the cut candidates or the summary.
-	budget, usageStart := messages, projection.usageStart
-	if active.SystemPrompt != "" {
-		budget = append([]ai.Message{ai.SystemMessage{Text: active.SystemPrompt}}, budget...)
-		usageStart++
-	}
-	if req == nil {
-		// Manual compaction may precede the first turn with the current tools.
-		budget = slices.Concat(budget, declareToolChanges(active, nil))
-	}
-	tokens := compaction.EstimateProjectedContextTokens(budget, usageStart)
+	tokens := projection.estimateTokens(active, req == nil)
 	settings, ok := s.modelSettings[cfg.Model.Provider+"/"+cfg.Model.ID]
 	if !ok {
 		settings = s.settings

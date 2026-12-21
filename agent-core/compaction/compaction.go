@@ -99,6 +99,14 @@ func EstimateTokens(m ai.Message) int {
 	return (chars + 3) / 4
 }
 
+// CalculateContextTokens prefers the provider's total over the sum of its parts.
+func CalculateContextTokens(u ai.Usage) int {
+	if u.TotalTokens != 0 {
+		return u.TotalTokens
+	}
+	return u.Input + u.Output + u.CacheRead + u.CacheWrite
+}
+
 // EstimateContextTokens uses the most recent reported total, then estimates
 // messages added since that response.
 func EstimateContextTokens(messages []ai.Message) int {
@@ -119,11 +127,7 @@ func estimateContextTokens(messages []ai.Message, usageStart int, projected bool
 		if !ok || a.StopReason == ai.Error || a.StopReason == ai.Aborted {
 			continue
 		}
-		u := a.Usage
-		total = u.TotalTokens
-		if total == 0 {
-			total = u.Input + u.Output + u.CacheRead + u.CacheWrite
-		}
+		total = CalculateContextTokens(a.Usage)
 		if total > 0 {
 			messages = messages[i+1:]
 			break

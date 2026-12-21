@@ -100,6 +100,10 @@ type AssistantMessage struct {
 
 type ToolResultMessage struct {
 	Timestamp int64
+	// Usage and Duration describe tool execution for session accounting only.
+	// A zero duration may mean the call was blocked. Treat Usage as read-only.
+	Usage    *Usage
+	Duration time.Duration
 	// Details carries JSON-compatible data for the host only. The caller
 	// owns it and must not mutate it while the message is in use.
 	Details              any
