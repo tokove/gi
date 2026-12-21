@@ -113,7 +113,7 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 		}
 		if !retry {
 			finish(false, err)
-			repeat, postErr := s.afterRun(ctx, msg, cfg, err, overflowRetried)
+			repeat, postErr := s.afterRun(ctx, msg, input, cfg, err, overflowRetried)
 			if postErr != nil {
 				return postErr
 			}
@@ -151,7 +151,7 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 
 // afterRun decides whether to repeat an interrupted request. Failure to
 // summarize a completed response is reported through CompactionEnd only.
-func (s *AgentSession) afterRun(ctx context.Context, msg ai.AssistantMessage, cfg LoopConfig, runErr error, overflowRetried bool) (bool, error) {
+func (s *AgentSession) afterRun(ctx context.Context, msg ai.AssistantMessage, input Context, cfg LoopConfig, runErr error, overflowRetried bool) (bool, error) {
 	if !s.settings.Enabled || msg.StopReason == "" {
 		return false, runErr
 	}
@@ -170,7 +170,7 @@ func (s *AgentSession) afterRun(ctx context.Context, msg ai.AssistantMessage, cf
 	} else if runErr != nil || cfg.Model.ContextWindow <= 0 {
 		return false, runErr
 	}
-	req := PrepareRequestContext{Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions)}
+	req := PrepareRequestContext{Context: input, Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions)}
 	changed, err := s.compact(ctx, &req, reason, repeat)
 	if ctx.Err() != nil {
 		return false, ctx.Err()

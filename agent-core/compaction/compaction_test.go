@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tokove/gi/agent-core"
 	"github.com/tokove/gi/agent-core/compaction"
 	"github.com/tokove/gi/ai"
 )
@@ -76,6 +77,38 @@ func TestSystemUpdateInsideToolBatch(t *testing.T) {
 	}
 	if got := compaction.FindCutPoint(input, 1); got != 1 {
 		t.Fatal("split tool call", got)
+	}
+}
+
+func TestEstimateUTF16AndToolArguments(t *testing.T) {
+	if got := compaction.EstimateTokens(ai.User("abc\U0001f680")); got != 2 {
+		t.Fatal(got)
+	}
+	call := ai.ToolCall{Name: "x", Arguments: []byte("{   \"k\" : 1 }")}
+	if got := compaction.EstimateTokens(ai.AssistantMessage{Content: []ai.Content{call}}); got != 2 {
+		t.Fatal(got)
+	}
+}
+
+func TestProjectedSystemBudget(t *testing.T) {
+	old := ai.Tool{Name: "old", Description: strings.Repeat("x", 500)}
+	active := ai.Tool{Name: "new", Description: "d", Parameters: []byte("{}")}
+	change := agent.ToolStateChanges{SystemMessage: ai.SystemMessage{Text: "beta"}, ToolsAdded: []ai.Tool{active}, ToolsRemoved: []string{"old"}}
+	// Pi counts serialized tool definitions together with the message text.
+	const tools = `[{"name":"new","description":"d","parameters":{}}]`
+	if got, want := compaction.EstimateTokens(change), (len("beta")+len(tools)+3)/4; got != want {
+		t.Fatalf("delta %d, want %d", got, want)
+	}
+	msgs := []ai.Message{
+		agent.ToolStateChanges{SystemMessage: ai.SystemMessage{Text: "alpha"}, ToolsAdded: []ai.Tool{old, {Name: "new", Description: "stale"}}},
+		ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: 99}},
+		change, ai.User("tail"),
+	}
+	if got, want := compaction.EstimateProjectedContextTokens(msgs, 0), 99+compaction.EstimateTokens(change)+1; got != want {
+		t.Fatalf("reported plus trailing %d, want %d", got, want)
+	}
+	if got, want := compaction.EstimateProjectedContextTokens(msgs, 2), (len("alpha\n\nbeta")+len(tools)+3)/4+1; got != want {
+		t.Fatalf("rebuilt %d, want %d", got, want)
 	}
 }
 

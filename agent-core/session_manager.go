@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tokove/gi/agent-core/compaction"
+	"github.com/tokove/gi/agent-core/internal/transcript"
 	"github.com/tokove/gi/ai"
 )
 
@@ -337,18 +338,13 @@ func (m *SessionManager) compact(result compaction.Result, first, tokens int, om
 	}
 	// Instructions in the retained tail stay in place. Tool declarations
 	// remain the responsibility of the live agent.
-	var instructions []string
-	for _, message := range modelMessages(p.Messages[:pos]) {
-		if system, ok := message.(ai.SystemMessage); ok && system.Text != "" {
-			instructions = append(instructions, system.Text)
-		}
-	}
+	instructions := transcript.SystemText(p.Messages[:pos])
 	if omitAttempt {
 		m.append(SessionEntry{Type: SessionContextEdit, TargetID: m.leafID})
 	}
 	return m.append(SessionEntry{
 		Type: SessionCompaction, Summary: result.Summary, Usage: result.Usage, Details: result.Details,
-		SystemMessage:    ai.SystemMessage{Text: strings.Join(instructions, "\n\n")},
+		SystemMessage:    ai.SystemMessage{Text: instructions},
 		FirstKeptEntryID: m.entries[first].ID, TokensBefore: tokens,
 	}), nil
 }

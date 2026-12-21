@@ -3,9 +3,12 @@
 package compaction
 
 import (
+	"bytes"
 	"context"
-	"unicode/utf8"
+	"encoding/json"
+	"strings"
 
+	"github.com/tokove/gi/agent-core/internal/transcript"
 	"github.com/tokove/gi/ai"
 )
 
@@ -25,6 +28,31 @@ func ShouldCompact(tokens, window int, s Settings) bool {
 	return s.Enabled && window > 0 && tokens > window-s.ReserveTokens
 }
 
+// Pi uses JavaScript string lengths, measured in UTF-16 code units.
+func charsIn(s string) int {
+	n := 0
+	for _, r := range s {
+		n++
+		if r > 0xffff {
+			n++
+		}
+	}
+	return n
+}
+
+func systemTokens(text string, tools []ai.Tool) int {
+	chars := charsIn(text)
+	if len(tools) > 0 {
+		var b bytes.Buffer
+		encoder := json.NewEncoder(&b)
+		encoder.SetEscapeHTML(false)
+		if encoder.Encode(tools) == nil {
+			chars += charsIn(strings.TrimSuffix(b.String(), "\n"))
+		}
+	}
+	return (chars + 3) / 4
+}
+
 // EstimateTokens approximates text at four characters per token and images
 // at 1,200 tokens. It does not include host-only tool details.
 func EstimateTokens(m ai.Message) int {
@@ -32,7 +60,9 @@ func EstimateTokens(m ai.Message) int {
 	chars := 0
 	switch v := m.(type) {
 	case ai.SystemMessage:
-		chars = utf8.RuneCountInString(v.Text)
+		return systemTokens(v.Text, nil)
+	case transcript.ToolStateChanges:
+		return systemTokens(v.Text, v.ToolsAdded)
 	case ai.UserMessage:
 		blocks = v.Content
 	case ai.AssistantMessage:
@@ -43,13 +73,17 @@ func EstimateTokens(m ai.Message) int {
 	for _, block := range blocks {
 		switch v := block.(type) {
 		case ai.TextContent:
-			chars += utf8.RuneCountInString(v.Text)
+			chars += charsIn(v.Text)
 		case ai.ImageContent:
 			chars += 4800
 		case ai.ThinkingContent:
-			chars += utf8.RuneCountInString(v.Thinking)
+			chars += charsIn(v.Thinking)
 		case ai.ToolCall:
-			chars += utf8.RuneCountInString(v.Name) + len(v.Arguments)
+			var args bytes.Buffer
+			if json.Compact(&args, v.Arguments) != nil {
+				args.Write(v.Arguments)
+			}
+			chars += charsIn(v.Name) + charsIn(args.String())
 		}
 	}
 	return (chars + 3) / 4
@@ -58,27 +92,43 @@ func EstimateTokens(m ai.Message) int {
 // EstimateContextTokens uses the most recent reported total, then estimates
 // messages added since that response.
 func EstimateContextTokens(messages []ai.Message) int {
-	return EstimateProjectedContextTokens(messages, 0)
+	return estimateContextTokens(messages, 0, false)
 }
 
 // EstimateProjectedContextTokens uses reported usage only from messages at
 // or after usageStart. Earlier totals refer to a different context. Until a
 // fresh total arrives, estimate the whole active transcript including its summary.
 func EstimateProjectedContextTokens(messages []ai.Message, usageStart int) int {
+	return estimateContextTokens(messages, usageStart, true)
+}
+
+func estimateContextTokens(messages []ai.Message, usageStart int, projected bool) int {
 	total := 0
-	for i := len(messages) - 1; i >= 0; i-- {
-		m := messages[i]
-		if a, ok := m.(ai.AssistantMessage); ok && i >= usageStart && a.StopReason != ai.Error && a.StopReason != ai.Aborted {
-			u := a.Usage
-			reported := u.TotalTokens
-			if reported == 0 {
-				reported = u.Input + u.Output + u.CacheRead + u.CacheWrite
-			}
-			if reported > 0 {
-				return total + reported
-			}
+	for i := len(messages) - 1; i >= max(0, usageStart); i-- {
+		a, ok := messages[i].(ai.AssistantMessage)
+		if !ok || a.StopReason == ai.Error || a.StopReason == ai.Aborted {
+			continue
 		}
-		total += EstimateTokens(m)
+		u := a.Usage
+		total = u.TotalTokens
+		if total == 0 {
+			total = u.Input + u.Output + u.CacheRead + u.CacheWrite
+		}
+		if total > 0 {
+			messages = messages[i+1:]
+			break
+		}
+	}
+	// Without current usage, replay the system updates once. With usage,
+	// count only the individual changes after the reported total.
+	rebuild := projected && total == 0
+	if rebuild {
+		total = systemTokens(transcript.SystemText(messages), transcript.CurrentTools(messages))
+	}
+	for _, m := range messages {
+		if !rebuild || m.Role() != "system" {
+			total += EstimateTokens(m)
+		}
 	}
 	return total
 }

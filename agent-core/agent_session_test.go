@@ -82,6 +82,30 @@ func TestSessionRestore(t *testing.T) {
 	}
 }
 
+func TestCompactionCountsHostInstructionsAndTools(t *testing.T) {
+	a := agent.New(agent.Options{InitialState: agent.Context{
+		SystemPrompt: "host", Tools: []agent.Tool{lookup()},
+		Messages: []ai.Message{ai.User("old"), ai.SystemMessage{Text: "more"}, ai.User("new")},
+	}})
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a,
+		Compaction: &compaction.Settings{KeepRecentTokens: 1},
+		Summarize:  func(context.Context, []ai.Message) (string, error) { return "summary", nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if changed, err := s.Compact(context.Background()); err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	m := s.SessionManager()
+	entry, _ := m.Entry(m.LeafID())
+	system := agent.ToolStateChanges{SystemMessage: ai.SystemMessage{Text: "host\n\nmore"}, ToolsAdded: []ai.Tool{lookup().Tool}}
+	if want := compaction.EstimateTokens(system) + 2; entry.TokensBefore != want || want <= 5 {
+		t.Fatalf("tokens before %d, want %d", entry.TokensBefore, want)
+	}
+}
+
 func TestSessionAutoCompaction(t *testing.T) {
 	ctx := context.Background()
 	m := &agent.SessionManager{}
@@ -128,7 +152,7 @@ func TestSessionAutoCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := m.Entries()
-	if len(entries) != 8 || entries[2].Type != agent.SessionThinkingLevelChange || entries[5].Summary != "recap" || entries[5].FirstKeptEntryID != entries[4].ID || entries[5].TokensBefore != 92 {
+	if len(entries) != 8 || entries[2].Type != agent.SessionThinkingLevelChange || entries[5].Summary != "recap" || entries[5].FirstKeptEntryID != entries[4].ID || entries[5].TokensBefore != 92+compaction.EstimateTokens(entries[3].Message) {
 		t.Fatal(entries)
 	}
 	// The old declaration is outside the retained prefix, so the loop

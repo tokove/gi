@@ -213,7 +213,7 @@ func (s *AgentSession) Continue(ctx context.Context) error {
 func (s *AgentSession) prepare(ctx context.Context, current *Context, cfg LoopConfig) (RequestUpdate, error) {
 	var changed bool
 	if s.settings.Enabled {
-		req := PrepareRequestContext{Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions)}
+		req := PrepareRequestContext{Context: *current, Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions)}
 		var err error
 		changed, err = s.compact(ctx, &req, CompactionThreshold, false)
 		if err != nil {
@@ -260,9 +260,10 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	}
 	a, m := s.agent, s.manager
 	a.mu.Lock()
-	cfg := a.cfg
+	cfg, active := a.cfg, a.state.Context
 	a.mu.Unlock()
 	if req != nil {
+		active = req.Context
 		if err := cfg.setModel(req.Model); err != nil {
 			return false, err
 		}
@@ -286,7 +287,18 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 		}
 		messages = messages[:len(messages)-1]
 	}
-	tokens := compaction.EstimateProjectedContextTokens(messages, projection.usageStart)
+	// gi keeps the host prompt outside history. Include it in a fresh
+	// estimate without adding it to the cut candidates or the summary.
+	budget, usageStart := messages, projection.usageStart
+	if active.SystemPrompt != "" {
+		budget = append([]ai.Message{ai.SystemMessage{Text: active.SystemPrompt}}, budget...)
+		usageStart++
+	}
+	if req == nil {
+		// Manual compaction may precede the first turn with the current tools.
+		budget = slices.Concat(budget, declareToolChanges(active, nil))
+	}
+	tokens := compaction.EstimateProjectedContextTokens(budget, usageStart)
 	if reason == CompactionThreshold && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
 		return false, nil
 	}

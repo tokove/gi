@@ -6,30 +6,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tokove/gi/agent-core/internal/transcript"
 	"github.com/tokove/gi/ai"
 )
 
 // ToolStateChanges is a system message in the agent transcript. Declarations
 // contain no executable functions. Only Context.Tools authorizes execution.
 // A changed definition is removed and then added under its original name.
-type ToolStateChanges struct {
-	ai.SystemMessage
-	ToolsAdded   []ai.Tool
-	ToolsRemoved []string
-}
-
-func declaredTools(history []ai.Message) []ai.Tool {
-	var tools []ai.Tool
-	for _, m := range history {
-		change, ok := m.(ToolStateChanges)
-		if !ok {
-			continue
-		}
-		tools = slices.DeleteFunc(tools, func(t ai.Tool) bool { return slices.Contains(change.ToolsRemoved, t.Name) })
-		tools = append(tools, change.ToolsAdded...)
-	}
-	return tools
-}
+type ToolStateChanges = transcript.ToolStateChanges
 
 func sameDeclaration(a, b ai.Tool) bool {
 	if a.Name != b.Name || a.Description != b.Description {
@@ -44,7 +28,7 @@ func sameDeclaration(a, b ai.Tool) bool {
 }
 
 func declareToolChanges(current Context, pending []ai.Message) []ai.Message {
-	previous := declaredTools(current.Messages)
+	previous := transcript.CurrentTools(current.Messages)
 	if len(previous) == 0 && len(current.Tools) == 0 {
 		return pending
 	}

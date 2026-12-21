@@ -147,6 +147,8 @@ With automatic compaction enabled, an explicit context overflow or an early leng
 
 When a single text request reaches the retention budget or model window and the turn overflows, the session can summarize the entire input and retry once. The failed response becomes the retention boundary and is omitted only after a successful summary. This recovery skips requests containing images. Each built-in summary request uses the model's output limit. The provider can reject a transcript that exceeds its context window. In that case the session reports the failure and stops recovery. It never splits a single text message into extra requests.
 
+The token estimate starts with the last valid model usage and adds newer messages. After a compaction or context edit, earlier usage is stale. Until the next valid report, the estimate includes the host prompt, combined system instructions and current tool schemas once. Text uses roughly four UTF-16 code units per token and each image counts as 1,200 tokens.
+
 Each compaction checkpoint preserves system text from the summarized prefix, including instructions attached to tool changes. The session restores it before the summary and leaves later instructions in place. The host supplies the live system prompt and executable tools.
 
 Use `history.GetBranch("")` for the active path and `history.Tree()` for all roots. With the manager detached, `history.Branch(id)` makes that entry the parent of the next append. `history.ResetLeaf()` starts an independent root. The previous branches remain accessible by ID. Each path uses only its own compactions.
