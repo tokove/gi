@@ -65,7 +65,11 @@ func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (obj, error) {
 					}
 					items = append(items, part)
 				case ai.ToolCall:
-					items = append(items, obj{"type": "function_call", "call_id": v.ID, "name": v.Name, "arguments": string(v.Arguments)})
+					call := obj{"type": "function_call", "call_id": v.ID, "name": v.Name, "arguments": string(v.Arguments)}
+					if v.Namespace != "" && x.Model == m.ID && x.Provider == m.Provider && x.API == m.API {
+						call["namespace"] = v.Namespace
+					}
+					items = append(items, call)
 				}
 			}
 		case ai.ToolResultMessage:
@@ -132,24 +136,171 @@ func parts(blocks []ai.Content) []obj {
 }
 
 type item struct {
-	ID, Name, Type, Arguments string
-	CallID                    string `json:"call_id"`
-	Encrypted                 string `json:"encrypted_content"`
-	Content                   []struct{ Text string }
-	Summary                   []struct{ Text string }
+	ID, Name, Type, Arguments, Namespace string
+	CallID                               string `json:"call_id"`
+	Encrypted                            string `json:"encrypted_content"`
+	Content                              []struct{ Text, Refusal string }
+	Summary                              []struct{ Text string }
+}
+
+// Output indexes can be sparse, and several items can stream concurrently.
+// Content indexes follow arrival order, independent of completion order.
+type outputSlot struct {
+	index int
+	id    string
+	kind  string
+	args  ai.ToolCallArgumentsStream
+	text  strings.Builder
 }
 
 type decoder struct {
-	active string
-	deltas bool
+	open map[int]*outputSlot
+}
+
+var errSequence = errors.New("responses: inconsistent output item")
+
+func (d *decoder) start(o *wire.Output, key int, it item) (*outputSlot, error) {
+	if d.open == nil {
+		d.open = make(map[int]*outputSlot)
+	}
+	if d.open[key] != nil {
+		return nil, errSequence
+	}
+	slot := &outputSlot{index: len(o.Msg.Content), kind: it.Type, id: it.ID}
+	var block ai.Content
+	var start ai.EventType
+	switch it.Type {
+	case "function_call":
+		if it.CallID == "" || it.Name == "" {
+			return nil, errSequence
+		}
+		block = ai.ToolCall{ID: it.CallID, Name: it.Name, Namespace: it.Namespace, Arguments: slot.args.Append(it.Arguments)}
+		start = ai.EventToolCallStart
+	case "message":
+		block = ai.TextContent{TextSignature: it.ID}
+		start = ai.EventTextStart
+	case "reasoning":
+		block = ai.ThinkingContent{}
+		start = ai.EventThinkingStart
+	default:
+		return nil, nil
+	}
+	d.open[key] = slot
+	o.Msg.Content = append(o.Msg.Content, block)
+	return slot, o.EmitAt(start, slot.index, "")
+}
+
+func (s *outputSlot) delta(o *wire.Output, kind, fragment string, replace bool) error {
+	if s == nil || s.kind != kind {
+		return errSequence
+	}
+	var event ai.EventType
+	switch b := o.Msg.Content[s.index].(type) {
+	case ai.ToolCall:
+		if replace {
+			b.Arguments, fragment = s.args.Replace(fragment)
+		} else {
+			b.Arguments = s.args.Append(fragment)
+		}
+		o.Msg.Content[s.index] = b
+		event = ai.EventToolCallDelta
+	case ai.TextContent:
+		s.text.WriteString(fragment)
+		b.Text = s.text.String()
+		o.Msg.Content[s.index] = b
+		event = ai.EventTextDelta
+	case ai.ThinkingContent:
+		s.text.WriteString(fragment)
+		b.Thinking = s.text.String()
+		o.Msg.Content[s.index] = b
+		event = ai.EventThinkingDelta
+	}
+	if fragment == "" {
+		return nil
+	}
+	return o.EmitAt(event, s.index, fragment)
+}
+
+// Some compatible endpoints start a text block with its first delta.
+// Tool arguments always require an identified call.
+func (d *decoder) textDelta(o *wire.Output, key int, kind, id, fragment string) error {
+	s := d.open[key]
+	if s == nil {
+		var err error
+		s, err = d.start(o, key, item{Type: kind, ID: id})
+		if err != nil {
+			return err
+		}
+	}
+	return s.delta(o, kind, fragment, false)
+}
+
+func (d *decoder) end(o *wire.Output, key int, it item) error {
+	s := d.open[key]
+	if s == nil {
+		// Some servers send a complete item without an added event.
+		var err error
+		s, err = d.start(o, key, it)
+		if err != nil || s == nil {
+			return err
+		}
+	}
+	if s.kind != it.Type || (it.ID != "" && s.id != "" && it.ID != s.id) {
+		return errSequence
+	}
+	delete(d.open, key)
+	var end ai.EventType
+	switch b := o.Msg.Content[s.index].(type) {
+	case ai.ToolCall:
+		if (it.CallID != "" && it.CallID != b.ID) || (it.Name != "" && it.Name != b.Name) {
+			return errSequence
+		}
+		if it.Arguments != "" {
+			s.args.Replace(it.Arguments)
+		}
+		if it.Namespace != "" {
+			b.Namespace = it.Namespace
+		}
+		o.Msg.Content[s.index] = s.args.Finish(b)
+		end = ai.EventToolCallEnd
+	case ai.TextContent:
+		if len(it.Content) > 0 {
+			var text strings.Builder
+			for _, part := range it.Content {
+				text.WriteString(part.Text)
+				text.WriteString(part.Refusal)
+			}
+			b.Text = text.String()
+		}
+		if it.ID != "" {
+			b.TextSignature = it.ID
+		}
+		o.Msg.Content[s.index] = b
+		end = ai.EventTextEnd
+	case ai.ThinkingContent:
+		if len(it.Summary) > 0 {
+			var text strings.Builder
+			for _, part := range it.Summary {
+				text.WriteString(part.Text)
+			}
+			b.Thinking = text.String()
+		}
+		b.ThinkingSignature = it.Encrypted
+		o.Msg.Content[s.index] = b
+		end = ai.EventThinkingEnd
+	}
+	return o.EmitAt(end, s.index, "")
 }
 
 func (d *decoder) accept(o *wire.Output, data []byte) error {
 	var e struct {
-		Type     string
-		Delta    string
-		Item     item
-		Response struct {
+		Type        string
+		OutputIndex *int   `json:"output_index"`
+		ItemID      string `json:"item_id"`
+		Arguments   string
+		Delta       string
+		Item        item
+		Response    struct {
 			ID, Model, Status string
 			Details           struct{ Reason string } `json:"incomplete_details"`
 			Usage             struct {
@@ -168,6 +319,19 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 		return err
 	}
 	r := e.Response
+	// Legacy sequential endpoints omit the index. Never alias those events
+	// with an explicitly numbered item.
+	key := -1
+	if e.OutputIndex != nil {
+		key = *e.OutputIndex
+		if key < 0 {
+			return errSequence
+		}
+	}
+	slot := d.open[key]
+	if slot != nil && slot.id != "" && e.ItemID != "" && slot.id != e.ItemID {
+		return errSequence
+	}
 	if r.ID != "" {
 		o.Msg.ResponseID = r.ID
 	}
@@ -178,70 +342,18 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 	case "response.failed", "error":
 		return o.Failure(data)
 	case "response.output_item.added":
-		d.active = e.Item.Type
-		d.deltas = false
-		switch d.active {
-		case "message":
-			return o.Text("", false, e.Item.ID)
-		case "reasoning":
-			return o.Text("", true, "")
-		case "function_call":
-			if err := o.StartCall(ai.ToolCall{ID: e.Item.CallID, Name: e.Item.Name}); err != nil {
-				return err
-			}
-			if e.Item.Arguments != "" {
-				d.deltas = true
-				return o.Arguments(e.Item.Arguments)
-			}
-		}
+		_, err := d.start(o, key, e.Item)
+		return err
 	case "response.output_text.delta", "response.refusal.delta":
-		d.deltas = true
-		return o.Text(e.Delta, false, "")
+		return d.textDelta(o, key, "message", e.ItemID, e.Delta)
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
-		d.deltas = true
-		return o.Text(e.Delta, true, "")
+		return d.textDelta(o, key, "reasoning", e.ItemID, e.Delta)
 	case "response.function_call_arguments.delta":
-		d.deltas = true
-		return o.Arguments(e.Delta)
+		return slot.delta(o, "function_call", e.Delta, false)
+	case "response.function_call_arguments.done":
+		return slot.delta(o, "function_call", e.Arguments, true)
 	case "response.output_item.done":
-		it := e.Item
-		switch it.Type {
-		case "message":
-			if !d.deltas {
-				for _, p := range it.Content {
-					if err := o.Text(p.Text, false, ""); err != nil {
-						return err
-					}
-				}
-			}
-		case "reasoning":
-			if !d.deltas {
-				for _, p := range it.Summary {
-					if err := o.Text(p.Text, true, ""); err != nil {
-						return err
-					}
-				}
-			}
-			if it.Encrypted != "" {
-				if err := o.Text("", true, it.Encrypted); err != nil {
-					return err
-				}
-			}
-		case "function_call":
-			if d.active == "" {
-				if err := o.StartCall(ai.ToolCall{ID: it.CallID, Name: it.Name}); err != nil {
-					return err
-				}
-			}
-			if !d.deltas && it.Arguments != "" {
-				if err := o.Arguments(it.Arguments); err != nil {
-					return err
-				}
-			}
-		}
-		d.active = ""
-		d.deltas = false
-		return o.End()
+		return d.end(o, key, e.Item)
 	case "response.completed", "response.incomplete":
 		u := r.Usage
 		o.Msg.Usage = ai.Usage{
@@ -259,6 +371,11 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 		}
 		if r.Status != "" && r.Status != "completed" {
 			return o.Failure(data)
+		}
+		for _, pending := range d.open {
+			if pending.kind == "function_call" {
+				return errors.New("responses: stream completed with an unfinished tool call")
+			}
 		}
 		return o.Finish(ai.Stop)
 	}

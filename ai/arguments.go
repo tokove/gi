@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -133,6 +134,18 @@ func (a *ToolCallArgumentsStream) step(i int, b byte) {
 func jsonObject(b []byte) bool {
 	b = bytes.TrimSpace(b)
 	return len(b) > 0 && b[0] == '{' && json.Valid(b)
+}
+
+// Replace accepts a complete provider snapshot. It returns the preview and
+// any missing suffix. A correction replaces earlier input without inventing
+// an append-only delta. The final call always uses the latest snapshot.
+func (a *ToolCallArgumentsStream) Replace(text string) (json.RawMessage, string) {
+	if strings.HasPrefix(text, string(a.raw)) {
+		delta := text[len(a.raw):]
+		return a.Append(delta), delta
+	}
+	*a = ToolCallArgumentsStream{}
+	return a.Append(text), ""
 }
 
 // Finish sets the final arguments or marks the call invalid.
