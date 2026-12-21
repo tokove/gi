@@ -96,8 +96,10 @@ type AssistantMessage struct {
 	API, Provider, Model      string
 	ResponseID, ResponseModel string
 	ProviderThinkingLevel     string
-	Usage                     Usage
-	StopReason                StopReason
+	// ThinkingLevel is the normalized effort requested by the agent loop.
+	ThinkingLevel ThinkingLevel
+	Usage         Usage
+	StopReason    StopReason
 }
 
 type ToolResultMessage struct {

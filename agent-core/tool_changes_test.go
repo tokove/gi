@@ -8,6 +8,27 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
+func TestReconcilePendingToolDeclarations(t *testing.T) {
+	stale := agent.ToolStateChanges{SystemMessage: ai.SystemMessage{Text: "keep"}, ToolsAdded: []ai.Tool{{Name: "stale"}}}
+	cfg := agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		return reply(ai.Stop)
+	}}
+	pending := []ai.Message{stale, stale, ai.User("go")}
+	msgs, err := agent.RunAgentLoop(context.Background(), pending, agent.Context{Tools: []agent.Tool{lookup()}}, cfg, nil)
+	if err != nil || len(msgs) != 4 {
+		t.Fatal(msgs, err)
+	}
+	change := msgs[1].(agent.ToolStateChanges)
+	if change.Text != "keep" || len(change.ToolsAdded) != 1 || change.ToolsAdded[0].Name != "lookup" ||
+		len(change.ToolsRemoved) != 1 || change.ToolsRemoved[0] != "stale" || pending[1].(agent.ToolStateChanges).ToolsAdded[0].Name != "stale" {
+		t.Fatal(change)
+	}
+	msgs, err = agent.RunAgentLoop(context.Background(), pending[1:], agent.Context{}, cfg, nil)
+	if err != nil || len(msgs) != 3 || msgs[0].(ai.SystemMessage).Text != "keep" {
+		t.Fatal(msgs, err)
+	}
+}
+
 func TestToolChangesBetweenTurns(t *testing.T) {
 	tool := lookup()
 	tool.Execute = func(context.Context, string, map[string]any, func(agent.ToolResult)) (agent.ToolResult, error) {

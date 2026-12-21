@@ -48,6 +48,9 @@ func proxyRequest(model ai.Model, input ai.Context, opts ProxyStreamOptions) ([]
 			if v.ProviderThinkingLevel != "" {
 				m["providerThinkingLevel"] = v.ProviderThinkingLevel
 			}
+			if v.ThinkingLevel != "" {
+				m["thinkingLevel"] = v.ThinkingLevel
+			}
 		case ai.ToolResultMessage:
 			content, m["timestamp"] = v.Content, v.Timestamp
 			m["toolCallId"], m["toolName"], m["isError"] = v.ToolCallID, v.ToolName, v.IsError

@@ -89,9 +89,8 @@ func TestLoop(t *testing.T) {
 			}
 			return agent.BeforeToolCallResult{}, nil
 		},
-		AfterToolCall: func(_ context.Context, c agent.ToolCallContext, r agent.ToolResult) (agent.ToolResult, error) {
-			r.Details = "checked"
-			return r, nil
+		AfterToolCall: func(_ context.Context, c agent.ToolCallContext, r agent.ToolResult) (agent.AfterToolCallResult, error) {
+			return agent.AfterToolCallResult{Details: "checked"}, nil
 		},
 	}
 	var events []agent.EventType
@@ -303,6 +302,9 @@ func TestTurnAndRequestUpdates(t *testing.T) {
 			order = append(order, "next")
 			if requests != 1 || len(turn.NewMessages) != 2 || turn.Message.Text() != "answer" {
 				t.Fatal(turn)
+			}
+			if turn.Message.ThinkingLevel != ai.ThinkingLow {
+				t.Fatal(turn.Message.ThinkingLevel)
 			}
 			turn.Context.SystemPrompt = "temporary"
 			a.Steer(ai.User("late"))

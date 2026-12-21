@@ -160,6 +160,7 @@ func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopC
 			}
 		}
 		msg, modelErr := streamAssistantResponse(ctx, current, cfg, emit)
+		msg.ThinkingLevel = thinkingLevel(cfg.StreamOptions)
 		record(msg)
 		emit(Event{Type: MessageEnd, Message: msg, Err: modelErr})
 		var results []ai.ToolResultMessage

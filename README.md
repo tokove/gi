@@ -131,6 +131,8 @@ Use `agent.RunToolCall(ctx, call, opts)` for individual or nested calls. Supply 
 
 `Tool.OutputSchema` describes `ToolResult.StructuredContent` for the host. The tool owns output conformance. Tool usage and structured results are available in the outcome or final execution event. Replay policy is metadata only.
 
+Both loop and standalone `AfterToolCall` hooks now return `(agent.AfterToolCallResult, error)`. Return only changed fields, for example `agent.AfterToolCallResult{Details: "checked"}`. Nil fields preserve the original values. Replacing content also clears stale structured content unless supplied together. Use a pointer to explicitly clear an error or termination flag. Completed assistant messages record the requested `ThinkingLevel` separately from the provider's native level.
+
 ### Proxy streaming
 
 To use a trusted Pi-compatible proxy, supply a stream function that calls `agent.StreamProxy(ctx, model, input, agent.ProxyStreamOptions{SimpleStreamOptions: opts, ProxyURL: baseURL, AuthToken: token})`. The server receives a POST to `/api/stream` and resolves the upstream endpoint and credentials from the model identity. The proxy receives explicit request headers and metadata. Keep secrets out of those fields. Provider API keys in `APIKey`, model headers and tool details stay local. Cancel the context to interrupt the stream.

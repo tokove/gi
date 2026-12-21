@@ -28,10 +28,27 @@ func sameDeclaration(a, b ai.Tool) bool {
 }
 
 func declareToolChanges(current Context, pending []ai.Message) []ai.Message {
-	previous := transcript.CurrentTools(current.Messages)
-	if len(previous) == 0 && len(current.Tools) == 0 {
-		return pending
+	// Only the last pending system message carries the final delta. Earlier
+	// updates are part of the baseline, never a grant to execute a tool.
+	last := -1
+	var system ai.SystemMessage
+	for i := len(pending) - 1; i >= 0; i-- {
+		switch m := pending[i].(type) {
+		case ai.SystemMessage:
+			system = m
+		case ToolStateChanges:
+			system = m.SystemMessage
+		default:
+			continue
+		}
+		last = i
+		break
 	}
+	history := current.Messages
+	if last > 0 {
+		history = slices.Concat(history, pending[:last])
+	}
+	previous := transcript.CurrentTools(history)
 	old := make(map[string]ai.Tool, len(previous))
 	for _, t := range previous {
 		old[t.Name] = t
@@ -49,16 +66,18 @@ func declareToolChanges(current Context, pending []ai.Message) []ai.Message {
 			changes.ToolsRemoved = append(changes.ToolsRemoved, t.Name)
 		}
 	}
-	if len(changes.ToolsAdded) == 0 && len(changes.ToolsRemoved) == 0 {
-		return pending
-	}
-	for i := len(pending) - 1; i >= 0; i-- {
-		if system, ok := pending[i].(ai.SystemMessage); ok {
+	changed := len(changes.ToolsAdded) != 0 || len(changes.ToolsRemoved) != 0
+	if last >= 0 {
+		out := slices.Clone(pending)
+		out[last] = system
+		if changed {
 			changes.SystemMessage = system
-			out := slices.Clone(pending)
-			out[i] = changes
-			return out
+			out[last] = changes
 		}
+		return out
+	}
+	if !changed {
+		return pending
 	}
 	changes.Timestamp = time.Now().UnixMilli()
 	return append([]ai.Message{changes}, pending...)

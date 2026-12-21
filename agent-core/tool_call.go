@@ -19,7 +19,7 @@ type RunToolCallOptions struct {
 	Context          Context
 	AssistantMessage ai.AssistantMessage
 	BeforeToolCall   func(context.Context, ToolCallContext) (BeforeToolCallResult, error)
-	AfterToolCall    func(context.Context, ToolCallContext, ToolResult) (ToolResult, error)
+	AfterToolCall    func(context.Context, ToolCallContext, ToolResult) (AfterToolCallResult, error)
 	MissingToolError func(ai.ToolCall) string
 	OnUpdate         func(ToolResult)
 }
@@ -203,11 +203,29 @@ func (c *preparedCall) execute(ctx context.Context, cfg LoopConfig, emit EventSi
 		}
 	}()
 	if cfg.AfterToolCall != nil && ctx.Err() == nil {
-		result, err := cfg.AfterToolCall(ctx, c.info, c.result)
+		patch, err := cfg.AfterToolCall(ctx, c.info, c.result)
 		if err != nil {
-			result = failure("Tool result processing failed")
+			c.result = failure("Tool result processing failed")
+			return
 		}
-		c.result = result
+		if patch.Content != nil {
+			c.result.Content = patch.Content
+		}
+		if patch.Content != nil || patch.StructuredContent != nil {
+			c.result.StructuredContent = patch.StructuredContent
+		}
+		if patch.Details != nil {
+			c.result.Details = patch.Details
+		}
+		if patch.Usage != nil {
+			c.result.Usage = patch.Usage
+		}
+		if patch.IsError != nil {
+			c.result.IsError = *patch.IsError
+		}
+		if patch.Terminate != nil {
+			c.result.Terminate = *patch.Terminate
+		}
 	}
 }
 

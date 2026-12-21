@@ -54,13 +54,12 @@ func TestRunToolCall(t *testing.T) {
 				t.Fatal(partial)
 			}
 		},
-		AfterToolCall: func(_ context.Context, c agent.ToolCallContext, r agent.ToolResult) (agent.ToolResult, error) {
+		AfterToolCall: func(_ context.Context, c agent.ToolCallContext, r agent.ToolResult) (agent.AfterToolCallResult, error) {
 			order = append(order, "after")
 			if r.StructuredContent != "raw" {
 				t.Fatal(r)
 			}
-			r.StructuredContent = "final"
-			return r, nil
+			return agent.AfterToolCallResult{StructuredContent: "final"}, nil
 		},
 	}
 	outcome := agent.RunToolCall(context.Background(), call, opts)
@@ -70,6 +69,27 @@ func TestRunToolCall(t *testing.T) {
 	late(agent.ToolResult{})
 	if !slices.Equal(order, []string{"prepare", "before", "execute", "progress", "after"}) {
 		t.Fatal(order)
+	}
+}
+
+func TestAfterToolCallPatch(t *testing.T) {
+	tool := lookup()
+	tool.Execute = func(context.Context, string, map[string]any, func(agent.ToolResult)) (agent.ToolResult, error) {
+		return agent.ToolResult{Content: []ai.Content{ai.TextContent{Text: "old"}}, StructuredContent: "old", Details: "keep", Usage: &ai.Usage{Input: 9}, IsError: true, Terminate: true}, nil
+	}
+	off := false
+	for _, patch := range []agent.AfterToolCallResult{{}, {Content: []ai.Content{}, IsError: &off, Terminate: &off}} {
+		out := agent.RunToolCall(context.Background(), invoke("call"), agent.RunToolCallOptions{
+			Tools: []agent.Tool{tool},
+			AfterToolCall: func(context.Context, agent.ToolCallContext, agent.ToolResult) (agent.AfterToolCallResult, error) {
+				return patch, nil
+			},
+		}).Result
+		keep := patch.Content == nil
+		if out.Details != "keep" || out.Usage == nil || out.Usage.Input != 9 || out.IsError != keep || out.Terminate != keep ||
+			(len(out.Content) > 0) != keep || (out.StructuredContent != nil) != keep {
+			t.Fatal(out)
+		}
 	}
 }
 

@@ -87,6 +87,18 @@ type BeforeToolCallResult struct {
 	Terminate bool
 }
 
+// AfterToolCallResult overrides only non-nil fields of a completed result.
+// Providing Content clears stale StructuredContent unless replaced together.
+// An empty, non-nil Content clears the output. Use pointers to set flags false.
+type AfterToolCallResult struct {
+	Content           []ai.Content
+	Details           any
+	StructuredContent any
+	Usage             *ai.Usage
+	IsError           *bool
+	Terminate         *bool
+}
+
 // TurnContext describes a completed model response and its paired results.
 type TurnContext struct {
 	Context     Context
@@ -136,7 +148,7 @@ const (
 // Context transforms receive a copy of the message slice, including for
 // session summaries. Each part of a split summary is transformed separately.
 // Neither transform changes history. BeforeToolCall runs in call order after schema validation.
-// AfterToolCall can replace the result and may run concurrently in parallel mode.
+// AfterToolCall can patch the result and may run concurrently in parallel mode.
 type LoopConfig struct {
 	Model         ai.Model
 	Stream        ai.StreamFunc
@@ -151,7 +163,7 @@ type LoopConfig struct {
 	// MissingToolError may return a model-safe diagnostic for an unavailable tool.
 	MissingToolError    func(ai.ToolCall) string
 	BeforeToolCall      func(context.Context, ToolCallContext) (BeforeToolCallResult, error)
-	AfterToolCall       func(context.Context, ToolCallContext, ToolResult) (ToolResult, error)
+	AfterToolCall       func(context.Context, ToolCallContext, ToolResult) (AfterToolCallResult, error)
 	FinishTurn          func(context.Context, TurnContext) (TurnDecision, error)
 	GetSteeringMessages func() []ai.Message
 	GetFollowUpMessages func() []ai.Message
