@@ -1,0 +1,83 @@
+# Porting status
+
+This snapshot covers gi through `4d4aaa4` on `main`. The comparison uses [Pi at `1a801c3`](https://github.com/earendil-works/pi/tree/1a801c34731f57d06804f96fa60d439bf7795b07/packages). The [catalog notice](ai/THIRD_PARTY_NOTICES.md) separately records the Pi AI 1.10.0 archive used to generate model data. DeepSeek has its own catalog.
+
+The target is public SDK behavior in Pi AI and Pi Agent Core. The session, compaction, skills, MCP and tool rows cover selected reusable features only. See the [README](README.md) for usage and the [changelog](CHANGELOG.md) for changes.
+
+## Reading the evidence
+
+| Status | Meaning |
+| --- | --- |
+| Test-verified | The linked gi tests passed for the behavior named in the row. |
+| Implemented | The code exists. The behavior still needs direct verification. |
+| Partial | A subset works. The row states a limit or missing case. |
+| Missing | No equivalent public behavior was found in gi at this revision. |
+
+The evidence comes from the prior offline Go test runs through `4d4aaa4`. The Pi links identify source and test expectations. We did not run Pi and gi against the same live services. A passing case covers only the stated behavior. Update the relevant row, evidence and reviewed revision when behavior changes.
+
+## AI
+
+| Behavior | Status | Evidence and limits |
+| --- | --- | --- |
+| [Provider registration and chat dispatch][models] | Test-verified | [Registry tests](ai/models_test.go) cover provider replacement, lookup, cancellation and separate native and simple entry points. [Stream tests](ai/types_test.go) cover cached results and early exit. |
+| [Catalog refresh and storage][models] | Test-verified | [Refresh](ai/refresh_test.go), [cache](ai/models_store_test.go) and [file store](agent-core/models_store_test.go) tests cover replacement, offline reads and concurrent writes. The file store holds model catalogs only. |
+| [Credential resolution and login][models] | Partial | [Auth tests](ai/auth_test.go) cover request overrides, availability and refresh. OAuth coverage includes [OpenRouter](ai/providers/openrouter/oauth_test.go) and [xAI and Meta device flows](ai/providers/device_test.go). Other Pi login flows and live account access remain unverified. |
+| [Chat protocols][types] and [provider bindings](ai/providers/) | Partial | The [catalog tests](ai/providers/providers_test.go) cover 14 providers and [DeepSeek](ai/providers/deepseek/deepseek_test.go) has separate tests. The five adapters cover Chat Completions, Responses, Anthropic Messages, Gemini GenerateContent and Mistral Conversations. See the [binding table](README.md#provider-bindings). |
+| [Additional chat protocols][types] | Missing | Azure OpenAI Responses, OpenAI Codex Responses, Bedrock Converse Stream, Google Vertex, Google Interactions and Pi Messages have no dedicated adapters. |
+| [Model families and deferred requests][models] | Missing | Image generation, classification, model lookup by type and deferred stream, fetch and cancel operations. Chat image input is supported separately. |
+| [Stream events and request hooks][types] | Test-verified | [Protocol tests](ai/api/protocols_test.go) check native event callbacks across all five adapters. Selected streams also exercise block order, usage, callback failures and cancellation. [Pi stream scenarios][stream-tests] include live calls outside this evidence. |
+| [Responses tool calls][responses] | Test-verified | [Regression tests](ai/api/openairesponses/responses_test.go) cover interleaved output indices, final argument replacement and unfinished calls. gi rejects the entire batch when a call lacks its final item. |
+| Transcript conversion and tool arguments | Test-verified | [Transcript](ai/transform_test.go), [argument](ai/arguments_test.go) and [schema](ai/validation_test.go) tests cover system sections, cross-model conversion, partial JSON previews and validation before execution. |
+| [Portable output limits][budget] and native effort | Test-verified | [Budget](ai/internal/wire/budget_test.go) and [protocol](ai/api/protocols_test.go) tests cover window estimates, [Anthropic][anthropic] answer space, [Gemini][google] budgets and per-message effort replay on compatible [Responses][openai] and Anthropic models. The bundled catalogs do not enable `SupportsMidConvoEffort`. |
+| Overflow and retries | Test-verified | [Overflow](ai/overflow_test.go), [HTTP](ai/internal/wire/http_test.go) and [assistant retry](ai/retry_test.go) tests cover detection, quota errors and cancellable backoff. HTTP retries stop once streaming begins. |
+
+## Agent Core
+
+| Behavior | Status | Evidence and limits |
+| --- | --- | --- |
+| [Agent state][agent] and [queues][agent-tests] | Test-verified | [Agent tests](agent-core/agent_test.go) cover steering, follow-up, reset, cancellation, overlapping prompts, independent agents and restoring undelivered input. |
+| [Loop][loop] and [turn preparation][loop-tests] | Test-verified | [Loop tests](agent-core/agent_loop_test.go) cover event order, request updates, tool ordering and model failures. [Tool change tests](agent-core/tool_changes_test.go) cover declaration changes between requests. |
+| [Tool execution][loop] | Test-verified | [Standalone calls](agent-core/tool_call_test.go) and the [round trip](agent-core/examples/tools/main_test.go) cover validation, rejection, result patches and returning tool results to a model. |
+| [Per-request key lookup][loop] | Partial | Pi calls `getApiKey(provider)` before streaming. gi resolves provider credentials through `ai.Models`. [Provider switch tests](agent-core/agent_test.go) cover explicit credentials and defaults. A separate `LoopConfig` key callback is missing. |
+| [Proxy streaming][proxy] | Test-verified | [Proxy tests](agent-core/proxy_test.go) cover reconstruction, failures and cancellation using a local server. Compatibility with a deployed Pi proxy remains unverified. |
+
+## Selected session and tool features
+
+| Behavior | Status | Evidence and limits |
+| --- | --- | --- |
+| [Session history][history] and [coordination][session] | Test-verified | [History](agent-core/session_manager_test.go), [session](agent-core/agent_session_test.go) and [stats](agent-core/session_stats_test.go) tests cover restoration, branch-local edits, tool pairing, context usage and totals. |
+| [Compaction][compact] and [branch summaries][branch] | Test-verified | [Compaction](agent-core/compaction/compaction_test.go), [session](agent-core/agent_session_test.go) and [branch](agent-core/branch_summary_test.go) tests cover retained history, split turns, incremental summaries, cancellation and navigation. Compare [Pi compaction tests][compact-tests]. |
+| [Session recovery][session] | Test-verified | [Retry](agent-core/retry_test.go) and [overflow](agent-core/recovery_test.go) tests cover preserving completed tool results, retry limits, one compaction attempt per interrupted turn and queued input before settlement. |
+| [Skills][skills] | Test-verified | [Discovery tests](agent-core/skills/skills_test.go) cover loading, warnings, cancellation and symlink cycles. The host selects roots and invokes skills. Compare [Pi skill tests][skills-tests]. |
+| [MCP][mcp] | Partial | [Direct tool tests](agent-core/mcp/mcp_test.go) cover stdio, streamable HTTP, stable names, progress, results and cancellation. The host supplies the transport and authentication. Resource browsing, dynamic refresh and Code Mode are outside this subset. |
+| [Local tools][tools] | Partial | [Tool tests](agent-core/tools/tools_test.go) cover file operations, search, Bash and serialized edits. Search uses Go regexes and globs. Fuzzy edits, image resizing and full shell output files are absent. |
+| PowerShell execution | Implemented | [Shell implementation](agent-core/tools/shell.go) and [registration test](agent-core/tools/tools_test.go). Execution and cancellation on Windows remain unverified. |
+
+## Design decisions and distribution limits
+
+- gi passes `context.Context` through model calls and tools. The [loop](agent-core/agent_loop.go) takes an injected stream function and a synchronous event sink. There is no process-wide default stream registration.
+- `Agent` runs independently of optional integrations. `AgentSession` coordinates compaction. The host owns durable conversation storage, tool authorization, UI, CLI and RPC.
+- [Agent Core](agent-core/go.mod) currently requires `ai v0.0.0` and replaces it with `../ai`. Independent consumption by an external Go module remains unverified pending a resolvable AI module version.
+
+[models]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/models.ts
+[types]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/types.ts
+[stream-tests]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/test/stream.test.ts
+[responses]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/api/openai-responses-shared.ts
+[budget]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/api/simple-options.ts
+[anthropic]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/api/anthropic-messages.ts
+[google]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/api/google-shared.ts
+[openai]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/api/openai-responses.ts
+[agent]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/agent/src/agent.ts
+[agent-tests]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/agent/test/agent.test.ts
+[loop]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/agent/src/agent-loop.ts
+[loop-tests]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/agent/test/agent-loop.test.ts
+[proxy]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/agent/src/proxy.ts
+[history]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/coding-agent/src/core/session-manager.ts
+[session]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/coding-agent/src/core/agent-session.ts
+[compact]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/coding-agent/src/core/compaction/compaction.ts
+[branch]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/coding-agent/src/core/compaction/branch-summarization.ts
+[compact-tests]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/coding-agent/test/compaction.test.ts
+[skills]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/coding-agent/src/core/skills.ts
+[skills-tests]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/coding-agent/test/skills.test.ts
+[mcp]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/coding-agent/src/core/mcp-servers.ts
+[tools]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/coding-agent/src/core/tools/index.ts
