@@ -104,6 +104,7 @@ func (s *responseStream) request(ctx context.Context, endpoint string, model ai.
 }
 
 func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Compat) ([]byte, error) {
+	input = ai.ResolveTranscript(input, model.SupportsMidConvoSystemMessages)
 	messages := make([]map[string]any, 0, len(input.Messages)+1)
 	if input.SystemPrompt != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": input.SystemPrompt})

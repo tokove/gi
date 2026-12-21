@@ -63,6 +63,7 @@ func usesLevels(id string) bool {
 }
 
 func encode(m ai.Model, in ai.Context, opts ai.StreamOptions) (object, error) {
+	in = ai.ResolveTranscript(in, false)
 	o, ok := opts.ProtocolOptions.(Options)
 	if !ok && opts.ProtocolOptions != nil {
 		return nil, errors.New("google: expected googlegenerative.Options")

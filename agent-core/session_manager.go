@@ -78,7 +78,7 @@ func (m *SessionManager) append(e SessionEntry) string {
 	e.ParentID = m.leafID
 	m.leafID = e.ID
 	e.Timestamp = time.Now().UnixMilli()
-	if e.SystemMessage.Text != "" {
+	if e.SystemMessage.Text != "" || len(e.SystemMessage.Sections) > 0 {
 		e.SystemMessage.Timestamp = e.Timestamp
 	}
 	m.entries = append(m.entries, e)
@@ -357,10 +357,10 @@ func (m *SessionManager) compact(result compaction.Result, first, tokens int, om
 	}
 	// Instructions in the retained tail stay in place. Tool declarations
 	// remain the responsibility of the live agent.
-	instructions := transcript.SystemText(p.Messages[:pos])
+	instructions := transcript.CurrentSystem(p.Messages[:pos])
 	return m.append(SessionEntry{
 		Type: SessionCompaction, Summary: result.Summary, Usage: result.Usage, Details: result.Details,
-		SystemMessage:    ai.SystemMessage{Text: instructions},
+		SystemMessage:    instructions,
 		FirstKeptEntryID: m.entries[first].ID, TokensBefore: tokens,
 	}), nil
 }

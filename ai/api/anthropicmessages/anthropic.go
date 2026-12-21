@@ -62,6 +62,7 @@ func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (object, error) {
 	} else if o.Temperature != nil && !m.DisableTemperature {
 		body["temperature"] = *o.Temperature
 	}
+	in = ai.ResolveTranscript(in, m.SupportsMidConvoSystemMessages)
 	var system, messages, tools []object
 	if in.SystemPrompt != "" {
 		system = append(system, object{"type": "text", "text": in.SystemPrompt})

@@ -50,8 +50,13 @@ func charsIn(s string) int {
 	return n
 }
 
-func systemTokens(text string, tools []ai.Tool) int {
-	chars := charsIn(text)
+func systemTokens(system ai.SystemMessage, tools []ai.Tool) int {
+	chars := charsIn(system.Text)
+	for _, section := range system.Sections {
+		if !section.Remove {
+			chars += charsIn(section.Text)
+		}
+	}
 	if len(tools) > 0 {
 		var b bytes.Buffer
 		encoder := json.NewEncoder(&b)
@@ -70,9 +75,9 @@ func EstimateTokens(m ai.Message) int {
 	chars := 0
 	switch v := m.(type) {
 	case ai.SystemMessage:
-		return systemTokens(v.Text, nil)
+		return systemTokens(v, nil)
 	case transcript.ToolStateChanges:
-		return systemTokens(v.Text, v.ToolsAdded)
+		return systemTokens(v.SystemMessage, v.ToolsAdded)
 	case ai.UserMessage:
 		blocks = v.Content
 	case ai.AssistantMessage:
@@ -137,7 +142,7 @@ func estimateContextTokens(messages []ai.Message, usageStart int, projected bool
 	// count only the individual changes after the reported total.
 	rebuild := projected && total == 0
 	if rebuild {
-		total = systemTokens(transcript.SystemText(messages), transcript.CurrentTools(messages))
+		total = systemTokens(transcript.CurrentSystem(messages), transcript.CurrentTools(messages))
 	}
 	for _, m := range messages {
 		if !rebuild || m.Role() != "system" {

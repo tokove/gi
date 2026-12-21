@@ -100,7 +100,7 @@ func (p SessionProjection) checkpointLen() int {
 func (p *SessionProjection) add(e SessionEntry, message ai.Message, index int) {
 	entry := ProjectedSessionEntry{SourceEntry: e}
 	if message != nil {
-		if e.SystemMessage.Text != "" {
+		if e.SystemMessage.Text != "" || len(e.SystemMessage.Sections) > 0 {
 			entry.Messages = append(entry.Messages, e.SystemMessage)
 			p.Messages = append(p.Messages, e.SystemMessage)
 			p.indexes = append(p.indexes, index)

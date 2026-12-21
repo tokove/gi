@@ -93,7 +93,7 @@ func modelMessages(messages []ai.Message) []ai.Message {
 				out = make([]ai.Message, i, len(messages))
 				copy(out, messages[:i])
 			}
-			if update.Text != "" {
+			if update.Text != "" || len(update.Sections) > 0 {
 				out = append(out, update.SystemMessage)
 			}
 		} else if out != nil {

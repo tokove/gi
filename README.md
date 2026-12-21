@@ -52,6 +52,8 @@ Message timestamps use Unix milliseconds. Set timestamps on host-created message
 
 Set `SimpleStreamOptions.ToolChoice` to `ai.ToolChoiceAuto` or `ai.ToolChoiceNone`. Chat Completions also accepts native `openaicompletions.Options{ToolChoice: "required"}` or `openaicompletions.Options{ToolName: "lookup"}` on endpoints that support them.
 
+Use ordered `ai.SystemMessage.Sections` to replace instructions by name. For example, `ai.SystemSection{Name: "rules", Text: "Use Go"}` updates the section in place and `ai.SystemSection{Name: "rules", Remove: true}` deletes it. By default the bundled protocols consolidate system instructions before sending a request. Set `Model.SupportsMidConvoSystemMessages` for endpoints that accept updates in the transcript. Gemini always consolidates them.
+
 ### Catalog refresh
 
 `models.Refresh(ctx, ai.ModelsRefreshOptions{})` calls only providers with a `FetchModels` function. The callback gets the provider's resolved credentials and HTTP client. Each valid response overlays that provider's original catalog by model ID. A failed refresh keeps the last good snapshot. Inspect the returned `Errors` by provider and `Aborted` for caller cancellation.

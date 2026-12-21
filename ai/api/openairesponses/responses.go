@@ -34,6 +34,7 @@ func API(root string) ai.ProviderStreams {
 }
 
 func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (obj, error) {
+	in = ai.ResolveTranscript(in, m.SupportsMidConvoSystemMessages)
 	opts, ok := o.ProtocolOptions.(Options)
 	if !ok && o.ProtocolOptions != nil {
 		return nil, errors.New("responses: expected openairesponses.Options")

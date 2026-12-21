@@ -30,6 +30,24 @@ func proxyRequest(model ai.Model, input ai.Context, opts ProxyStreamOptions) ([]
 		switch v := msg.(type) {
 		case ai.SystemMessage:
 			m["content"], m["timestamp"] = v.Text, v.Timestamp
+			if len(v.Sections) > 0 {
+				// Pi replays object keys in declaration order. A Go map would sort them.
+				sections := []byte{'{'}
+				for i, s := range v.Sections {
+					if i > 0 {
+						sections = append(sections, ',')
+					}
+					key, _ := json.Marshal(s.Name)
+					value := []byte("null")
+					if !s.Remove {
+						value, _ = json.Marshal(s.Text)
+					}
+					sections = append(sections, key...)
+					sections = append(sections, ':')
+					sections = append(sections, value...)
+				}
+				m["sections"] = json.RawMessage(append(sections, '}'))
+			}
 		case ai.UserMessage:
 			content, m["timestamp"] = v.Content, v.Timestamp
 		case ai.AssistantMessage:

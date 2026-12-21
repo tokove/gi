@@ -294,8 +294,8 @@ func (a *Agent) Reset() error {
 		return ErrBusy
 	}
 	var baseline []ai.Message
-	if text := transcript.SystemText(a.state.Messages); text != "" {
-		baseline = []ai.Message{ai.SystemMessage{Text: text}}
+	if system := transcript.CurrentSystem(a.state.Messages); system.Text != "" || len(system.Sections) > 0 {
+		baseline = []ai.Message{system}
 	}
 	a.state.Messages = declareToolChanges(Context{Tools: a.state.Tools}, baseline)
 	a.state.Err = nil

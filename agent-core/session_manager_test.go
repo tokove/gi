@@ -11,6 +11,28 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
+func TestSystemSectionsSurviveCompactionAndReset(t *testing.T) {
+	m := &agent.SessionManager{}
+	appendMessage(t, m, agent.ToolStateChanges{SystemMessage: ai.SystemMessage{Sections: []ai.SystemSection{{Name: "rules", Text: "old"}, {Name: "extra", Text: "drop"}}}})
+	appendMessage(t, m, ai.User("old"))
+	id := appendMessage(t, m, ai.User("keep"))
+	appendMessage(t, m, ai.SystemMessage{Sections: []ai.SystemSection{{Name: "rules", Text: "new"}, {Name: "extra", Remove: true}}})
+	if _, err := m.AppendCompaction("summary", id, 10); err != nil {
+		t.Fatal(err)
+	}
+	msgs := m.BuildSessionContext()
+	if ai.GetSystemMessageText(ai.GetCurrentSystemMessage(msgs)) != "new" || len(msgs[0].(ai.SystemMessage).Sections) != 2 {
+		t.Fatal(msgs)
+	}
+	a := agent.New(agent.Options{InitialState: agent.Context{Messages: msgs}})
+	if err := a.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.State().Messages; len(got) != 1 || compaction.EstimateContextTokens(got) != 1 || ai.GetSystemMessageText(got[0].(ai.SystemMessage)) != "new" {
+		t.Fatal(got)
+	}
+}
+
 func appendMessage(t *testing.T, m *agent.SessionManager, msg ai.Message) string {
 	t.Helper()
 	id, err := m.AppendMessage(msg)

@@ -16,15 +16,16 @@ import (
 // Model identifies a catalog entry. Provider and API select the service and
 // wire protocol respectively. A zero token limit means unspecified.
 type Model struct {
-	ID, Name, Provider, API   string
-	Reasoning                 bool
-	AdaptiveThinking          bool
-	DisableTemperature        bool
-	DisableReasoningEffort    bool
-	DisableLongCacheRetention bool
-	Input                     []string
-	Cost                      ModelCost
-	CostTiers                 []CostTier
+	ID, Name, Provider, API        string
+	Reasoning                      bool
+	AdaptiveThinking               bool
+	DisableTemperature             bool
+	DisableReasoningEffort         bool
+	DisableLongCacheRetention      bool
+	SupportsMidConvoSystemMessages bool
+	Input                          []string
+	Cost                           ModelCost
+	CostTiers                      []CostTier
 	// ThinkingLevelMap translates normalized levels to protocol effort names.
 	ThinkingLevelMap         map[ThinkingLevel]string
 	Headers                  http.Header
@@ -78,7 +79,9 @@ func (ImageContent) content()    {}
 func (ToolCall) content()        {}
 
 type SystemMessage struct {
-	Text      string
+	Text string
+	// Sections are ordered, read-only updates to the prompt.
+	Sections  []SystemSection
 	Timestamp int64
 }
 

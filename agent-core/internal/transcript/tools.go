@@ -3,7 +3,6 @@ package transcript
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/tokove/gi/ai"
 )
@@ -17,22 +16,18 @@ type ToolStateChanges struct {
 	ToolsRemoved []string
 }
 
-// SystemText combines the instructions attached to system and tool changes.
-func SystemText(messages []ai.Message) string {
-	var parts []string
+// CurrentSystem includes instructions attached to tool changes.
+func CurrentSystem(messages []ai.Message) ai.SystemMessage {
+	var systems []ai.Message
 	for _, msg := range messages {
-		var text string
 		switch m := msg.(type) {
 		case ai.SystemMessage:
-			text = m.Text
+			systems = append(systems, m)
 		case ToolStateChanges:
-			text = m.Text
-		}
-		if text != "" {
-			parts = append(parts, text)
+			systems = append(systems, m.SystemMessage)
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	return ai.GetCurrentSystemMessage(systems)
 }
 
 // CurrentTools replays declarations in order without granting execution access.
