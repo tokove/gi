@@ -92,12 +92,13 @@ func TestBranchSummaryTargetAndEdits(t *testing.T) {
 }
 
 func TestBranchSummaryBudget(t *testing.T) {
+	const window = 1024
 	var m agent.SessionManager
 	root := appendMessage(t, &m, ai.User("older request"))
 	appendMessage(t, &m, ai.User("last request"))
 	calls := 0
 	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
-		Model: ai.Model{ContextWindow: 20},
+		Model: ai.Model{ContextWindow: window},
 		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 			calls++
 			prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
@@ -114,13 +115,13 @@ func TestBranchSummaryBudget(t *testing.T) {
 	defer s.Close()
 	old := m.LeafID()
 	ctx := context.Background()
-	if _, err := s.NavigateTreeWithSummary(ctx, root, compaction.BranchSummaryOptions{ReserveTokens: 20}); err == nil || m.LeafID() != old || calls != 0 {
+	if _, err := s.NavigateTreeWithSummary(ctx, root, compaction.BranchSummaryOptions{ReserveTokens: window}); err == nil || m.LeafID() != old || calls != 0 {
 		t.Fatal("invalid budget", err)
 	}
-	if _, err := s.NavigateTreeWithSummary(ctx, root, compaction.BranchSummaryOptions{ReserveTokens: 19}); err == nil || m.LeafID() != old || calls != 0 {
+	if _, err := s.NavigateTreeWithSummary(ctx, root, compaction.BranchSummaryOptions{ReserveTokens: window - 1}); err == nil || m.LeafID() != old || calls != 0 {
 		t.Fatal("silently dropped the entire branch", err)
 	}
-	text, err := s.NavigateTreeWithSummary(ctx, root, compaction.BranchSummaryOptions{ReserveTokens: 17})
+	text, err := s.NavigateTreeWithSummary(ctx, root, compaction.BranchSummaryOptions{ReserveTokens: window - 3})
 	e, _ := m.Entry(m.LeafID())
 	if err != nil || text != "older request" || e.ParentID != "" || e.FromID != old || calls != 1 {
 		t.Fatal(text, err, e)

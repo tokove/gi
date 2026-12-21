@@ -90,6 +90,7 @@ func Compact(ctx context.Context, p Preparation, model ai.Model, stream ai.Strea
 		return Result{}, err
 	}
 	var r Result
+	opts.MaxTokens = model.MaxTokens
 	history, prefix := serializeConversation(p.Messages), serializeConversation(p.TurnPrefix)
 	if history == "" && prefix == "" {
 		return Result{}, nil
@@ -118,9 +119,8 @@ func Compact(ctx context.Context, p Preparation, model ai.Model, stream ai.Strea
 	return r, nil
 }
 
-// A single oversized request can exceed the window even without tools or
-// the live system prompt. Update the same checkpoint incrementally, keeping
-// intermediate summaries local until every part succeeds.
+// Update an oversized text transcript incrementally. Keep intermediate
+// summaries local until every part succeeds.
 func summarizeHistory(ctx context.Context, history string, p Preparation, model ai.Model, stream ai.StreamFunc, opts ai.SimpleStreamOptions) (Result, error) {
 	previous := p.PreviousSummary
 	window := model.ContextWindow
@@ -130,29 +130,24 @@ func summarizeHistory(ctx context.Context, history string, p Preparation, model 
 	if window <= 0 {
 		return single()
 	}
-	// Keep multi-message history and tool batches on the regular path.
-	users := 0
+	// A filtered checkpoint is a user message too. Split the converted
+	// text as a whole, without cutting through tool calls or results.
 	for _, msg := range p.Messages {
-		if msg.Role() == "user" {
-			users++
-		}
-		if users > 1 || msg.Role() != "user" && msg.Role() != "system" {
+		if msg.Role() != "user" && msg.Role() != "system" {
 			return single()
 		}
 	}
 	// Leave space for both the incoming and outgoing checkpoints.
-	reserve := model.MaxTokens
-	if reserve <= 0 || reserve > window/4 {
-		reserve = window / 4
+	if opts.MaxTokens <= 0 || opts.MaxTokens > window/4 {
+		opts.MaxTokens = window / 4
 	}
 	available := func() int {
 		base := summaryPrompt("", previous, checkpoint, p.CustomInstructions)
-		return window - reserve - EstimateTokens(ai.User(summarySystem)) - EstimateTokens(ai.User(base))
+		return window - opts.MaxTokens - EstimateTokens(ai.User(summarySystem)) - EstimateTokens(ai.User(base))
 	}
 	if EstimateTokens(ai.User(history)) <= available() {
 		return single()
 	}
-	model.MaxTokens = reserve
 	var result Result
 	remaining := []rune(history)
 	for len(remaining) > 0 {
@@ -194,10 +189,20 @@ func summarize(ctx context.Context, history, previous, instruction, focus string
 	}
 	prompt := summaryPrompt(history, previous, instruction, focus)
 	input := ai.Context{SystemPrompt: summarySystem, Messages: []ai.Message{ai.User(prompt)}}
+	// Account for the final prompt, including any checkpoint and custom
+	// instructions. This also covers split turns and branch summaries.
+	if model.ContextWindow > 0 {
+		remaining := model.ContextWindow - EstimateTokens(ai.User(summarySystem)) - EstimateContextTokens(input.Messages)
+		if remaining <= 0 {
+			return Result{}, ai.ErrContextOverflow
+		}
+		if opts.MaxTokens <= 0 || opts.MaxTokens > remaining {
+			opts.MaxTokens = remaining
+		}
+	}
 	opts.ToolChoice = ai.ToolChoiceNone
 	opts.CacheRetention = ai.CacheNone
 	opts.ProtocolOptions = nil
-	opts.MaxTokens = model.MaxTokens
 	opts.Temperature = nil
 	if !model.Reasoning {
 		opts.Thinking, opts.Reasoning, opts.ThinkingBudgets = nil, "", nil

@@ -2,6 +2,7 @@ package compaction_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,47 @@ func TestThreshold(t *testing.T) {
 	settings.Enabled = false
 	if compaction.ShouldCompact(500, 10, settings) {
 		t.Fatal("disabled compaction")
+	}
+}
+
+func TestSummaryOutputBudget(t *testing.T) {
+	model := ai.Model{ContextWindow: 1024, MaxTokens: 900}
+	calls := 0
+	stream := func(_ context.Context, got ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		calls++
+		size := compaction.EstimateTokens(ai.User(in.SystemPrompt)) + compaction.EstimateContextTokens(in.Messages)
+		if got.MaxTokens != model.MaxTokens || opts.MaxTokens <= 0 || size+opts.MaxTokens > model.ContextWindow {
+			t.Errorf("input %d plus output %d, model limit %d", size, opts.MaxTokens, got.MaxTokens)
+		}
+		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				StopReason: ai.Stop, Content: []ai.Content{ai.TextContent{Text: "ok"}},
+			}})
+		})
+	}
+	msgs := []ai.Message{ai.User(strings.Repeat("x", 1200))}
+	p := compaction.Preparation{Messages: msgs, TurnPrefix: msgs}
+	if _, err := compaction.Compact(context.Background(), p, model, stream, ai.SimpleStreamOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := compaction.GenerateBranchSummary(context.Background(), msgs, compaction.Details{}, model, stream, ai.SimpleStreamOptions{}, compaction.BranchSummaryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
+		t.Fatal(calls)
+	}
+}
+
+func TestSummaryRejectsPromptWithoutOutputSpace(t *testing.T) {
+	model := ai.Model{ContextWindow: 20}
+	stream := func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		t.Fatal("sent a summary request larger than the window")
+		return nil
+	}
+	msgs := []ai.Message{ai.User("last request")}
+	_, err := compaction.GenerateBranchSummary(context.Background(), msgs, compaction.Details{}, model, stream, ai.SimpleStreamOptions{}, compaction.BranchSummaryOptions{})
+	if !errors.Is(err, ai.ErrContextOverflow) {
+		t.Fatal(err)
 	}
 }
 

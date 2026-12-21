@@ -593,6 +593,54 @@ func TestSummaryContextTransforms(t *testing.T) {
 	}
 }
 
+func TestFilteredCheckpointStillSplitsLongInput(t *testing.T) {
+	var m agent.SessionManager
+	appendMessage(t, &m, ai.User("old"))
+	long := strings.Repeat("long text ", 1000)
+	first := appendMessage(t, &m, ai.User(long))
+	if _, err := m.AppendCompaction("private checkpoint", first, 100); err != nil {
+		t.Fatal(err)
+	}
+	last := appendMessage(t, &m, ai.User("latest"))
+	calls := 0
+	var seen strings.Builder
+	cfg := agent.LoopConfig{
+		Model: ai.Model{ContextWindow: 1024, MaxTokens: 128},
+		TransformContext: func(_ context.Context, msgs []ai.Message) ([]ai.Message, error) {
+			msgs[0] = ai.User("filtered checkpoint")
+			return msgs, nil
+		},
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			calls++
+			if compaction.EstimateTokens(ai.User(in.SystemPrompt))+compaction.EstimateContextTokens(in.Messages)+opts.MaxTokens > model.ContextWindow {
+				t.Fatal("oversized summary request")
+			}
+			prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
+			if strings.Contains(prompt, "private") || calls > 1 && !strings.Contains(prompt, "<previous-summary>\nprogress") {
+				t.Fatal("wrong checkpoint")
+			}
+			part, _, _ := strings.Cut(strings.TrimPrefix(prompt, "<conversation>\n"), "\n</conversation>")
+			seen.WriteString(part)
+			return reply(ai.Stop, ai.TextContent{Text: "progress"})
+		},
+	}
+	s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+		Agent: agent.New(agent.Options{LoopConfig: cfg}), SessionManager: &m,
+		Compaction: &compaction.Settings{KeepRecentTokens: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if changed, err := s.Compact(context.Background()); err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	e, _ := m.Entry(m.LeafID())
+	if calls < 2 || e.FirstKeptEntryID != last || seen.String() != "[User]: filtered checkpoint\n\n[User]: "+long {
+		t.Fatal("incomplete or repeated history", calls, seen.Len())
+	}
+}
+
 func TestIncrementalCompaction(t *testing.T) {
 	var m agent.SessionManager
 	appendMessage(t, &m, ai.User("original"))
