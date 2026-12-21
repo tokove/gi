@@ -12,12 +12,22 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
+// ModelOverride changes either token budget for one provider/model pair.
+// A nil field inherits its session value. An explicit zero is honored.
+type ModelOverride struct {
+	ReserveTokens    *int
+	KeepRecentTokens *int
+}
+
 // Settings uses estimated tokens. A zero context window disables automatic
 // compaction. KeepRecentTokens is a target, not a hard truncation limit.
 type Settings struct {
 	Enabled          bool
 	ReserveTokens    int
 	KeepRecentTokens int
+	// ModelOverrides uses exact "provider/model" keys. AgentSession copies
+	// the budgets at construction, before concurrent use.
+	ModelOverrides map[string]ModelOverride
 }
 
 func DefaultSettings() Settings {

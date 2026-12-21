@@ -106,6 +106,68 @@ func TestCompactionCountsHostInstructionsAndTools(t *testing.T) {
 	}
 }
 
+func TestModelCompactionBudgets(t *testing.T) {
+	zero, reserve, negative := 0, 20, -1
+	settings := compaction.Settings{
+		Enabled: true, ReserveTokens: 10, KeepRecentTokens: 1,
+		ModelOverrides: map[string]compaction.ModelOverride{
+			"local/tiny": {ReserveTokens: &reserve},
+			"local/zero": {ReserveTokens: &zero},
+			"local/keep": {KeepRecentTokens: &zero},
+			"local/bad":  {KeepRecentTokens: &negative},
+		},
+	}
+	if _, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: agent.New(agent.Options{}), Compaction: &settings}); err == nil {
+		t.Fatal("accepted negative model budget")
+	}
+	delete(settings.ModelOverrides, "local/bad")
+	for _, tc := range []struct {
+		provider, id string
+		usage, keep  int
+		compact      bool
+	}{
+		{"local", "tiny", 80, 1, true},
+		{"local", "tiny", 79, 1, false},
+		{"other", "tiny", 80, 1, false},
+		{"local", "zero", 95, 1, false},
+		{"local", "keep", 95, 20000, true},
+	} {
+		t.Run(tc.provider+"/"+tc.id, func(t *testing.T) {
+			settings.KeepRecentTokens = tc.keep
+			a := agent.New(agent.Options{
+				InitialState: agent.Context{Messages: []ai.Message{
+					ai.User("old"), ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: tc.usage}},
+				}},
+				LoopConfig: agent.LoopConfig{
+					Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+						return reply(ai.Stop)
+					},
+				},
+			})
+			count := 0
+			s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+				Agent: a, Compaction: &settings,
+				Summarize: func(context.Context, []ai.Message) (string, error) {
+					count++
+					return "recap", nil
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if err := a.SetModel(ai.Model{Provider: tc.provider, ID: tc.id, ContextWindow: 100}); err != nil {
+				t.Fatal(err)
+			}
+			reserve = 0
+			defer func() { reserve = 20 }()
+			if err := s.Prompt(context.Background(), "next"); err != nil || count > 1 || (count == 1) != tc.compact {
+				t.Fatal(err, count)
+			}
+		})
+	}
+}
+
 func TestSessionAutoCompaction(t *testing.T) {
 	ctx := context.Background()
 	m := &agent.SessionManager{}

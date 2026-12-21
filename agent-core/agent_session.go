@@ -32,15 +32,16 @@ type AgentSessionConfig struct {
 // A session does not own a second execution loop. Use independent pairs
 // for simultaneous conversations. Call Close to detach the agent.
 type AgentSession struct {
-	mu           sync.Mutex
-	agent        *Agent
-	manager      *SessionManager
-	settings     compaction.Settings
-	retry        ai.RetryPolicy
-	summarize    compaction.SummarizeFunc
-	listener     *subscription
-	closed       bool
-	pendingLevel bool // guarded by agent.mu
+	mu            sync.Mutex
+	agent         *Agent
+	manager       *SessionManager
+	settings      compaction.Settings
+	modelSettings map[string]compaction.Settings
+	retry         ai.RetryPolicy
+	summarize     compaction.SummarizeFunc
+	listener      *subscription
+	closed        bool
+	pendingLevel  bool // guarded by agent.mu
 }
 
 // NewAgentSession restores an existing transcript or seeds an empty manager
@@ -63,9 +64,26 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 	}
 	if cfg.Compaction != nil {
 		s.settings = *cfg.Compaction
+		s.settings.ModelOverrides = nil
 	}
 	if s.settings.ReserveTokens < 0 || s.settings.KeepRecentTokens < 0 {
 		return nil, errors.New("agent: negative compaction budget")
+	}
+	if cfg.Compaction != nil && len(cfg.Compaction.ModelOverrides) > 0 {
+		s.modelSettings = make(map[string]compaction.Settings, len(cfg.Compaction.ModelOverrides))
+		for key, override := range cfg.Compaction.ModelOverrides {
+			settings := s.settings
+			if override.ReserveTokens != nil {
+				settings.ReserveTokens = *override.ReserveTokens
+			}
+			if override.KeepRecentTokens != nil {
+				settings.KeepRecentTokens = *override.KeepRecentTokens
+			}
+			if settings.ReserveTokens < 0 || settings.KeepRecentTokens < 0 {
+				return nil, errors.New("agent: negative model compaction budget")
+			}
+			s.modelSettings[key] = settings
+		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -299,12 +317,16 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 		budget = slices.Concat(budget, declareToolChanges(active, nil))
 	}
 	tokens := compaction.EstimateProjectedContextTokens(budget, usageStart)
-	if reason == CompactionThreshold && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
+	settings, ok := s.modelSettings[cfg.Model.Provider+"/"+cfg.Model.ID]
+	if !ok {
+		settings = s.settings
+	}
+	if reason == CompactionThreshold && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, settings) {
 		return false, nil
 	}
 	start := projection.checkpointLen()
-	cut := compaction.FindCutPoint(messages[start:], s.settings.KeepRecentTokens)
-	if retry && oversizedInput(messages[start:], s.settings.KeepRecentTokens, cfg.Model.ContextWindow) {
+	cut := compaction.FindCutPoint(messages[start:], settings.KeepRecentTokens)
+	if retry && oversizedInput(messages[start:], settings.KeepRecentTokens, cfg.Model.ContextWindow) {
 		// The failed assistant entry will be omitted on commit. It can serve
 		// as a retention boundary even when no visible suffix fits.
 		cut = len(messages) - start
