@@ -216,7 +216,7 @@ func (s *AgentSession) Continue(ctx context.Context) error {
 func (s *AgentSession) prepare(ctx context.Context, req PrepareRequestContext) (RequestUpdate, error) {
 	var update RequestUpdate
 	if s.settings.Enabled {
-		changed, err := s.compact(ctx, &req)
+		changed, err := s.compact(ctx, &req, CompactionThreshold, false)
 		if err != nil {
 			return RequestUpdate{}, err
 		}
@@ -255,10 +255,10 @@ func (s *AgentSession) Compact(ctx context.Context) (changed bool, err error) {
 	ctx = a.begin(ctx)
 	a.mu.Unlock()
 	defer func() { a.finish(err) }()
-	return s.compact(ctx, nil)
+	return s.compact(ctx, nil, CompactionManual, false)
 }
 
-func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) (bool, error) {
+func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, reason CompactionReason, retry bool) (changed bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -281,8 +281,16 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 	projection := m.project(m.leafID)
 	m.mu.RUnlock()
 	messages, indexes := projection.Messages, projection.indexes
+	if retry {
+		// Stage the omission. A failed summary must not hide a partial answer.
+		if len(messages) == 0 || messages[len(messages)-1].Role() != "assistant" {
+			return false, nil
+		}
+		messages = messages[:len(messages)-1]
+		indexes = indexes[:len(indexes)-1]
+	}
 	tokens := compaction.EstimateProjectedContextTokens(messages, projection.usageStart)
-	if req != nil && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
+	if reason == CompactionThreshold && !compaction.ShouldCompact(tokens, cfg.Model.ContextWindow, s.settings) {
 		return false, nil
 	}
 	start := 0
@@ -295,7 +303,15 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 	}
 	cut += start
 	var result compaction.Result
-	var err error
+	var entry *SessionEntry
+	a.process(Event{Type: CompactionStart, Reason: reason})
+	defer func() {
+		a.process(Event{Type: CompactionEnd, Reason: reason, Compaction: entry, Success: changed, Err: err,
+			Aborted: errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded), WillRetry: changed && retry && ctx.Err() == nil})
+	}()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if s.summarize != nil {
 		if len(modelMessages(messages[start:cut:cut])) == 0 {
 			return false, nil
@@ -308,7 +324,7 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 			previous := projection.Entries[0].SourceEntry
 			p.PreviousSummary, p.PreviousDetails = previous.Summary, previous.Details
 		}
-		result, err = compaction.Compact(ctx, p, cfg.Model, s.summaryStream(cfg.Stream, "compaction"), cfg.StreamOptions)
+		result, err = compaction.Compact(ctx, p, cfg.Model, s.summaryStream(cfg.Stream, "compaction", reason), cfg.StreamOptions)
 		if err == nil && result.Summary == "" {
 			return false, nil
 		}
@@ -323,9 +339,11 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext) 
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if _, err := m.compact(result, indexes[cut], tokens); err != nil {
+	if _, err := m.compact(result, indexes[cut], tokens, retry); err != nil {
 		return false, err
 	}
+	committed := m.entries[len(m.entries)-1]
+	entry = &committed
 	a.state.Messages = m.project(m.leafID).Messages
 	return true, nil
 }

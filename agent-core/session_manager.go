@@ -317,10 +317,10 @@ func (m *SessionManager) AppendCompaction(summary, firstKeptEntryID string, toke
 	if m.attached {
 		return "", ErrBusy
 	}
-	return m.compact(compaction.Result{Summary: summary}, m.index(firstKeptEntryID), tokensBefore)
+	return m.compact(compaction.Result{Summary: summary}, m.index(firstKeptEntryID), tokensBefore, false)
 }
 
-func (m *SessionManager) compact(result compaction.Result, first, tokens int) (string, error) {
+func (m *SessionManager) compact(result compaction.Result, first, tokens int, omitAttempt bool) (string, error) {
 	indexes := m.project(m.leafID).indexes
 	pos := slices.Index(indexes, first)
 	if first < 0 || pos <= 0 || pos == 1 && indexes[0] < 0 || strings.TrimSpace(result.Summary) == "" {
@@ -329,6 +329,9 @@ func (m *SessionManager) compact(result compaction.Result, first, tokens int) (s
 	switch m.entries[first].Message.(type) {
 	case ai.ToolResultMessage, ai.SystemMessage, ToolStateChanges:
 		return "", errors.New("agent: cannot split a tool call")
+	}
+	if omitAttempt {
+		m.append(SessionEntry{Type: SessionContextEdit, TargetID: m.leafID})
 	}
 	return m.append(SessionEntry{
 		Type: SessionCompaction, Summary: result.Summary, Usage: result.Usage, Details: result.Details,

@@ -135,6 +135,8 @@ Session prompts, continuations and built-in summaries retry transient model fail
 
 Observe `AutoRetryStart`, `AutoRetryEnd` and the `SummarizationRetry` events via `a.Subscribe`. `AgentEnd.WillRetry` signals a planned transient retry. Cancel the context or call `a.Abort()` to interrupt backoff. Treat event errors as private diagnostics.
 
+With automatic compaction enabled, an explicit context overflow or an early length stop can trigger one compact-and-retry per interrupted turn. Reaching the requested output cap alone does not trigger recovery. A complete response over the context window can trigger compaction without replay. `CompactionStart` and `CompactionEnd` report `manual`, `threshold` or `overflow`. `CompactionEnd.WillRetry` indicates whether a successful recovery will resume the turn. If no safe cut exists, the original outcome is preserved.
+
 Use `history.GetBranch("")` for the active path and `history.Tree()` for all roots. With the manager detached, `history.Branch(id)` makes that entry the parent of the next append. `history.ResetLeaf()` starts an independent root. The previous branches remain accessible by ID. Each path uses only its own compactions.
 
 Use `session.NavigateTree(id)` when the agent is idle and has no queued input. Selecting a user message returns its text for editing and moves to its parent. Other targets become the new leaf. Navigation preserves the live model, reasoning level, system prompt and allowed tools.

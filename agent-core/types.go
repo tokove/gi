@@ -152,10 +152,21 @@ type LoopConfig struct {
 	GetFollowUpMessages func() []ai.Message
 }
 
+// CompactionReason identifies the trigger for a session summary.
+type CompactionReason string
+
+const (
+	CompactionManual    CompactionReason = "manual"
+	CompactionThreshold CompactionReason = "threshold"
+	CompactionOverflow  CompactionReason = "overflow"
+)
+
 // EventType distinguishes agent lifecycle events from model stream events.
 type EventType string
 
 const (
+	CompactionStart                EventType = "compaction_start"
+	CompactionEnd                  EventType = "compaction_end"
 	AutoRetryStart                 EventType = "auto_retry_start"
 	AutoRetryEnd                   EventType = "auto_retry_end"
 	SummarizationRetryScheduled    EventType = "summarization_retry_scheduled"
@@ -192,6 +203,10 @@ type Event struct {
 	Delay                time.Duration
 	Success, WillRetry   bool
 	Source               string
+	Reason               CompactionReason
+	Aborted              bool
+	// Compaction is the committed entry on a successful CompactionEnd.
+	Compaction *SessionEntry
 }
 
 // EventSink receives events synchronously and serially. A slow listener
