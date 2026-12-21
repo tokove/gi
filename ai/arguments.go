@@ -1,17 +1,16 @@
-package wire
+package ai
 
 import (
 	"bytes"
 	"encoding/json"
 	"unicode/utf8"
-
-	"github.com/tokove/gi/ai"
 )
 
-// Arguments retains the exact input for strict final validation. A
+// ToolCallArgumentsStream retains one call's exact input for final validation.
+// The zero value is ready to use by one goroutine at a time. A
 // preview closes the containers after the last displayable value, leaving
 // dangling object keys, commas and incomplete escape sequences out.
-type Arguments struct {
+type ToolCallArgumentsStream struct {
 	raw                  []byte
 	closers              []byte
 	cut                  int
@@ -25,7 +24,8 @@ type Arguments struct {
 	credit  int
 }
 
-func (a *Arguments) Append(fragment string) json.RawMessage {
+// Append returns a read-only preview. Never execute a partial tool call.
+func (a *ToolCallArgumentsStream) Append(fragment string) json.RawMessage {
 	if a.preview == nil {
 		a.preview = json.RawMessage("{}")
 	}
@@ -65,7 +65,7 @@ func (a *Arguments) Append(fragment string) json.RawMessage {
 	return a.preview
 }
 
-func (a *Arguments) step(i int, b byte) {
+func (a *ToolCallArgumentsStream) step(i int, b byte) {
 	if a.quoted {
 		switch {
 		case a.unicodeLeft > 0:
@@ -135,7 +135,8 @@ func jsonObject(b []byte) bool {
 	return len(b) > 0 && b[0] == '{' && json.Valid(b)
 }
 
-func (a *Arguments) Finish(call ai.ToolCall) ai.ToolCall {
+// Finish sets the final arguments or marks the call invalid.
+func (a *ToolCallArgumentsStream) Finish(call ToolCall) ToolCall {
 	call.Arguments = json.RawMessage("{}")
 	if len(bytes.TrimSpace(a.raw)) > 0 {
 		if jsonObject(a.raw) {

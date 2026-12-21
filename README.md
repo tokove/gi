@@ -131,6 +131,10 @@ Use `agent.RunToolCall(ctx, call, opts)` for individual or nested calls. Supply 
 
 `Tool.OutputSchema` describes `ToolResult.StructuredContent` for the host. The tool owns output conformance. Tool usage and structured results are available in the outcome or final execution event. Replay policy is metadata only.
 
+### Proxy streaming
+
+To use a trusted Pi-compatible proxy, supply a stream function that calls `agent.StreamProxy(ctx, model, input, agent.ProxyStreamOptions{SimpleStreamOptions: opts, ProxyURL: baseURL, AuthToken: token})`. The server receives a POST to `/api/stream` and resolves the upstream endpoint and credentials from the model identity. The proxy receives explicit request headers and metadata. Keep secrets out of those fields. Provider API keys in `APIKey`, model headers and tool details stay local. Cancel the context to interrupt the stream.
+
 ### Optional session history
 
 Use `session.GetContextUsage()` for the active branch. It returns nil without a context window and reports `Known == false` after compaction until fresh assistant usage arrives. `session.GetSessionStats()` counts the entire history, including other branches. Token and cost totals include assistant calls, tool charges, summaries and standalone usage added with `AppendUsage` on a detached manager. Tool usage and duration are host metadata and do not increase the context estimate.

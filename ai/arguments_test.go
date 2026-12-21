@@ -1,4 +1,4 @@
-package wire
+package ai
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 )
 
 func TestArgumentSnapshots(t *testing.T) {
-	var stream Arguments
+	var stream ToolCallArgumentsStream
 	var saved []json.RawMessage
 	steps := []struct{ fragment, expected string }{
 		{`{"path":`, `{}`},
@@ -34,7 +34,7 @@ func TestArgumentSnapshots(t *testing.T) {
 }
 
 func TestLargeArgumentStream(t *testing.T) {
-	var s Arguments
+	var s ToolCallArgumentsStream
 	s.Append(`{"x":"`)
 	part := strings.Repeat("a", 4096)
 	for range 64 {
@@ -57,7 +57,7 @@ func FuzzArgumentStream(f *testing.F) {
 		if len(s) > 2048 {
 			t.Skip()
 		}
-		var stream Arguments
+		var stream ToolCallArgumentsStream
 		var preview json.RawMessage
 		for i := 0; i < len(s); i++ {
 			preview = stream.Append(s[i : i+1])

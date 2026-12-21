@@ -65,6 +65,7 @@ type ImageContent struct{ Data, MIMEType string }
 // must validate arguments against the tool schema before executing the tool.
 type ToolCall struct {
 	ID, Name         string
+	Namespace        string
 	Arguments        json.RawMessage
 	ThoughtSignature string
 	// ArgumentsError marks malformed input. Never execute a call with this field set.
@@ -94,6 +95,7 @@ type AssistantMessage struct {
 	Content                   []Content
 	API, Provider, Model      string
 	ResponseID, ResponseModel string
+	ProviderThinkingLevel     string
 	Usage                     Usage
 	StopReason                StopReason
 }

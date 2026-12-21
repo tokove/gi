@@ -79,7 +79,7 @@ func (raw chunkUsage) normalize(model ai.Model) ai.Usage {
 type pendingCall struct {
 	index    int
 	id, name string
-	args     wire.Arguments
+	args     ai.ToolCallArgumentsStream
 }
 
 // Tool argument fragments can be interleaved across calls. Reserve each

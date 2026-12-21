@@ -13,7 +13,7 @@ import (
 
 type call struct {
 	position int
-	args     wire.Arguments
+	args     ai.ToolCallArgumentsStream
 }
 
 type decoder struct {

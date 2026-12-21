@@ -22,7 +22,7 @@ type Output struct {
 	Msg     ai.AssistantMessage
 	yield   func(ai.AssistantMessageEvent) bool
 	text    strings.Builder
-	args    Arguments
+	args    ai.ToolCallArgumentsStream
 	active  ai.EventType
 	Stopped bool
 }
@@ -246,7 +246,7 @@ func (o *Output) End() error {
 		end = ai.EventToolCallEnd
 		i := len(o.Msg.Content) - 1
 		o.Msg.Content[i] = o.args.Finish(o.Msg.Content[i].(ai.ToolCall))
-		o.args = Arguments{}
+		o.args = ai.ToolCallArgumentsStream{}
 	}
 	o.active = ""
 	o.text.Reset()
