@@ -54,6 +54,10 @@ Set `SimpleStreamOptions.ToolChoice` to `ai.ToolChoiceAuto` or `ai.ToolChoiceNon
 
 Use ordered `ai.SystemMessage.Sections` to replace instructions by name. For example, `ai.SystemSection{Name: "rules", Text: "Use Go"}` updates the section in place and `ai.SystemSection{Name: "rules", Remove: true}` deletes it. By default the bundled protocols consolidate system instructions before sending a request. Set `Model.SupportsMidConvoSystemMessages` for endpoints that accept updates in the transcript. Gemini always consolidates them.
 
+Use `StreamOptions.OnPayload` to edit or replace the JSON object before the first HTTP attempt. `OnResponse` receives a private status and header snapshot for each attempt. A hook error stops the request. Both callbacks receive the request context and model. Keep payloads and response headers private.
+
+Chat Completions and Responses merge `SamplingParams` by key from the model, the effective thinking level and request options, in that order. Provider defaults supply missing request options. Nested values are shared and must be immutable.
+
 ### Catalog refresh
 
 `models.Refresh(ctx, ai.ModelsRefreshOptions{})` calls only providers with a `FetchModels` function. The callback gets the provider's resolved credentials and HTTP client. Each valid response overlays that provider's original catalog by model ID. A failed refresh keeps the last good snapshot. Inspect the returned `Errors` by provider and `Aborted` for caller cancellation.

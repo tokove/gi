@@ -70,6 +70,7 @@ func (compat Compat) API(baseURL string) ai.ProviderStreams {
 	simple := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 		resolved := opts.StreamOptions
 		effort, _ := wire.Reasoning(model, opts)
+		resolved.SamplingParams = ai.ResolveSamplingParams(model, wire.ThinkingLevel(opts), opts.SamplingParams)
 		if effort == "" && model.Reasoning {
 			effort = model.ThinkingLevelMap[ai.ThinkingOff]
 		}
@@ -206,6 +207,9 @@ func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Comp
 		if compat.ThinkingFormat == "zai" {
 			body["tool_stream"] = true
 		}
+	}
+	for k, v := range ai.ResolveSamplingParams(model, ai.ThinkingLevel(native.ReasoningEffort), opts.SamplingParams) {
+		body[k] = v
 	}
 	return json.Marshal(body)
 }

@@ -22,6 +22,30 @@ type HTTPError struct{ StatusCode int }
 func (e *HTTPError) Error() string { return fmt.Sprintf("model request: HTTP %d", e.StatusCode) }
 
 func Post(ctx context.Context, model ai.Model, endpoint string, body []byte, headers http.Header, opts ai.StreamOptions) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if opts.OnPayload != nil {
+		// Decode a private copy so mutations cannot reach the transcript,
+		// tool schemas or model defaults. Preserve large argument integers.
+		var payload map[string]any
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		if err := dec.Decode(&payload); err != nil {
+			return nil, err
+		}
+		replacement, err := opts.OnPayload(ctx, payload, model)
+		if err != nil {
+			return nil, err
+		}
+		if replacement != nil {
+			payload = replacement
+		}
+		body, err = json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+	}
 	client := opts.HTTPClient
 	if client == nil {
 		client = http.DefaultClient
@@ -44,6 +68,17 @@ func Post(ctx context.Context, model ai.Model, endpoint string, body []byte, hea
 		res, err := c.Do(req)
 		if err != nil {
 			return nil, err
+		}
+		if opts.OnResponse != nil {
+			meta := ai.ProviderResponse{Status: res.StatusCode, Headers: res.Header.Clone()}
+			if err := opts.OnResponse(ctx, meta, model); err != nil {
+				res.Body.Close()
+				return nil, err
+			}
+			if err := ctx.Err(); err != nil {
+				res.Body.Close()
+				return nil, err
+			}
 		}
 		if res.StatusCode >= 200 && res.StatusCode < 300 {
 			return res.Body, nil

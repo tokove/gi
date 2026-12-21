@@ -112,6 +112,9 @@ func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (obj, error) {
 	if opts.ToolChoice != "" {
 		body["tool_choice"] = opts.ToolChoice
 	}
+	for k, v := range ai.ResolveSamplingParams(m, ai.ThinkingLevel(opts.ReasoningEffort), o.SamplingParams) {
+		body[k] = v
+	}
 	return body, nil
 }
 

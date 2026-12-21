@@ -71,6 +71,7 @@ func API(encode Encode, simple func(ai.Model, ai.SimpleStreamOptions) any) ai.Pr
 			})
 		}
 		base := opts.StreamOptions
+		base.SamplingParams = ai.ResolveSamplingParams(m, ThinkingLevel(opts), opts.SamplingParams)
 		base.ProtocolOptions = simple(m, opts)
 		return raw(ctx, m, in, base)
 	}
@@ -277,13 +278,18 @@ func (o *Output) Failure(data []byte) error {
 	return fmt.Errorf("ai: %s stream failed", o.Model.API)
 }
 
-// Reasoning translates portable effort and lets a model override the level.
-func Reasoning(m ai.Model, opts ai.SimpleStreamOptions) (string, int) {
+// ThinkingLevel returns the requested portable level before provider mapping.
+func ThinkingLevel(opts ai.SimpleStreamOptions) ai.ThinkingLevel {
 	level := opts.Reasoning
 	if level == "" && opts.Thinking != nil && *opts.Thinking {
 		level = ai.ThinkingHigh
 	}
-	level = ai.ClampThinkingLevel(m, level)
+	return level
+}
+
+// Reasoning translates portable effort and lets a model override the level.
+func Reasoning(m ai.Model, opts ai.SimpleStreamOptions) (string, int) {
+	level := ai.ClampThinkingLevel(m, ThinkingLevel(opts))
 	if level == ai.ThinkingOff {
 		return "", 0
 	}

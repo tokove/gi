@@ -90,8 +90,15 @@ func proxyRequest(model ai.Model, input ai.Context, opts ProxyStreamOptions) ([]
 		messages = append(messages, m)
 	}
 	options := map[string]any{}
-	if opts.SamplingParams != nil {
-		options["samplingParams"] = opts.SamplingParams
+	if opts.SamplingParams != nil || opts.StreamOptions.SamplingParams != nil {
+		params := make(ai.SamplingParams)
+		for k, v := range opts.StreamOptions.SamplingParams {
+			params[k] = v
+		}
+		for k, v := range opts.SamplingParams {
+			params[k] = v
+		}
+		options["samplingParams"] = params
 	}
 	if opts.Metadata != nil {
 		options["metadata"] = opts.Metadata

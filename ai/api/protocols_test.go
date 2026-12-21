@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,8 +15,80 @@ import (
 	"github.com/tokove/gi/ai"
 	"github.com/tokove/gi/ai/api/anthropicmessages"
 	"github.com/tokove/gi/ai/api/googlegenerative"
+	"github.com/tokove/gi/ai/api/openaicompletions"
 	"github.com/tokove/gi/ai/api/openairesponses"
 )
+
+func TestRequestHooksAndSampling(t *testing.T) {
+	for name, bind := range map[string]func(string) ai.ProviderStreams{"chat": openaicompletions.API, "responses": openairesponses.API} {
+		t.Run(name, func(t *testing.T) {
+			attempts := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if json.NewDecoder(r.Body).Decode(&body) != nil || body["replacement"] != true || body["provider"] != 1.0 {
+					t.Error(body)
+				}
+				attempts++
+				w.Header().Set("Retry-After", "0")
+				if attempts == 1 {
+					w.WriteHeader(429)
+					return
+				}
+				w.WriteHeader(400)
+			}))
+			defer server.Close()
+			model := ai.Model{ID: "id", API: name, Reasoning: true, SamplingParams: ai.SamplingParams{"top_p": 0.5, "top_k": 1},
+				SamplingParamsByThinkingLevel: map[ai.ThinkingLevel]ai.SamplingParams{ai.ThinkingHigh: {"top_k": 3, "top_p": 0.7}}}
+			reg := ai.NewModels()
+			p := ai.Provider{ID: "p", API: bind(server.URL), Models: []ai.Model{model}, Defaults: ai.StreamOptions{SamplingParams: ai.SamplingParams{"provider": 1}}}
+			if err := reg.SetProvider(p); err != nil {
+				t.Fatal(err)
+			}
+			model.SamplingParamsByThinkingLevel[ai.ThinkingHigh]["top_k"] = 9
+			model, err := reg.GetModel("p", "id")
+			if err != nil {
+				t.Fatal(err)
+			}
+			payloads := 0
+			var statuses []int
+			opts := ai.SimpleStreamOptions{Reasoning: ai.ThinkingMax}
+			opts.MaxRetries = 1
+			opts.SamplingParams = ai.SamplingParams{"top_p": 0.9}
+			opts.OnPayload = func(_ context.Context, body map[string]any, m ai.Model) (map[string]any, error) {
+				payloads++
+				if m.ID != "id" || fmt.Sprint(body["top_k"]) != "3" || fmt.Sprint(body["top_p"]) != "0.9" {
+					t.Fatal(body)
+				}
+				return map[string]any{"replacement": true, "provider": body["provider"]}, nil
+			}
+			opts.OnResponse = func(_ context.Context, meta ai.ProviderResponse, _ ai.Model) error {
+				statuses = append(statuses, meta.Status)
+				meta.Headers.Set("Retry-After", "999")
+				return nil
+			}
+			_, err = reg.CompleteSimple(context.Background(), model, ai.Context{Messages: []ai.Message{ai.User("test")}}, opts)
+			if err == nil || payloads != 1 || !slices.Equal(statuses, []int{429, 400}) {
+				t.Fatal(err, payloads, statuses)
+			}
+		})
+	}
+}
+
+func TestHookErrors(t *testing.T) {
+	stop := errors.New("stop")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer server.Close()
+	api := openairesponses.API(server.URL)
+	for _, opts := range []ai.StreamOptions{
+		{OnPayload: func(context.Context, map[string]any, ai.Model) (map[string]any, error) { return nil, stop }},
+		{OnResponse: func(context.Context, ai.ProviderResponse, ai.Model) error { return stop }},
+	} {
+		_, err := api.Stream(context.Background(), ai.Model{}, ai.Context{}, opts).Result()
+		if !errors.Is(err, stop) {
+			t.Fatal(err)
+		}
+	}
+}
 
 func TestProtocolStreams(t *testing.T) {
 	cases := []struct {

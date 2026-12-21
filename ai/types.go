@@ -27,9 +27,13 @@ type Model struct {
 	Cost                           ModelCost
 	CostTiers                      []CostTier
 	// ThinkingLevelMap translates normalized levels to protocol effort names.
-	ThinkingLevelMap         map[ThinkingLevel]string
-	Headers                  http.Header
-	ContextWindow, MaxTokens int
+	ThinkingLevelMap map[ThinkingLevel]string
+	// Sampling defaults are merged per key for supported protocols. Nested
+	// values must be immutable and safe to share between calls.
+	SamplingParams                SamplingParams
+	SamplingParamsByThinkingLevel map[ThinkingLevel]SamplingParams
+	Headers                       http.Header
+	ContextWindow, MaxTokens      int
 }
 
 // Context is the input to one model call. Treat its messages, tools and
@@ -179,9 +183,25 @@ const (
 	Aborted StopReason = "aborted"
 )
 
+// SamplingParams holds provider-specific, JSON-compatible sampling options.
+type SamplingParams = map[string]any
+
+// ProviderResponse is a snapshot of HTTP metadata. Treat headers as private.
+type ProviderResponse struct {
+	Status  int
+	Headers http.Header
+}
+
 // StreamOptions overrides provider defaults for one call. A nil Temperature
 // leaves sampling to the service. Do not log options containing credentials.
 type StreamOptions struct {
+	// OnPayload runs once before HTTP retries. Mutate the detached JSON object
+	// in place or return a replacement. JSON numbers use json.Number.
+	OnPayload func(context.Context, map[string]any, Model) (map[string]any, error)
+	// OnResponse runs before reading each HTTP response, including failures.
+	// Hook errors stop the request. Shared callbacks must be concurrency-safe.
+	OnResponse     func(context.Context, ProviderResponse, Model) error
+	SamplingParams SamplingParams
 	// MaxRetries opts into retries of transient HTTP status codes before
 	// streaming begins. Zero disables retries. MaxRetryDelay defaults to 60s.
 	MaxRetries     int

@@ -57,6 +57,11 @@ func cloneModel(m Model) Model {
 	m.Input = slices.Clone(m.Input)
 	m.CostTiers = slices.Clone(m.CostTiers)
 	m.ThinkingLevelMap = maps.Clone(m.ThinkingLevelMap)
+	m.SamplingParams = maps.Clone(m.SamplingParams)
+	m.SamplingParamsByThinkingLevel = maps.Clone(m.SamplingParamsByThinkingLevel)
+	for level, params := range m.SamplingParamsByThinkingLevel {
+		m.SamplingParamsByThinkingLevel[level] = maps.Clone(params)
+	}
 	m.Headers = m.Headers.Clone()
 	return m
 }
@@ -118,6 +123,7 @@ func validateCatalog(p Provider) error {
 
 func cloneProvider(p Provider) Provider {
 	p.Defaults.Headers = p.Defaults.Headers.Clone()
+	p.Defaults.SamplingParams = maps.Clone(p.Defaults.SamplingParams)
 	p.Models = slices.Clone(p.Models)
 	for i, m := range p.Models {
 		m.Provider = p.ID
@@ -234,6 +240,17 @@ func (ms *Models) options(ctx context.Context, p Provider, model Model, opts Str
 	}
 	opts.APIKey = resolved.APIKey
 	opts.Headers = resolved.Headers
+	if opts.OnPayload == nil {
+		opts.OnPayload = p.Defaults.OnPayload
+	}
+	if opts.OnResponse == nil {
+		opts.OnResponse = p.Defaults.OnResponse
+	}
+	if p.Defaults.SamplingParams != nil {
+		params := maps.Clone(p.Defaults.SamplingParams)
+		maps.Copy(params, opts.SamplingParams)
+		opts.SamplingParams = params
+	}
 	if opts.Temperature == nil && p.Defaults.Temperature != nil {
 		temp := *p.Defaults.Temperature
 		opts.Temperature = &temp
@@ -330,6 +347,19 @@ func (ms *Models) dispatch(ctx context.Context, model Model, opts StreamOptions,
 // CompleteSimple consumes StreamSimple with provider-neutral options.
 func (ms *Models) CompleteSimple(ctx context.Context, model Model, input Context, opts SimpleStreamOptions) (AssistantMessage, error) {
 	return ms.StreamSimple(ctx, model, input, opts).Result()
+}
+
+// ResolveSamplingParams merges model, clamped thinking level and request
+// settings in increasing precedence. The result shares nested values.
+func ResolveSamplingParams(m Model, level ThinkingLevel, request SamplingParams) SamplingParams {
+	if len(m.SamplingParams)+len(m.SamplingParamsByThinkingLevel)+len(request) == 0 {
+		return nil
+	}
+	out := make(SamplingParams)
+	maps.Copy(out, m.SamplingParams)
+	maps.Copy(out, m.SamplingParamsByThinkingLevel[ClampThinkingLevel(m, level)])
+	maps.Copy(out, request)
+	return out
 }
 
 // GetSupportedThinkingLevels returns levels in increasing effort order.
