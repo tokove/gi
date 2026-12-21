@@ -90,14 +90,13 @@ func Compact(ctx context.Context, p Preparation, model ai.Model, stream ai.Strea
 		return Result{}, err
 	}
 	var r Result
-	opts.MaxTokens = model.MaxTokens
 	history, prefix := serializeConversation(p.Messages), serializeConversation(p.TurnPrefix)
 	if history == "" && prefix == "" {
 		return Result{}, nil
 	}
 	if history != "" {
 		var err error
-		r, err = summarizeHistory(ctx, history, p, model, stream, opts)
+		r, err = summarize(ctx, history, p.PreviousSummary, checkpoint, p.CustomInstructions, model, stream, opts)
 		if err != nil {
 			return Result{}, err
 		}
@@ -117,55 +116,6 @@ func Compact(ctx context.Context, p Preparation, model ai.Model, stream ai.Strea
 	}
 	r.addFiles(p.PreviousDetails, p.Messages, p.TurnPrefix)
 	return r, nil
-}
-
-// Update an oversized text transcript incrementally. Keep intermediate
-// summaries local until every part succeeds.
-func summarizeHistory(ctx context.Context, history string, p Preparation, model ai.Model, stream ai.StreamFunc, opts ai.SimpleStreamOptions) (Result, error) {
-	previous := p.PreviousSummary
-	window := model.ContextWindow
-	single := func() (Result, error) {
-		return summarize(ctx, history, previous, checkpoint, p.CustomInstructions, model, stream, opts)
-	}
-	if window <= 0 {
-		return single()
-	}
-	// A filtered checkpoint is a user message too. Split the converted
-	// text as a whole, without cutting through tool calls or results.
-	for _, msg := range p.Messages {
-		if msg.Role() != "user" && msg.Role() != "system" {
-			return single()
-		}
-	}
-	// Leave space for both the incoming and outgoing checkpoints.
-	if opts.MaxTokens <= 0 || opts.MaxTokens > window/4 {
-		opts.MaxTokens = window / 4
-	}
-	available := func() int {
-		base := summaryPrompt("", previous, checkpoint, p.CustomInstructions)
-		return window - opts.MaxTokens - EstimateTokens(ai.User(summarySystem)) - EstimateTokens(ai.User(base))
-	}
-	if EstimateTokens(ai.User(history)) <= available() {
-		return single()
-	}
-	var result Result
-	remaining := []rune(history)
-	for len(remaining) > 0 {
-		budget := available()
-		if budget <= 0 || budget < window/4 {
-			return Result{}, ai.ErrContextOverflow
-		}
-		n := min(len(remaining), budget*4)
-		part, err := summarize(ctx, string(remaining[:n]), previous, checkpoint, p.CustomInstructions, model, stream, opts)
-		if err != nil {
-			return Result{}, err
-		}
-		remaining = remaining[n:]
-		previous = part.Summary
-		result.Summary = previous
-		result.Usage = combineUsage(result.Usage, part.Usage)
-	}
-	return result, nil
 }
 
 func summaryPrompt(history, previous, instruction, focus string) string {
@@ -189,17 +139,9 @@ func summarize(ctx context.Context, history, previous, instruction, focus string
 	}
 	prompt := summaryPrompt(history, previous, instruction, focus)
 	input := ai.Context{SystemPrompt: summarySystem, Messages: []ai.Message{ai.User(prompt)}}
-	// Account for the final prompt, including any checkpoint and custom
-	// instructions. This also covers split turns and branch summaries.
-	if model.ContextWindow > 0 {
-		remaining := model.ContextWindow - EstimateTokens(ai.User(summarySystem)) - EstimateContextTokens(input.Messages)
-		if remaining <= 0 {
-			return Result{}, ai.ErrContextOverflow
-		}
-		if opts.MaxTokens <= 0 || opts.MaxTokens > remaining {
-			opts.MaxTokens = remaining
-		}
-	}
+	// ReserveTokens controls when to compact. The summary uses the model's
+	// output limit independently of the originating request.
+	opts.MaxTokens = model.MaxTokens
 	opts.ToolChoice = ai.ToolChoiceNone
 	opts.CacheRetention = ai.CacheNone
 	opts.ProtocolOptions = nil

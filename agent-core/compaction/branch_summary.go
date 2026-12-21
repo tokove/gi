@@ -33,7 +33,6 @@ func GenerateBranchSummary(ctx context.Context, messages []ai.Message, previous 
 	if options.ReplaceInstructions && focus != "" {
 		prompt, focus = focus, ""
 	}
-	opts.MaxTokens = model.MaxTokens
 	result, err := summarize(ctx, history, "", prompt, focus, model, stream, opts)
 	if err != nil {
 		return Result{}, err

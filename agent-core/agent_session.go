@@ -14,7 +14,7 @@ import (
 // AgentSessionConfig binds an idle agent to an optional existing history.
 // Nil Compaction uses Pi's defaults. Pass disabled settings to opt out of
 // automatic summaries. Nil Summarize uses the active model, which can incur
-// extra model charges, especially for split turns or oversized text.
+// extra model charges, especially for split turns.
 type AgentSessionConfig struct {
 	Agent          *Agent
 	SessionManager *SessionManager

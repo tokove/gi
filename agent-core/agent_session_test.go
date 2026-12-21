@@ -593,7 +593,7 @@ func TestSummaryContextTransforms(t *testing.T) {
 	}
 }
 
-func TestFilteredCheckpointStillSplitsLongInput(t *testing.T) {
+func TestFilteredCheckpointUsesOneSummaryRequest(t *testing.T) {
 	var m agent.SessionManager
 	appendMessage(t, &m, ai.User("old"))
 	long := strings.Repeat("long text ", 1000)
@@ -612,11 +612,8 @@ func TestFilteredCheckpointStillSplitsLongInput(t *testing.T) {
 		},
 		Stream: func(_ context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 			calls++
-			if compaction.EstimateTokens(ai.User(in.SystemPrompt))+compaction.EstimateContextTokens(in.Messages)+opts.MaxTokens > model.ContextWindow {
-				t.Fatal("oversized summary request")
-			}
 			prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
-			if strings.Contains(prompt, "private") || calls > 1 && !strings.Contains(prompt, "<previous-summary>\nprogress") {
+			if strings.Contains(prompt, "private") {
 				t.Fatal("wrong checkpoint")
 			}
 			part, _, _ := strings.Cut(strings.TrimPrefix(prompt, "<conversation>\n"), "\n</conversation>")
@@ -636,7 +633,7 @@ func TestFilteredCheckpointStillSplitsLongInput(t *testing.T) {
 		t.Fatal(changed, err)
 	}
 	e, _ := m.Entry(m.LeafID())
-	if calls < 2 || e.FirstKeptEntryID != last || seen.String() != "[User]: filtered checkpoint\n\n[User]: "+long {
+	if calls != 1 || e.FirstKeptEntryID != last || seen.String() != "[User]: filtered checkpoint\n\n[User]: "+long {
 		t.Fatal("incomplete or repeated history", calls, seen.Len())
 	}
 }

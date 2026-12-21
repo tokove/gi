@@ -131,40 +131,22 @@ func TestOverflowRecovery(t *testing.T) {
 	}
 }
 
-func TestOverflowSummaryFitsModelWindow(t *testing.T) {
-	const window = 1024
+func TestOverflowSummaryRejectionStopsRecovery(t *testing.T) {
 	text := strings.Repeat("oversized text ", 750) + "the end"
-	var seen strings.Builder
 	summaries, calls := 0, 0
 	cfg := agent.LoopConfig{
-		Model: ai.Model{ID: "test", ContextWindow: window, MaxTokens: 128},
-		Stream: func(_ context.Context, _ ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-			if opts.ToolChoice != ai.ToolChoiceNone {
+		Model: ai.Model{ID: "test", ContextWindow: 1024, MaxTokens: 900},
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			if opts.ToolChoice == ai.ToolChoiceNone {
+				summaries++
+				prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
+				if !strings.Contains(prompt, text) || opts.MaxTokens != model.MaxTokens {
+					t.Fatal("summary must use the full input and model output limit")
+				}
+			} else {
 				calls++
-				if calls == 1 {
-					return failStream(ai.ErrContextOverflow)
-				}
-				if calls != 2 || len(in.Messages) != 1 || !strings.Contains(in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text, "done") {
-					t.Fatal("expected one retry with the final checkpoint")
-				}
-				return reply(ai.Stop)
 			}
-			size := compaction.EstimateTokens(ai.User(in.SystemPrompt)) + compaction.EstimateContextTokens(in.Messages) + opts.MaxTokens
-			if size > window {
-				return failStream(ai.ErrContextOverflow)
-			}
-			prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
-			if summaries > 0 && !strings.Contains(prompt, "<previous-summary>") {
-				t.Fatal("missing previous checkpoint")
-			}
-			summaries++
-			part, _, _ := strings.Cut(strings.TrimPrefix(prompt, "<conversation>\n"), "\n</conversation>")
-			seen.WriteString(strings.TrimPrefix(part, "[User]: "))
-			return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-				yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
-					StopReason: ai.Stop, Content: []ai.Content{ai.TextContent{Text: "done"}}, Usage: ai.Usage{TotalTokens: 50},
-				}})
-			})
+			return failStream(ai.ErrContextOverflow)
 		},
 	}
 	a := agent.New(agent.Options{LoopConfig: cfg})
@@ -173,12 +155,16 @@ func TestOverflowSummaryFitsModelWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err := s.Prompt(context.Background(), text); err != nil {
+	if err := s.Prompt(context.Background(), text); !errors.Is(err, ai.ErrContextOverflow) {
 		t.Fatal(err)
 	}
-	entries := s.SessionManager().GetBranch("")
-	if calls != 2 || summaries < 2 || seen.String() != text || entries[len(entries)-2].Usage.TotalTokens != 50*summaries {
-		t.Fatal(calls, summaries, seen.Len())
+	if calls != 1 || summaries != 1 {
+		t.Fatal(calls, summaries)
+	}
+	for _, e := range s.SessionManager().Entries() {
+		if e.Type == agent.SessionCompaction {
+			t.Fatal("rejected summary committed")
+		}
 	}
 }
 

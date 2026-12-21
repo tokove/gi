@@ -2,7 +2,6 @@ package compaction_test
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -25,14 +24,13 @@ func TestThreshold(t *testing.T) {
 	}
 }
 
-func TestSummaryOutputBudget(t *testing.T) {
+func TestSummaryUsesModelOutputLimit(t *testing.T) {
 	model := ai.Model{ContextWindow: 1024, MaxTokens: 900}
 	calls := 0
 	stream := func(_ context.Context, got ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 		calls++
-		size := compaction.EstimateTokens(ai.User(in.SystemPrompt)) + compaction.EstimateContextTokens(in.Messages)
-		if got.MaxTokens != model.MaxTokens || opts.MaxTokens <= 0 || size+opts.MaxTokens > model.ContextWindow {
-			t.Errorf("input %d plus output %d, model limit %d", size, opts.MaxTokens, got.MaxTokens)
+		if got.MaxTokens != model.MaxTokens || opts.MaxTokens != model.MaxTokens {
+			t.Errorf("summary output limit %d, want %d", opts.MaxTokens, model.MaxTokens)
 		}
 		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
 			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
@@ -50,44 +48,6 @@ func TestSummaryOutputBudget(t *testing.T) {
 	}
 	if calls != 3 {
 		t.Fatal(calls)
-	}
-}
-
-func TestSummaryRejectsPromptWithoutOutputSpace(t *testing.T) {
-	model := ai.Model{ContextWindow: 20}
-	stream := func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-		t.Fatal("sent a summary request larger than the window")
-		return nil
-	}
-	msgs := []ai.Message{ai.User("last request")}
-	_, err := compaction.GenerateBranchSummary(context.Background(), msgs, compaction.Details{}, model, stream, ai.SimpleStreamOptions{}, compaction.BranchSummaryOptions{})
-	if !errors.Is(err, ai.ErrContextOverflow) {
-		t.Fatal(err)
-	}
-}
-
-func TestOversizedCheckpointFailureIsAtomic(t *testing.T) {
-	calls := 0
-	stream := func(_ context.Context, _ ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-		calls++
-		if opts.MaxTokens > 256 || len(in.Tools) != 0 {
-			t.Fatal("unexpected summary options")
-		}
-		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-			stop := ai.Stop
-			if calls > 1 {
-				stop = ai.Length
-			}
-			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
-				StopReason: stop, Content: []ai.Content{ai.TextContent{Text: "partial"}},
-			}})
-		})
-	}
-	input := []ai.Message{ai.User(strings.Repeat("large input ", 1000))}
-	p := compaction.PrepareCompaction(input, len(input))
-	result, err := compaction.Compact(context.Background(), p, ai.Model{ContextWindow: 1024}, stream, ai.SimpleStreamOptions{})
-	if err == nil || result.Summary != "" || calls != 2 {
-		t.Fatal(err, result, calls)
 	}
 }
 
