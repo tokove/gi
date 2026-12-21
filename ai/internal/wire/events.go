@@ -29,7 +29,9 @@ type Output struct {
 }
 
 type Decode func(*Output, []byte) error
-type Encode func(ai.Model, ai.Context, ai.StreamOptions) (string, http.Header, any, Decode, error)
+
+// Encode may record request-specific metadata on the reply before EventStart.
+type Encode func(*Output, ai.Context, ai.StreamOptions) (string, http.Header, any, Decode, error)
 
 func API(encode Encode, simple func(ai.Model, ai.Context, ai.SimpleStreamOptions) ai.StreamOptions) ai.ProviderStreams {
 	raw := func(ctx context.Context, m ai.Model, in ai.Context, opts ai.StreamOptions) ai.AssistantMessageEventStream {
@@ -77,7 +79,7 @@ func API(encode Encode, simple func(ai.Model, ai.Context, ai.SimpleStreamOptions
 }
 
 func (o *Output) run(ctx context.Context, in ai.Context, opts ai.StreamOptions, encode Encode) error {
-	endpoint, h, params, decode, err := encode(o.Model, in, opts)
+	endpoint, h, params, decode, err := encode(o, in, opts)
 	if err != nil {
 		return err
 	}

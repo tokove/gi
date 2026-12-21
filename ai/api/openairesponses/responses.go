@@ -20,26 +20,47 @@ type obj = map[string]any
 
 // API binds a trusted root including the version path.
 func API(root string) ai.ProviderStreams {
-	return wire.API(func(m ai.Model, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
-		body, err := encode(m, in, o)
+	root = strings.TrimRight(root, "/")
+	return wire.API(func(out *wire.Output, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
+		chatGPT := out.Model.Provider == "openai" && root == "https://api.openai.com/v1" &&
+			o.APIKey != "" && !strings.HasPrefix(o.APIKey, "sk-")
+		body, err := encode(out, in, o, chatGPT)
 		d := &decoder{}
-		return strings.TrimRight(root, "/") + "/responses", wire.Bearer(o.APIKey), body, d.accept, err
+		return root + "/responses", wire.Bearer(o.APIKey), body, d.accept, err
 	}, func(m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.StreamOptions {
 		base := wire.BaseOptions(m, in, o)
-		e, _ := wire.Reasoning(m, o)
-		if e == "" {
-			e = m.ThinkingLevelMap[ai.ThinkingOff]
+		level := ai.ClampThinkingLevel(m, wire.ThinkingLevel(o))
+		if level == ai.ThinkingOff {
+			level = ""
 		}
-		base.ProtocolOptions = Options{ReasoningEffort: e, ToolChoice: o.ToolChoice}
+		base.ProtocolOptions = Options{ReasoningEffort: string(level), ToolChoice: o.ToolChoice}
 		return base
 	})
 }
 
-func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (obj, error) {
+func effortUpdate(level string) obj {
+	return obj{"type": "configuration_update", "reasoning": obj{"effort": level}}
+}
+
+func encode(out *wire.Output, in ai.Context, o ai.StreamOptions, chatGPT bool) (obj, error) {
+	m := out.Model
 	in = ai.ResolveTranscript(in, m.SupportsMidConvoSystemMessages)
 	opts, ok := o.ProtocolOptions.(Options)
 	if !ok && o.ProtocolOptions != nil {
 		return nil, errors.New("responses: expected openairesponses.Options")
+	}
+	effort := opts.ReasoningEffort
+	if effort == "" {
+		effort = m.ThinkingLevelMap[ai.ThinkingOff]
+	} else {
+		if mapped := m.ThinkingLevelMap[ai.ThinkingLevel(effort)]; mapped != "" {
+			effort = mapped
+		}
+		if m.SupportsMidConvoEffort && !chatGPT {
+			out.Msg.ProviderThinkingLevel = effort
+			// Keep the cached request prefix stable across effort changes.
+			effort = "medium"
+		}
 	}
 	items := []obj{}
 	for _, msg := range ai.TransformMessages(in.Messages, m, wire.ToolID) {
@@ -49,11 +70,12 @@ func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (obj, error) {
 		case ai.UserMessage:
 			items = append(items, obj{"role": "user", "content": parts(x.Content)})
 		case ai.AssistantMessage:
+			var output []obj
 			for _, b := range x.Content {
 				switch v := b.(type) {
 				case ai.ThinkingContent:
 					if v.ThinkingSignature != "" {
-						items = append(items, obj{"type": "reasoning", "encrypted_content": v.ThinkingSignature, "summary": []obj{}})
+						output = append(output, obj{"type": "reasoning", "encrypted_content": v.ThinkingSignature, "summary": []obj{}})
 					}
 				case ai.TextContent:
 					part := obj{
@@ -65,40 +87,48 @@ func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (obj, error) {
 					if v.TextSignature != "" {
 						part["id"] = v.TextSignature
 					}
-					items = append(items, part)
+					output = append(output, part)
 				case ai.ToolCall:
 					call := obj{"type": "function_call", "call_id": v.ID, "name": v.Name, "arguments": string(v.Arguments)}
 					if v.Namespace != "" && x.Model == m.ID && x.Provider == m.Provider && x.API == m.API {
 						call["namespace"] = v.Namespace
 					}
-					items = append(items, call)
+					output = append(output, call)
 				}
 			}
+			if len(output) > 0 && out.Msg.ProviderThinkingLevel != "" && x.ProviderThinkingLevel != "" &&
+				x.Model == m.ID && x.Provider == m.Provider && x.API == m.API {
+				items = append(items, effortUpdate(x.ProviderThinkingLevel))
+			}
+			items = append(items, output...)
 		case ai.ToolResultMessage:
 			items = append(items, obj{"type": "function_call_output", "call_id": x.ToolCallID, "output": parts(x.Content)})
 		default:
 			return nil, errors.New("responses: unsupported message")
 		}
 	}
+	if level := out.Msg.ProviderThinkingLevel; level != "" {
+		items = append(items, effortUpdate(level))
+	}
 	body := obj{"model": m.ID, "input": items, "stream": true, "store": false}
 	if in.SystemPrompt != "" {
 		body["instructions"] = in.SystemPrompt
 	}
-	if o.Temperature != nil {
+	if o.Temperature != nil && !chatGPT {
 		body["temperature"] = *o.Temperature
 	}
-	if o.MaxTokens > 0 {
-		body["max_output_tokens"] = o.MaxTokens
+	if o.MaxTokens > 0 && !chatGPT {
+		body["max_output_tokens"] = max(16, o.MaxTokens)
 	}
-	if opts.ReasoningEffort != "" {
-		body["reasoning"] = obj{"effort": opts.ReasoningEffort}
+	if effort != "" {
+		body["reasoning"] = obj{"effort": effort}
 	}
 	if m.Reasoning {
 		body["include"] = []string{"reasoning.encrypted_content"}
 	}
 	if o.SessionID != "" && o.CacheRetention != ai.CacheNone {
 		body["prompt_cache_key"] = wire.ToolID(o.SessionID)
-		if o.CacheRetention == ai.CacheLong && !m.DisableLongCacheRetention {
+		if o.CacheRetention == ai.CacheLong && !m.DisableLongCacheRetention && !chatGPT {
 			body["prompt_cache_retention"] = "24h"
 		}
 	}

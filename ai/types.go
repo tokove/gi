@@ -23,6 +23,7 @@ type Model struct {
 	DisableReasoningEffort         bool
 	DisableLongCacheRetention      bool
 	SupportsMidConvoSystemMessages bool
+	SupportsMidConvoEffort         bool
 	Input                          []string
 	Cost                           ModelCost
 	CostTiers                      []CostTier
@@ -102,7 +103,9 @@ type AssistantMessage struct {
 	Content                   []Content
 	API, Provider, Model      string
 	ResponseID, ResponseModel string
-	ProviderThinkingLevel     string
+	// ProviderThinkingLevel preserves the native effort for replay on models
+	// that support per-message effort changes.
+	ProviderThinkingLevel string
 	// ThinkingLevel is the normalized effort requested by the agent loop.
 	ThinkingLevel ThinkingLevel
 	Usage         Usage

@@ -12,6 +12,9 @@ import (
 )
 
 type Options struct {
+	// ThinkingEnabled overrides the default when set. False suppresses
+	// per-message effort updates on models that allow disabling thinking.
+	ThinkingEnabled      *bool
 	ThinkingBudgetTokens int
 	Effort               string
 	ToolChoice           ai.ToolChoice
@@ -22,19 +25,26 @@ type object = map[string]any
 // API binds a trusted service root. Use a root without /v1.
 func API(baseURL string) ai.ProviderStreams {
 	endpoint := strings.TrimRight(baseURL, "/") + "/v1/messages"
-	return wire.API(func(m ai.Model, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
+	return wire.API(func(out *wire.Output, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
 		h := http.Header{"Anthropic-Version": {"2023-06-01"}}
+		if out.Model.SupportsMidConvoEffort {
+			h.Set("Anthropic-Beta", "mid-conversation-output-config-2026-07-01,thinking-binding-controls-2026-08-01")
+		}
 		if o.APIKey != "" && o.Headers.Get("Authorization") == "" {
 			h.Set("X-Api-Key", o.APIKey)
 		}
-		body, err := encode(m, in, o)
+		body, err := encode(out, in, o)
 		var d decoder
 		return endpoint, h, body, d.accept, err
 	}, func(m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.StreamOptions {
 		e, b := wire.Reasoning(m, o)
+		adaptive := m.AdaptiveThinking || m.SupportsMidConvoEffort
+		if adaptive && e == "minimal" {
+			e = "low"
+		}
 		// A caller's output target excludes budget-based thinking. Add the
 		// budget before fitting the combined request to both limits.
-		if !m.AdaptiveThinking && b > 0 && o.MaxTokens > 0 && m.MaxTokens > 0 {
+		if !adaptive && b > 0 && o.MaxTokens > 0 && m.MaxTokens > 0 {
 			o.MaxTokens = min(o.MaxTokens, m.MaxTokens)
 			o.MaxTokens += min(b, m.MaxTokens-o.MaxTokens)
 		}
@@ -42,19 +52,37 @@ func API(baseURL string) ai.ProviderStreams {
 			o.MaxTokens = 4096
 		}
 		base := wire.BaseOptions(m, in, o)
-		if !m.AdaptiveThinking && b > 0 {
+		if !adaptive && b > 0 {
 			b = min(b, base.MaxTokens-1024)
 			// An enabled budget must itself be at least 1024 tokens.
 			if b < 1024 {
 				b = 0
 			}
 		}
-		base.ProtocolOptions = Options{ThinkingBudgetTokens: b, Effort: e, ToolChoice: o.ToolChoice}
+		native := Options{ThinkingBudgetTokens: b, Effort: e, ToolChoice: o.ToolChoice}
+		if m.SupportsMidConvoEffort {
+			enabled := e != ""
+			native.ThinkingEnabled = &enabled
+		}
+		base.ProtocolOptions = native
 		return base
 	})
 }
 
-func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (object, error) {
+func validEffort(e string) bool {
+	switch e {
+	case "low", "medium", "high", "xhigh", "max":
+		return true
+	}
+	return false
+}
+
+func effortMessage(e string) object {
+	return object{"role": "system", "content": []object{}, "output_config": object{"effort": e}}
+}
+
+func encode(out *wire.Output, in ai.Context, o ai.StreamOptions) (object, error) {
+	m := out.Model
 	opts, ok := o.ProtocolOptions.(Options)
 	if !ok && o.ProtocolOptions != nil {
 		return nil, errors.New("anthropic: expected anthropicmessages.Options")
@@ -67,17 +95,37 @@ func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (object, error) {
 		}
 	}
 	body := object{"model": m.ID, "stream": true, "max_tokens": maxTokens}
-	if m.AdaptiveThinking && opts.Effort != "" {
+	off, mapped := m.ThinkingLevelMap[ai.ThinkingOff]
+	enabled := opts.ThinkingEnabled != nil && *opts.ThinkingEnabled
+	switch {
+	case m.Reasoning && opts.ThinkingEnabled != nil && !enabled && (!mapped || off != ""):
+		body["thinking"] = object{"type": "disabled"}
+	case m.SupportsMidConvoEffort:
+		level := opts.Effort
+		if level == "" {
+			level = "high"
+		}
+		if !validEffort(level) {
+			return nil, errors.New("anthropic: invalid effort")
+		}
+		out.Msg.ProviderThinkingLevel = level
+		body["thinking"] = object{
+			"type": "adaptive", "display": "summarized",
+			"block_binding": object{"prefix_mismatch_behavior": "drop_block"},
+		}
+		// A fixed low baseline keeps the cached prefix valid under effort caps.
+		body["output_config"] = object{"effort": "low"}
+	case m.AdaptiveThinking && (opts.Effort != "" || enabled):
 		body["thinking"] = object{"type": "adaptive"}
 		if opts.Effort != "" {
 			body["output_config"] = object{"effort": opts.Effort}
 		}
-	} else if opts.ThinkingBudgetTokens > 0 {
+	case opts.ThinkingBudgetTokens > 0 || enabled:
 		if maxTokens <= 1024 {
 			return nil, errors.New("anthropic: thinking requires max_tokens above 1024")
 		}
 		body["thinking"] = object{"type": "enabled", "budget_tokens": min(maxTokens-1, max(1024, opts.ThinkingBudgetTokens))}
-	} else if o.Temperature != nil && !m.DisableTemperature {
+	case o.Temperature != nil && !m.DisableTemperature:
 		body["temperature"] = *o.Temperature
 	}
 	in = ai.ResolveTranscript(in, m.SupportsMidConvoSystemMessages)
@@ -111,7 +159,12 @@ func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (object, error) {
 		case ai.UserMessage:
 			add("user", content(v.Content))
 		case ai.AssistantMessage:
-			add("assistant", content(v.Content))
+			blocks := content(v.Content)
+			if len(blocks) > 0 && out.Msg.ProviderThinkingLevel != "" && v.API == "anthropic-messages" &&
+				v.Provider == m.Provider && validEffort(v.ProviderThinkingLevel) {
+				messages = append(messages, effortMessage(v.ProviderThinkingLevel))
+			}
+			add("assistant", blocks)
 		case ai.ToolResultMessage:
 			add("user", []object{{
 				"type":        "tool_result",
@@ -122,6 +175,9 @@ func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (object, error) {
 		default:
 			return nil, errors.New("anthropic: invalid message")
 		}
+	}
+	if level := out.Msg.ProviderThinkingLevel; level != "" {
+		messages = append(messages, effortMessage(level))
 	}
 	body["messages"] = messages
 	if len(system) > 0 {

@@ -35,6 +35,104 @@ func simplePayload(t *testing.T, api ai.ProviderStreams, m ai.Model, opts ai.Sim
 	return payload
 }
 
+func TestMidConversationEffort(t *testing.T) {
+	for _, tc := range []struct {
+		api, list, config, baseline string
+		bind                        func(string) ai.ProviderStreams
+	}{
+		{"openai-responses", "input", "reasoning", "medium", openairesponses.API},
+		{"anthropic-messages", "messages", "output_config", "low", anthropicmessages.API},
+	} {
+		t.Run(tc.api, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.api == "anthropic-messages" {
+					if !strings.Contains(r.Header.Get("Anthropic-Beta"), "mid-conversation-output-config") {
+						t.Error("missing effort beta")
+					}
+					fmt.Fprint(w, "data: "+`{"type":"message_delta","delta":{"stop_reason":"end_turn"}}`+"\n\ndata: "+`{"type":"message_stop"}`+"\n\n")
+				} else {
+					fmt.Fprint(w, "data: "+`{"type":"response.completed","response":{"status":"completed"}}`+"\n\n")
+				}
+			}))
+			defer server.Close()
+			m := ai.Model{ID: "model", Provider: "p", API: tc.api, Reasoning: true, SupportsMidConvoEffort: true,
+				ThinkingLevelMap: map[ai.ThinkingLevel]string{ai.ThinkingHigh: "xhigh", ai.ThinkingXHigh: "max"}}
+			past := ai.AssistantMessage{Provider: m.Provider, API: m.API, Model: m.ID, StopReason: ai.Stop,
+				ProviderThinkingLevel: "medium", Content: []ai.Content{ai.TextContent{Text: "past"}}}
+			other := past
+			other.Provider = "other"
+			in := ai.Context{Messages: []ai.Message{ai.User("first"), other, ai.User("second"), past, ai.User("now")}}
+			var body map[string]any
+			opts := ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh}
+			opts.OnPayload = func(_ context.Context, b map[string]any, _ ai.Model) (map[string]any, error) {
+				body = b
+				return b, nil
+			}
+			api := tc.bind(server.URL)
+			for _, level := range []ai.ThinkingLevel{ai.ThinkingHigh, ai.ThinkingOff} {
+				opts.Reasoning = level
+				stream := api.StreamSimple(context.Background(), m, in, opts)
+				want := "xhigh"
+				if level == ai.ThinkingOff {
+					want = ""
+				}
+				for ev := range stream {
+					if ev.Type == ai.EventStart && ev.Partial.ProviderThinkingLevel != want {
+						t.Fatal(ev.Partial)
+					}
+				}
+				msg, err := stream.Result()
+				if err != nil || msg.ProviderThinkingLevel != want {
+					t.Fatal(msg, err)
+				}
+				items := body[tc.list].([]any)
+				if want == "" {
+					if len(items) != 5 || body[tc.config] != nil {
+						t.Fatal(body)
+					}
+					continue
+				}
+				if len(items) != 7 || body[tc.config].(map[string]any)["effort"] != tc.baseline {
+					t.Fatal(body)
+				}
+				for i, expected := range map[int]string{3: "medium", 6: want} {
+					marker := items[i].(map[string]any)
+					if marker[tc.config].(map[string]any)["effort"] != expected {
+						t.Fatal(marker)
+					}
+					if tc.api == "anthropic-messages" {
+						if marker["role"] != "system" || len(marker["content"].([]any)) != 0 {
+							t.Fatal(marker)
+						}
+					} else if marker["type"] != "configuration_update" {
+						t.Fatal(marker)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestResponsesEffortCompatibility(t *testing.T) {
+	api := openairesponses.API("https://api.openai.com/v1")
+	m := ai.Model{ID: "model", Provider: "openai", Reasoning: true}
+	opts := ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh}
+	opts.MaxTokens = 1
+	opts.APIKey = "sk-test"
+	body := simplePayload(t, api, m, opts)
+	if fmt.Sprint(body["max_output_tokens"]) != "16" || len(body["input"].([]any)) != 1 ||
+		body["reasoning"].(map[string]any)["effort"] != "high" {
+		t.Fatal(body)
+	}
+	m.SupportsMidConvoEffort = true
+	opts.APIKey = "sign-in"
+	body = simplePayload(t, api, m, opts)
+	if body["max_output_tokens"] != nil || len(body["input"].([]any)) != 1 ||
+		body["reasoning"].(map[string]any)["effort"] != "high" {
+		t.Fatal(body)
+	}
+}
+
 func TestSimpleOutputLimit(t *testing.T) {
 	for _, tc := range []struct {
 		api   ai.ProviderStreams

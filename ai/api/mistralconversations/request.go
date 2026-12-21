@@ -24,9 +24,9 @@ type object = map[string]any
 // API binds a trusted service root without /v1.
 func API(root string) ai.ProviderStreams {
 	endpoint := strings.TrimRight(root, "/") + "/v1/chat/completions"
-	return wire.API(func(m ai.Model, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
+	return wire.API(func(out *wire.Output, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
 		headers := wire.Bearer(o.APIKey)
-		payload, err := encode(m, in, o)
+		payload, err := encode(out.Model, in, o)
 		if o.CacheRetention != ai.CacheNone && o.SessionID != "" {
 			headers.Set("X-Affinity", o.SessionID)
 		}

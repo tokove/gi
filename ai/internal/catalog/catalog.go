@@ -21,6 +21,7 @@ func Decode(data string) []ai.Model {
 		}
 		Compat struct {
 			ForceAdaptiveThinking      bool
+			SupportsMidConvoEffort     bool
 			SupportsTemperature        *bool
 			SupportsReasoningEffort    *bool
 			SupportsLongCacheRetention *bool
@@ -44,6 +45,7 @@ func Decode(data string) []ai.Model {
 			Cost:                      e.Cost.ModelCost,
 			CostTiers:                 e.Cost.Tiers,
 			AdaptiveThinking:          e.Compat.ForceAdaptiveThinking,
+			SupportsMidConvoEffort:    e.Compat.SupportsMidConvoEffort,
 			DisableTemperature:        e.Compat.SupportsTemperature != nil && !*e.Compat.SupportsTemperature,
 			DisableReasoningEffort:    e.Compat.SupportsReasoningEffort != nil && !*e.Compat.SupportsReasoningEffort,
 			DisableLongCacheRetention: e.Compat.SupportsLongCacheRetention != nil && !*e.Compat.SupportsLongCacheRetention,
