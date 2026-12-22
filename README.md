@@ -10,8 +10,8 @@ gi is a lightweight Go SDK for building agents that hold conversations, stream r
 
 | Use case | Module | Install in an existing Go project |
 | --- | --- | --- |
-| Build an agent with conversation history and tools | [agent-core](agent-core/) | `go get github.com/tokove/gi/agent-core@v0.1.0` |
-| Call models directly | [ai](ai/) | `go get github.com/tokove/gi/ai@v0.1.0` |
+| Build an agent with conversation history and tools | [agent-core](agent-core/) | `go get github.com/tokove/gi/agent-core` |
+| Call models directly | [ai](ai/) | `go get github.com/tokove/gi/ai` |
 
 ## Basic chat
 
@@ -20,7 +20,7 @@ Start a new project for this example. Installing `agent-core` also brings in `ai
 ```sh
 mkdir gi-demo && cd gi-demo
 go mod init example.com/gi-demo
-go get github.com/tokove/gi/agent-core@v0.1.0
+go get github.com/tokove/gi/agent-core
 ```
 
 Save this as `main.go`. The call to `a.Prompt` waits for the turn to finish. Read the conversation history from `a.State().Messages`.
@@ -95,10 +95,10 @@ fmt.Println()
 
 ## Tool calls
 
-Run the [inventory example](agent-core/examples/tools/main.go) without an API key or a local checkout.
+Run the [inventory example](agent-core/examples/tools/main.go) in a Go project that already depends on `agent-core`. No API key is required.
 
 ```sh
-go run github.com/tokove/gi/agent-core/examples/tools@v0.1.0
+go run github.com/tokove/gi/agent-core/examples/tools
 ```
 
 A simulated model requests the `stock` tool. gi validates the arguments, runs the tool and sends the result back to the model for its reply.

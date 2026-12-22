@@ -10,8 +10,8 @@ gi 是一个轻量的 Go 智能体 SDK，支持多轮对话、流式输出和工
 
 | 用途 | 模块 | 在已有 Go 项目中安装 |
 | --- | --- | --- |
-| 构建智能体，管理对话和工具 | [agent-core](agent-core/) | `go get github.com/tokove/gi/agent-core@v0.1.0` |
-| 只调用模型 | [ai](ai/) | `go get github.com/tokove/gi/ai@v0.1.0` |
+| 构建智能体，管理对话和工具 | [agent-core](agent-core/) | `go get github.com/tokove/gi/agent-core` |
+| 只调用模型 | [ai](ai/) | `go get github.com/tokove/gi/ai` |
 
 ## 普通对话
 
@@ -20,7 +20,7 @@ gi 是一个轻量的 Go 智能体 SDK，支持多轮对话、流式输出和工
 ```sh
 mkdir gi-demo && cd gi-demo
 go mod init example.com/gi-demo
-go get github.com/tokove/gi/agent-core@v0.1.0
+go get github.com/tokove/gi/agent-core
 ```
 
 将以下代码保存为 `main.go`。`a.Prompt` 等待本轮结束，`a.State().Messages` 保存对话历史。
@@ -95,10 +95,10 @@ fmt.Println()
 
 ## 工具调用
 
-无需密钥或克隆仓库，直接运行[库存查询示例](agent-core/examples/tools/main.go)。
+在已安装 `agent-core` 的 Go 项目中运行[库存查询示例](agent-core/examples/tools/main.go)，无需 API 密钥。
 
 ```sh
-go run github.com/tokove/gi/agent-core/examples/tools@v0.1.0
+go run github.com/tokove/gi/agent-core/examples/tools
 ```
 
 本地模拟模型请求调用 `stock`。gi 校验参数、执行工具，并将结果交回模型生成回答。
