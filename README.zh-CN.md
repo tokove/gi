@@ -94,7 +94,26 @@ go run .
 
 `a.Prompt` 会等到本轮结束。要继续对话，在同一个 `Agent` 上再次调用 `a.Prompt` 即可。每段独立对话使用一个单独的 `Agent`。
 
-[逐段输出回答](docs/guide.zh-CN.md#流式输出) · [自定义工具](agent-core/examples/tools/main.go) · [管理会话](docs/guide.zh-CN.md#会话与上下文)
+### 流式输出
+
+沿用上面的 `a`，把 `main` 中从 `if err := a.Prompt` 到 `fmt.Println(reply.Text())` 的代码替换为以下片段。
+
+```go
+a.Subscribe(func(e agent.Event) {
+	if e.Type == agent.MessageUpdate && e.AssistantMessageEvent.Type == ai.EventTextDelta {
+		fmt.Print(e.AssistantMessageEvent.Delta)
+	}
+})
+
+if err := a.Prompt(context.Background(), "用一句话解释什么是 goroutine。"); err != nil {
+	log.Fatal(err)
+}
+fmt.Println()
+```
+
+每次收到新增文本，回调就会打印这一段。对同一个 `Agent` 只需订阅一次。每轮都注册相同的回调会导致重复输出。
+
+[管理订阅](docs/guide.zh-CN.md#流式输出) · [自定义工具](agent-core/examples/tools/main.go) · [管理会话](docs/guide.zh-CN.md#会话与上下文)
 
 ## 模块与示例
 

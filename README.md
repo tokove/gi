@@ -94,7 +94,26 @@ go run .
 
 `a.Prompt` waits for the turn to finish. To ask a follow-up, call `a.Prompt` again on the same agent. Use a separate agent for each independent conversation.
 
-[Stream replies](docs/guide.md#stream-replies) · [Add a custom tool](agent-core/examples/tools/main.go) · [Manage sessions](docs/guide.md#optional-session-history)
+### Stream the reply
+
+Keep the agent `a` from the previous example. In `main`, replace the code from `if err := a.Prompt` through `fmt.Println(reply.Text())` with this snippet.
+
+```go
+a.Subscribe(func(e agent.Event) {
+	if e.Type == agent.MessageUpdate && e.AssistantMessageEvent.Type == ai.EventTextDelta {
+		fmt.Print(e.AssistantMessageEvent.Delta)
+	}
+})
+
+if err := a.Prompt(context.Background(), "Explain a goroutine in one sentence."); err != nil {
+	log.Fatal(err)
+}
+fmt.Println()
+```
+
+The callback prints each new piece of text as it arrives. Subscribe once per agent. Registering the same callback on every turn prints each piece multiple times.
+
+[Manage subscriptions](docs/guide.md#stream-replies) · [Add a custom tool](agent-core/examples/tools/main.go) · [Manage sessions](docs/guide.md#optional-session-history)
 
 ## Modules and examples
 
