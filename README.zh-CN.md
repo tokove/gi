@@ -2,12 +2,20 @@
 
 [English](README.md) · **简体中文**
 
-gi 是一个 Go SDK，用于在应用中调用大模型、管理多轮对话和执行工具。需要 Go 1.23+。
+gi 是一个轻量的 Go 智能体 SDK，支持多轮对话、流式输出和工具调用。内置 DeepSeek、OpenAI、Anthropic 等 [15 家模型供应商](docs/guide.zh-CN.md#模型与供应商)。
 
-- [ai](ai/) 提供统一的模型接口，支持 [15 个供应商](docs/guide.zh-CN.md#模型与供应商)。
-- [agent-core](agent-core/) 在 `ai` 之上管理对话状态和工具调用。
+**Go 1.23+** · [v0.1.0](CHANGELOG.md) · [使用指南](docs/guide.zh-CN.md) · [免密钥示例](#工具调用)
 
 ## 安装
+
+| 用途 | 模块 | 在已有 Go 项目中安装 |
+| --- | --- | --- |
+| 构建智能体，管理对话和工具 | [agent-core](agent-core/) | `go get github.com/tokove/gi/agent-core@v0.1.0` |
+| 只调用模型 | [ai](ai/) | `go get github.com/tokove/gi/ai@v0.1.0` |
+
+## 普通对话
+
+从零创建示例项目。安装 `agent-core` 会自动引入 `ai`。
 
 ```sh
 mkdir gi-demo && cd gi-demo
@@ -15,11 +23,7 @@ go mod init example.com/gi-demo
 go get github.com/tokove/gi/agent-core@v0.1.0
 ```
 
-安装 `agent-core` 会自动引入 `ai`。如果只需调用模型，单独执行 `go get github.com/tokove/gi/ai@v0.1.0` 即可。
-
-## 普通对话
-
-在当前目录新建 `main.go`，使用 DeepSeek 完成一次对话。
+将以下代码保存为 `main.go`。`a.Prompt` 等待本轮结束，`a.State().Messages` 保存对话历史。
 
 ```go
 package main
@@ -61,7 +65,7 @@ func main() {
 }
 ```
 
-在 `gi-demo` 目录下用 Bash 输入密钥并运行。每次运行会发起一次付费请求。
+在 Bash 中输入 DeepSeek API 密钥并运行。每次运行会发起一次付费请求。
 
 ```bash
 read -rsp 'DEEPSEEK_API_KEY: ' DEEPSEEK_API_KEY && echo
@@ -70,11 +74,11 @@ go mod tidy
 go run .
 ```
 
-继续对话时，复用同一个 `Agent` 调用 `a.Prompt`。不同会话使用独立的 `Agent`。
+继续对话时，在同一个智能体上再次调用 `a.Prompt`。不同会话各用一个智能体。
 
 ## 流式输出
 
-保留上面的 `agent.New`，将其后从 `if err := a.Prompt` 到 `fmt.Println(reply.Text())` 的代码替换为以下片段。
+保留上面的 `agent.New`，将 `main` 中创建智能体之后的代码替换为以下片段。只需订阅一次，回调会逐段打印新增文本。
 
 ```go
 a.Subscribe(func(e agent.Event) {
@@ -89,17 +93,15 @@ if err := a.Prompt(context.Background(), "用一句话解释什么是 goroutine�
 fmt.Println()
 ```
 
-同一个回调只需注册一次。每次收到 `EventTextDelta` 时，`Delta` 只包含新增文本。
-
 ## 工具调用
 
-[库存查询示例](agent-core/examples/tools/main.go) 使用本地模拟模型，无需密钥。模型请求调用 `stock`，gi 校验参数、执行工具，再将库存数量交给模型生成回答。
+无需密钥或克隆仓库，直接运行[库存查询示例](agent-core/examples/tools/main.go)。
 
 ```sh
-git clone https://github.com/tokove/gi.git
-cd gi/agent-core
-go run ./examples/tools
+go run github.com/tokove/gi/agent-core/examples/tools@v0.1.0
 ```
+
+本地模拟模型请求调用 `stock`。gi 校验参数、执行工具，并将结果交回模型生成回答。
 
 ```text
 Calling stock

@@ -2,12 +2,20 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-gi is a Go SDK for calling language models, managing multi-turn conversations and running tools in your application. Requires Go 1.23+.
+gi is a lightweight Go SDK for building agents that hold conversations, stream replies and call tools. It supports [15 model providers](docs/guide.md#provider-bindings), including DeepSeek, OpenAI and Anthropic.
 
-- [ai](ai/) provides a common model API across [15 providers](docs/guide.md#provider-bindings).
-- [agent-core](agent-core/) manages conversation state and tool calls on top of `ai`.
+**Go 1.23+** · [v0.1.0](CHANGELOG.md) · [User guide](docs/guide.md) · [Try without an API key](#tool-calls)
 
 ## Installation
+
+| Use case | Module | Install in an existing Go project |
+| --- | --- | --- |
+| Build an agent with conversation history and tools | [agent-core](agent-core/) | `go get github.com/tokove/gi/agent-core@v0.1.0` |
+| Call models directly | [ai](ai/) | `go get github.com/tokove/gi/ai@v0.1.0` |
+
+## Basic chat
+
+Start a new project for this example. Installing `agent-core` also brings in `ai`.
 
 ```sh
 mkdir gi-demo && cd gi-demo
@@ -15,11 +23,7 @@ go mod init example.com/gi-demo
 go get github.com/tokove/gi/agent-core@v0.1.0
 ```
 
-`agent-core` includes `ai` as a dependency. For model calls alone, run `go get github.com/tokove/gi/ai@v0.1.0` instead.
-
-## Basic chat
-
-Save this DeepSeek example as `main.go` in the current directory.
+Save this as `main.go`. The call to `a.Prompt` waits for the turn to finish. Read the conversation history from `a.State().Messages`.
 
 ```go
 package main
@@ -61,7 +65,7 @@ func main() {
 }
 ```
 
-In `gi-demo`, enter your key in Bash and run the program. Each run makes one paid request.
+Enter your DeepSeek API key in Bash and run the program. Each run makes one paid request.
 
 ```bash
 read -rsp 'DEEPSEEK_API_KEY: ' DEEPSEEK_API_KEY && echo
@@ -74,7 +78,7 @@ Call `a.Prompt` again on the same agent to continue the conversation. Use a sepa
 
 ## Streaming
 
-Keep the `agent.New` call above. Replace the code from `if err := a.Prompt` through `fmt.Println(reply.Text())` with this snippet.
+Keep the `agent.New` call above and replace the rest of the body of `main` with this snippet. Subscribe once to print each new piece of text as it arrives.
 
 ```go
 a.Subscribe(func(e agent.Event) {
@@ -89,17 +93,15 @@ if err := a.Prompt(context.Background(), "Explain a goroutine in one sentence.")
 fmt.Println()
 ```
 
-Register the callback once per agent. Each `EventTextDelta` carries only the new text in `Delta`.
-
 ## Tool calls
 
-The [inventory example](agent-core/examples/tools/main.go) uses a local simulated model and requires no API key. When the model requests `stock`, gi validates the arguments, runs the tool and returns the count to the model for its reply.
+Run the [inventory example](agent-core/examples/tools/main.go) without an API key or a local checkout.
 
 ```sh
-git clone https://github.com/tokove/gi.git
-cd gi/agent-core
-go run ./examples/tools
+go run github.com/tokove/gi/agent-core/examples/tools@v0.1.0
 ```
+
+A simulated model requests the `stock` tool. gi validates the arguments, runs the tool and sends the result back to the model for its reply.
 
 ```text
 Calling stock
