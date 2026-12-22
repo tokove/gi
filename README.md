@@ -1,6 +1,10 @@
-# gi
+<p align="center">
+  <img src="docs/gi-mark.svg" alt="gi" width="128" height="128">
+</p>
 
-**English** · [简体中文](README.zh-CN.md)
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
 gi is a lightweight Go SDK for building agents that hold conversations, stream replies and call tools. It supports [15 model providers](docs/guide.md#provider-bindings), including DeepSeek, OpenAI and Anthropic.
 

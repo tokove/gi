@@ -1,6 +1,10 @@
-# gi
+<p align="center">
+  <img src="docs/gi-mark.svg" alt="gi" width="128" height="128">
+</p>
 
-[English](README.md) · **简体中文**
+<p align="center">
+  <a href="README.md">English</a> · <strong>简体中文</strong>
+</p>
 
 gi 是一个轻量的 Go 智能体 SDK，支持多轮对话、流式输出和工具调用。内置 DeepSeek、OpenAI、Anthropic 等 [15 家模型供应商](docs/guide.zh-CN.md#模型与供应商)。
 
