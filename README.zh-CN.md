@@ -2,33 +2,12 @@
 
 [English](README.md) · **简体中文**
 
-**用 Go 给应用添加能调用工具、记住对话的 AI 智能体。** 需要 Go 1.23 或更高版本。
+gi 是一个 Go SDK，用于在应用中调用大模型、管理多轮对话和执行工具。需要 Go 1.23+。
 
-例如，用户问「P1 还有多少库存？」时，模型可以请求调用你提供的 `stock` 函数。gi 校验参数、执行工具，再把结果发回模型，生成「还有 12 件」这样的回答。你决定开放哪些工具、允许哪些操作。
-
-## 快速体验
-
-在本地跑一遍上面的库存查询。示例用本地 HTTP 服务模拟模型，无需 API 密钥，也不会产生模型费用。
-
-```sh
-git clone https://github.com/tokove/gi.git
-cd gi/agent-core
-go run ./examples/tools
-```
-
-预期输出
-
-```text
-Calling stock
-12 units available.
-Recorded 5 messages (including tool declarations).
-```
-
-[查看完整示例](agent-core/examples/tools/main.go) · [了解工具执行与授权](docs/guide.zh-CN.md#工具声明与执行)
+- [ai](ai/) 提供统一的模型接口，支持 [15 个供应商](docs/guide.zh-CN.md#模型与供应商)。
+- [agent-core](agent-core/) 在 `ai` 之上管理对话状态和工具调用。
 
 ## 安装
-
-在新终端中创建一个独立的 Go 项目。下面的命令将两个模块固定到同一提交。该版本的 `agent-core` 引用了尚未发布的 `ai v0.0.0`，因此需要在示例项目中排除这个版本。
 
 ```sh
 mkdir gi-demo && cd gi-demo
@@ -37,11 +16,11 @@ go mod edit -exclude=github.com/tokove/gi/ai@v0.0.0
 go get github.com/tokove/gi/ai@5745720 github.com/tokove/gi/agent-core@5745720
 ```
 
-只需要直接调用模型时，单独运行 `go get github.com/tokove/gi/ai@5745720` 即可。
+`agent-core` 依赖的 `ai v0.0.0` 尚未发布。以上命令排除该版本，并将两个模块固定到同一提交。
 
-## 创建第一个智能体
+## 普通对话
 
-在 `gi-demo` 中新建 `main.go`。下面的程序向模型提一个问题，等回答生成完毕后打印全文。
+在当前目录新建 `main.go`，使用 DeepSeek 完成一次对话。
 
 ```go
 package main
@@ -83,7 +62,7 @@ func main() {
 }
 ```
 
-在 Bash 中输入 DeepSeek API 密钥并运行。密钥输入时不回显。此示例会发起**一次付费模型请求**。
+在 `gi-demo` 目录下用 Bash 输入密钥并运行。每次运行会发起一次付费请求。
 
 ```bash
 read -rsp 'DEEPSEEK_API_KEY: ' DEEPSEEK_API_KEY && echo
@@ -92,11 +71,11 @@ go mod tidy
 go run .
 ```
 
-`a.Prompt` 会等到本轮结束。要继续对话，在同一个 `Agent` 上再次调用 `a.Prompt` 即可。每段独立对话使用一个单独的 `Agent`。
+继续对话时，复用同一个 `Agent` 调用 `a.Prompt`。不同会话使用独立的 `Agent`。
 
-### 流式输出
+## 流式输出
 
-沿用上面的 `a`，把 `main` 中从 `if err := a.Prompt` 到 `fmt.Println(reply.Text())` 的代码替换为以下片段。
+保留上面的 `agent.New`，将其后从 `if err := a.Prompt` 到 `fmt.Println(reply.Text())` 的代码替换为以下片段。
 
 ```go
 a.Subscribe(func(e agent.Event) {
@@ -111,30 +90,27 @@ if err := a.Prompt(context.Background(), "用一句话解释什么是 goroutine�
 fmt.Println()
 ```
 
-每次收到新增文本，回调就会打印这一段。对同一个 `Agent` 只需订阅一次。每轮都注册相同的回调会导致重复输出。
+同一个回调只需注册一次。每次收到 `EventTextDelta` 时，`Delta` 只包含新增文本。
 
-[管理订阅](docs/guide.zh-CN.md#流式输出) · [自定义工具](agent-core/examples/tools/main.go) · [管理会话](docs/guide.zh-CN.md#会话与上下文)
+## 工具调用
 
-## 模块与示例
+[库存查询示例](agent-core/examples/tools/main.go) 使用本地模拟模型，无需密钥。模型请求调用 `stock`，gi 校验参数、执行工具，再将库存数量交给模型生成回答。
 
-| 模块 | 适用场景 | 示例 |
-| --- | --- | --- |
-| [ai](ai/) | 直接请求模型，读取完整回复或流式事件，统计用量 | [DeepSeek 流式输出](ai/examples/streaming/main.go) |
-| [agent-core](agent-core/) | 在 `ai` 之上管理多轮对话、工具调用和可选的会话历史 | [自定义工具与会话](agent-core/examples/tools/main.go) |
+```sh
+git clone https://github.com/tokove/gi.git
+cd gi/agent-core
+go run ./examples/tools
+```
 
-## 模型供应商
+```text
+Calling stock
+12 units available.
+Recorded 5 messages (including tool declarations).
+```
 
-内置 15 个供应商，包括 DeepSeek、OpenAI、Anthropic、Google 和 OpenRouter。按需导入供应商包，用 `models.SetProvider` 注册，再用 `models.GetModel` 选择模型。
+## 文档
 
-[完整列表、环境变量与协议](docs/guide.zh-CN.md#模型与供应商) · [认证与登录](docs/guide.zh-CN.md#认证)
-
-## 使用指南
-
-- [模型请求与流式事件](docs/guide.zh-CN.md#协议与请求选项) · [用量与错误处理](docs/guide.zh-CN.md#用量与错误处理)
-- [智能体执行循环](docs/guide.zh-CN.md#智能体执行循环) · [会话、分支与上下文压缩](docs/guide.zh-CN.md#会话与上下文)
-- [本地工具](docs/guide.zh-CN.md#本地工具) · [Skills](docs/guide.zh-CN.md#skills) · [连接 MCP 工具](docs/guide.zh-CN.md#mcp-工具)
-- [本地验证](docs/guide.zh-CN.md#本地验证) · [移植进度](PORTING.md) · [更新日志](CHANGELOG.md)
-
-## 许可证
-
-[MIT](LICENSE) · [第三方声明](ai/THIRD_PARTY_NOTICES.md)
+- [模型调用](docs/guide.zh-CN.md#协议与请求选项) · [认证](docs/guide.zh-CN.md#认证) · [用量与错误处理](docs/guide.zh-CN.md#用量与错误处理)
+- [事件订阅](docs/guide.zh-CN.md#流式输出) · [工具执行与授权](docs/guide.zh-CN.md#工具声明与执行) · [会话与上下文压缩](docs/guide.zh-CN.md#会话与上下文)
+- [本地工具](docs/guide.zh-CN.md#本地工具) · [Skills](docs/guide.zh-CN.md#skills) · [MCP](docs/guide.zh-CN.md#mcp-工具)
+- [移植进度](PORTING.md) · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE) · [第三方声明](ai/THIRD_PARTY_NOTICES.md)
