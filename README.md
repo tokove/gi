@@ -12,11 +12,10 @@ gi is a Go SDK for calling language models, managing multi-turn conversations an
 ```sh
 mkdir gi-demo && cd gi-demo
 go mod init example.com/gi-demo
-go mod edit -exclude=github.com/tokove/gi/ai@v0.0.0
-go get github.com/tokove/gi/ai@5745720 github.com/tokove/gi/agent-core@5745720
+go get github.com/tokove/gi/agent-core@v0.1.0
 ```
 
-This revision of `agent-core` requires an unpublished `ai v0.0.0`. The commands above exclude that version and pin both modules to the same commit.
+`agent-core` includes `ai` as a dependency. For model calls alone, run `go get github.com/tokove/gi/ai@v0.1.0` instead.
 
 ## Basic chat
 

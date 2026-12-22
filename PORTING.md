@@ -1,6 +1,6 @@
 # Porting status
 
-The baseline is gi `4d4aaa4` on `main` with subsequent changes tracked in [Unreleased](CHANGELOG.md#unreleased). The comparison uses [Pi at `1a801c3`](https://github.com/earendil-works/pi/tree/1a801c34731f57d06804f96fa60d439bf7795b07/packages). The [catalog notice](ai/THIRD_PARTY_NOTICES.md) separately records the Pi AI 1.10.0 archive used to generate model data. DeepSeek has its own catalog.
+The baseline is gi [v0.1.0](CHANGELOG.md#010---2026-12-22). The comparison uses [Pi at `1a801c3`](https://github.com/earendil-works/pi/tree/1a801c34731f57d06804f96fa60d439bf7795b07/packages). The [catalog notice](ai/THIRD_PARTY_NOTICES.md) separately records the Pi AI 1.10.0 archive used to generate model data. DeepSeek has its own catalog.
 
 The target is public SDK behavior in Pi AI and Pi Agent Core. The session, compaction, skills, MCP and tool rows cover selected reusable features only. See the [README](README.md) for usage and the [changelog](CHANGELOG.md) for changes.
 
@@ -57,7 +57,7 @@ The evidence comes from offline Go test runs. The Pi links identify source and t
 
 - gi passes `context.Context` through model calls and tools. The [loop](agent-core/agent_loop.go) takes an injected stream function and a synchronous event sink. There is no process-wide default stream registration.
 - `Agent` runs independently of optional integrations. `AgentSession` coordinates compaction. The host owns durable conversation storage, tool authorization, UI, CLI and RPC.
-- [Agent Core](agent-core/go.mod) currently requires `ai v0.0.0` and replaces it with `../ai`. The [installation example](README.md#installation) builds outside the workspace at `5745720` by excluding `ai v0.0.0` and pinning both modules. A published dependency version is still needed to remove this workaround.
+- [Agent Core](agent-core/go.mod) depends on `ai v0.1.0`. The [installation example](README.md#installation) uses the published modules. Local development uses `go.work` to resolve both modules from this repository.
 
 [models]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/models.ts
 [types]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/types.ts

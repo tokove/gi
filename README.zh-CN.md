@@ -12,11 +12,10 @@ gi 是一个 Go SDK，用于在应用中调用大模型、管理多轮对话和�
 ```sh
 mkdir gi-demo && cd gi-demo
 go mod init example.com/gi-demo
-go mod edit -exclude=github.com/tokove/gi/ai@v0.0.0
-go get github.com/tokove/gi/ai@5745720 github.com/tokove/gi/agent-core@5745720
+go get github.com/tokove/gi/agent-core@v0.1.0
 ```
 
-`agent-core` 依赖的 `ai v0.0.0` 尚未发布。以上命令排除该版本，并将两个模块固定到同一提交。
+安装 `agent-core` 会自动引入 `ai`。如果只需调用模型，单独执行 `go get github.com/tokove/gi/ai@v0.1.0` 即可。
 
 ## 普通对话
 

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
+This release includes `ai/v0.1.0` and `agent-core/v0.1.0`.
+
 ### Added
 
 - Added two Go 1.23 modules. Applications can use [ai](ai/) independently or inject a model stream into [agent-core](agent-core/).
