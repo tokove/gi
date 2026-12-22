@@ -41,7 +41,7 @@ For direct model calls alone, run `go get github.com/tokove/gi/ai@5745720` in yo
 
 ## Build your first agent
 
-Save the following as `main.go` in `gi-demo`. The program sends two prompts to the same agent and streams each reply to the terminal. The second prompt relies on the project name from the first turn.
+Save this as `main.go` in `gi-demo`. The program asks one question and prints the full answer when it arrives.
 
 ```go
 package main
@@ -50,7 +50,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"time"
 
 	"github.com/tokove/gi/agent-core"
 	"github.com/tokove/gi/ai"
@@ -70,26 +69,21 @@ func main() {
 	a := agent.New(agent.Options{
 		LoopConfig: agent.LoopConfig{Model: model, Stream: models.StreamSimple},
 	})
-	unsubscribe := a.Subscribe(func(e agent.Event) {
-		if e.Type == agent.MessageUpdate && e.AssistantMessageEvent.Type == ai.EventTextDelta {
-			fmt.Print(e.AssistantMessageEvent.Delta)
-		}
-	})
-	defer unsubscribe()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	for _, prompt := range []string{"My project is called gi.", "What is my project called?"} {
-		if err := a.Prompt(ctx, prompt); err != nil {
-			log.Print(err)
-			return
-		}
-		fmt.Println()
+	if err := a.Prompt(context.Background(), "Explain a goroutine in one sentence."); err != nil {
+		log.Fatal(err)
 	}
+
+	messages := a.State().Messages
+	reply, ok := messages[len(messages)-1].(ai.AssistantMessage)
+	if !ok {
+		log.Fatal("expected an assistant reply")
+	}
+	fmt.Println(reply.Text())
 }
 ```
 
-Enter your DeepSeek API key in Bash and run the example. Bash hides the key as you type. This makes **two paid model requests**.
+Enter your DeepSeek API key in Bash and run the example. Bash hides the key as you type. This makes **one paid model request**.
 
 ```bash
 read -rsp 'DEEPSEEK_API_KEY: ' DEEPSEEK_API_KEY && echo
@@ -98,7 +92,9 @@ go mod tidy
 go run .
 ```
 
-The second reply should include `gi`. Create a separate `Agent` for each independent conversation to keep users’ histories separate.
+`a.Prompt` waits for the turn to finish. To ask a follow-up, call `a.Prompt` again on the same agent. Use a separate agent for each independent conversation.
+
+[Stream replies](docs/guide.md#stream-replies) · [Add a custom tool](agent-core/examples/tools/main.go) · [Manage sessions](docs/guide.md#optional-session-history)
 
 ## Modules and examples
 

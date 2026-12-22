@@ -41,7 +41,7 @@ go get github.com/tokove/gi/ai@5745720 github.com/tokove/gi/agent-core@5745720
 
 ## 创建第一个智能体
 
-在 `gi-demo` 中新建 `main.go`，粘贴以下代码。程序向同一个智能体连续提问两次，逐段打印回复。第二次提问时，智能体会用到第一轮提供的项目名。
+在 `gi-demo` 中新建 `main.go`。下面的程序向模型提一个问题，等回答生成完毕后打印全文。
 
 ```go
 package main
@@ -50,7 +50,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"time"
 
 	"github.com/tokove/gi/agent-core"
 	"github.com/tokove/gi/ai"
@@ -70,26 +69,21 @@ func main() {
 	a := agent.New(agent.Options{
 		LoopConfig: agent.LoopConfig{Model: model, Stream: models.StreamSimple},
 	})
-	unsubscribe := a.Subscribe(func(e agent.Event) {
-		if e.Type == agent.MessageUpdate && e.AssistantMessageEvent.Type == ai.EventTextDelta {
-			fmt.Print(e.AssistantMessageEvent.Delta)
-		}
-	})
-	defer unsubscribe()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	for _, prompt := range []string{"我的项目叫 gi。", "我的项目叫什么？"} {
-		if err := a.Prompt(ctx, prompt); err != nil {
-			log.Print(err)
-			return
-		}
-		fmt.Println()
+	if err := a.Prompt(context.Background(), "用一句话解释什么是 goroutine。"); err != nil {
+		log.Fatal(err)
 	}
+
+	messages := a.State().Messages
+	reply, ok := messages[len(messages)-1].(ai.AssistantMessage)
+	if !ok {
+		log.Fatal("expected an assistant reply")
+	}
+	fmt.Println(reply.Text())
 }
 ```
 
-在 Bash 中输入 DeepSeek API 密钥并运行。密钥输入时不回显。此示例会发起**两次付费模型请求**。
+在 Bash 中输入 DeepSeek API 密钥并运行。密钥输入时不回显。此示例会发起**一次付费模型请求**。
 
 ```bash
 read -rsp 'DEEPSEEK_API_KEY: ' DEEPSEEK_API_KEY && echo
@@ -98,7 +92,9 @@ go mod tidy
 go run .
 ```
 
-第二次回答应包含 `gi`。需要同时服务多个用户时，为每段独立对话创建一个 `Agent`，避免混用历史。
+`a.Prompt` 会等到本轮结束。要继续对话，在同一个 `Agent` 上再次调用 `a.Prompt` 即可。每段独立对话使用一个单独的 `Agent`。
+
+[逐段输出回答](docs/guide.zh-CN.md#流式输出) · [自定义工具](agent-core/examples/tools/main.go) · [管理会话](docs/guide.zh-CN.md#会话与上下文)
 
 ## 模块与示例
 

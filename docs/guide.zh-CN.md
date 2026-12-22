@@ -166,6 +166,10 @@ p.FetchModels = func(ctx context.Context, opts ai.RefreshModelsContext) ([]ai.Mo
 
 从 `github.com/tokove/gi/agent-core` 导入 `agent` 包。创建智能体之前，先在 `models` 中注册供应商并选好 `model`。使用 `agent.New` 创建有状态的智能体，订阅事件即可逐段输出回复。
 
+### 流式输出
+
+如果只需要完整回答，用首页的 `a.Prompt` 和 `a.State()` 即可。要在生成过程中逐段显示文本，可在调用 `a.Prompt` 前用 `a.Subscribe` 注册回调。它返回的 `unsubscribe` 函数用于移除该回调。示例用 `defer` 在当前函数返回时取消订阅。
+
 ```go
 a := agent.New(agent.Options{
 	InitialState: agent.Context{SystemPrompt: "请简明回答。"},

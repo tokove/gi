@@ -110,6 +110,10 @@ Run `go run ./examples/tools` from `agent-core/` for a [local two-turn tool exam
 
 Use `agent.New` from `github.com/tokove/gi/agent-core` for a stateful conversation. The host registers providers in `models` and selects `model` before creating the agent.
 
+### Stream replies
+
+For a complete reply, use `a.Prompt` and `a.State()` as shown in the README. To display text as it arrives, register a callback with `a.Subscribe` before calling `a.Prompt`. The returned `unsubscribe` function removes that callback. Here `defer` removes it when the enclosing function returns.
+
 ```go
 a := agent.New(agent.Options{
 	InitialState: agent.Context{SystemPrompt: "Answer concisely."},
