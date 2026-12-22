@@ -45,12 +45,12 @@ type catalogRefresh struct {
 }
 
 // Caller holds ms.mu for writing.
-func (ms *Models) removeRefresh(id string) {
-	if state := ms.refreshes[id]; state != nil {
+func (ms *Models) removeRefresh(providerID string) {
+	if state := ms.refreshes[providerID]; state != nil {
 		if state.cancel != nil {
 			state.cancel()
 		}
-		delete(ms.refreshes, id)
+		delete(ms.refreshes, providerID)
 	}
 }
 
@@ -103,7 +103,7 @@ func (ms *Models) Refresh(ctx context.Context, opts ModelsRefreshOptions) Models
 	return result
 }
 
-func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalogRefresh, options ModelsRefreshOptions) error {
+func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalogRefresh, opts ModelsRefreshOptions) error {
 	var stored *ModelsStoreEntry
 	if ms.ModelsStore != nil {
 		var err error
@@ -125,20 +125,20 @@ func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalog
 			}
 		}
 	}
-	if options.Offline || ctx.Err() != nil {
+	if opts.Offline || ctx.Err() != nil {
 		return ctx.Err()
 	}
-	credentials, err := ms.resolveAuth(ctx, p, Model{}, StreamOptions{}, nil)
+	credentials, err := ms.resolveProviderAuth(ctx, p, Model{}, StreamOptions{}, nil)
 	if err != nil {
 		return err
 	}
-	opts := RefreshModelsContext{
+	fetchOpts := RefreshModelsContext{
 		Auth:       credentials,
 		HTTPClient: p.Defaults.HTTPClient,
-		Force:      options.Force,
+		Force:      opts.Force,
 		Stored:     stored,
 	}
-	dynamic, err := p.FetchModels(ctx, opts)
+	dynamic, err := p.FetchModels(ctx, fetchOpts)
 	if err != nil {
 		return err
 	}
@@ -176,14 +176,14 @@ func (ms *Models) publishCatalog(ctx context.Context, p Provider, state *catalog
 
 // Order writes across replacement and re-registration without holding the
 // registry lock while the host performs I/O. Recheck after each wait.
-func (ms *Models) saveCatalog(ctx context.Context, id string, state *catalogRefresh, e ModelsStoreEntry) error {
+func (ms *Models) saveCatalog(ctx context.Context, providerID string, state *catalogRefresh, e ModelsStoreEntry) error {
 	for {
 		ms.mu.Lock()
-		if ctx.Err() != nil || ms.refreshes[id] != state {
+		if ctx.Err() != nil || ms.refreshes[providerID] != state {
 			ms.mu.Unlock()
 			return ctx.Err()
 		}
-		if done := ms.writes[id]; done != nil {
+		if done := ms.writes[providerID]; done != nil {
 			ms.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -196,15 +196,15 @@ func (ms *Models) saveCatalog(ctx context.Context, id string, state *catalogRefr
 			ms.writes = make(map[string]chan struct{})
 		}
 		done := make(chan struct{})
-		ms.writes[id] = done
+		ms.writes[providerID] = done
 		ms.mu.Unlock()
 		defer func() {
 			ms.mu.Lock()
-			delete(ms.writes, id)
+			delete(ms.writes, providerID)
 			close(done)
 			ms.mu.Unlock()
 		}()
-		return ms.ModelsStore.Write(ctx, id, e)
+		return ms.ModelsStore.Write(ctx, providerID, e)
 	}
 }
 

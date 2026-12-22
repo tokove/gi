@@ -79,7 +79,7 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 		var msg ai.AssistantMessage
 		called = false
 		retry := false
-		_, err = runLoop(ctx, prompts, input, cfg, func(e Event) {
+		_, err = executeLoop(ctx, prompts, input, cfg, func(e Event) {
 			switch e.Type {
 			case TurnStart:
 				// Progress to a new turn gives it its own recovery budget.
@@ -230,8 +230,8 @@ func (s *AgentSession) summaryStream(stream ai.StreamFunc, source string, reason
 	return func(ctx context.Context, model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
 			callbacks := ai.RetryCallbacks{
-				Scheduled: func(i, max int, delay time.Duration, err error) {
-					s.agent.process(Event{Type: SummarizationRetryScheduled, Source: source, Reason: reason, Attempt: i, MaxAttempts: max, Delay: delay, Err: err})
+				Scheduled: func(i, maxAttempts int, delay time.Duration, err error) {
+					s.agent.process(Event{Type: SummarizationRetryScheduled, Source: source, Reason: reason, Attempt: i, MaxAttempts: maxAttempts, Delay: delay, Err: err})
 				},
 				AttemptStart: func() { s.agent.process(Event{Type: SummarizationRetryAttemptStart, Source: source, Reason: reason}) },
 				Finished: func(ok bool, i int, err error) {

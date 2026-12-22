@@ -13,14 +13,14 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New returns an independent catalog. Credentials default to GEMINI_API_KEY
 // at request time. The caller may override them per request.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "google",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		API:    googlegenerative.API("https://generativelanguage.googleapis.com/v1beta"),
 		APIKey: func(context.Context) (string, error) {
 			return os.Getenv("GEMINI_API_KEY"), nil

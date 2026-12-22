@@ -58,9 +58,9 @@ func TestRetryAssistantCall(t *testing.T) {
 			}
 			return ai.AssistantMessage{StopReason: ai.Error}, io.ErrUnexpectedEOF
 		}, ai.RetryCallbacks{
-			Scheduled: func(i, max int, d time.Duration, err error) {
-				if i != calls || max != 2 || d != 0 || err != io.ErrUnexpectedEOF {
-					t.Fatal(i, max, d, err)
+			Scheduled: func(i, maxAttempts int, d time.Duration, err error) {
+				if i != calls || maxAttempts != 2 || d != 0 || err != io.ErrUnexpectedEOF {
+					t.Fatal(i, maxAttempts, d, err)
 				}
 				events = append(events, "wait")
 			},

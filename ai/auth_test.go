@@ -13,9 +13,9 @@ import (
 	"github.com/tokove/gi/ai/auth"
 )
 
-func save(t *testing.T, ms *ai.Models, id string, c auth.Credential) {
+func saveCredential(t *testing.T, ms *ai.Models, providerID string, c auth.Credential) {
 	t.Helper()
-	_, err := ms.Credentials.Modify(context.Background(), id, func(auth.Credential) (auth.Credential, error) { return c, nil })
+	_, err := ms.Credentials.Modify(context.Background(), providerID, func(auth.Credential) (auth.Credential, error) { return c, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func save(t *testing.T, ms *ai.Models, id string, c auth.Credential) {
 func TestModelsLogin(t *testing.T) {
 	ctx := context.Background()
 	ms := ai.NewModels()
-	p := ai.Provider{ID: "p", API: binding(fake("ok")), APIKey: func(context.Context) (string, error) { return "", nil }}
+	p := ai.Provider{ID: "p", API: streamBinding(fakeStream("ok")), APIKey: func(context.Context) (string, error) { return "", nil }}
 	if err := ms.SetProvider(p); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestModelsLogin(t *testing.T) {
 func TestModelsDeviceLogin(t *testing.T) {
 	ctx := context.Background()
 	ms := ai.NewModels()
-	p := ai.Provider{ID: "device", API: binding(fake("ok"))}
+	p := ai.Provider{ID: "device", API: streamBinding(fakeStream("ok"))}
 	p.OAuth = auth.OAuthProvider{
 		LoginDevice: func(ctx context.Context, notify func(context.Context, auth.DeviceCode) error) (auth.Credential, error) {
 			return auth.Credential{Type: auth.OAuth, Access: "expired", Expires: time.Unix(1, 0)}, notify(ctx, auth.DeviceCode{UserCode: "test"})
@@ -97,7 +97,7 @@ func TestGetAvailable(t *testing.T) {
 	ms := ai.NewModels()
 	p := ai.Provider{
 		ID:     "p",
-		API:    binding(fake("ok")),
+		API:    streamBinding(fakeStream("ok")),
 		Models: []ai.Model{{ID: "m", API: "a"}},
 		APIKey: func(context.Context) (string, error) { return "", nil },
 	}
@@ -111,7 +111,7 @@ func TestGetAvailable(t *testing.T) {
 	if err != nil || len(available) != 0 {
 		t.Fatal(available, err)
 	}
-	save(t, ms, "p", auth.Credential{Type: auth.APIKey, Key: "saved"})
+	saveCredential(t, ms, "p", auth.Credential{Type: auth.APIKey, Key: "saved"})
 	got, err := ms.GetAuth(ctx, "p")
 	if err != nil || got.APIKey != "saved" {
 		t.Fatal("missing stored key", err)
@@ -137,9 +137,9 @@ func TestExplicitCredentials(t *testing.T) {
 	p := ai.Provider{
 		ID:       "p",
 		Defaults: ai.StreamOptions{APIKey: "default"},
-		API: binding(func(ctx context.Context, m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		API: streamBinding(func(ctx context.Context, m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 			seen = opts.StreamOptions
-			return fake("ok")(ctx, m, in, opts)
+			return fakeStream("ok")(ctx, m, in, opts)
 		}),
 	}
 	if err := ms.SetProvider(p); err != nil {
@@ -167,7 +167,7 @@ func TestOAuthRefresh(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	p := ai.Provider{
-		ID: "p", API: binding(fake("ok")),
+		ID: "p", API: streamBinding(fakeStream("ok")),
 		Models: []ai.Model{{ID: "m", API: "a"}},
 		OAuth: auth.OAuthProvider{
 			Refresh: func(ctx context.Context, c auth.Credential) (auth.Credential, error) {
@@ -192,7 +192,7 @@ func TestOAuthRefresh(t *testing.T) {
 	if err := ms.SetProvider(p); err != nil {
 		t.Fatal(err)
 	}
-	save(t, ms, "p", auth.Credential{Type: auth.OAuth, Access: "old", Expires: time.Now().Add(time.Minute)})
+	saveCredential(t, ms, "p", auth.Credential{Type: auth.OAuth, Access: "old", Expires: time.Now().Add(time.Minute)})
 	if available, err := ms.GetAvailable(ctx); err != nil || len(available) != 1 || calls.Load() != 0 {
 		t.Fatal("listing triggered refresh", err)
 	}

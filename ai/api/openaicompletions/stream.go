@@ -13,8 +13,6 @@ import (
 	"github.com/tokove/gi/ai/internal/wire"
 )
 
-var errStopped = errors.New("consumer stopped")
-
 type toolDelta struct {
 	Index    int
 	ID       string
@@ -194,7 +192,7 @@ func (s *responseStream) emit(kind ai.EventType, index int, delta string, block 
 		partial.Content = append(partial.Content, ai.ThinkingContent{Thinking: s.text.String()})
 	}
 	if !s.yield(ai.AssistantMessageEvent{Type: kind, ContentIndex: index, Delta: delta, Block: block, Partial: partial}) {
-		return errStopped
+		return wire.ErrStopped
 	}
 	return nil
 }

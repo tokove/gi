@@ -24,6 +24,7 @@ type Context struct {
 	Tools        []Tool
 }
 
+// ToolExecutionMode controls whether tool batches run concurrently or serially.
 type ToolExecutionMode string
 
 const (
@@ -135,6 +136,7 @@ type TurnUpdate struct {
 	Messages      []ai.Message
 }
 
+// TurnDecision selects whether the loop continues or stops after a turn.
 type TurnDecision string
 
 const (

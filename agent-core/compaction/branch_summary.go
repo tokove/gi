@@ -20,7 +20,7 @@ type BranchSummaryOptions struct {
 // NavigateTreeWithSummary applies ReserveTokens before calling this function.
 // The function uses the supplied stream and never executes tools. The caller
 // owns messages and prior file lists and must keep them immutable during use.
-func GenerateBranchSummary(ctx context.Context, messages []ai.Message, previous Details, model ai.Model, stream ai.StreamFunc, opts ai.SimpleStreamOptions, options BranchSummaryOptions) (Result, error) {
+func GenerateBranchSummary(ctx context.Context, messages []ai.Message, previous Details, model ai.Model, stream ai.StreamFunc, streamOpts ai.SimpleStreamOptions, opts BranchSummaryOptions) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -29,11 +29,11 @@ func GenerateBranchSummary(ctx context.Context, messages []ai.Message, previous 
 		return Result{}, nil
 	}
 	prompt := "Summarize the branch the user is leaving for later reference. " + checkpoint
-	focus := options.CustomInstructions
-	if options.ReplaceInstructions && focus != "" {
+	focus := opts.CustomInstructions
+	if opts.ReplaceInstructions && focus != "" {
 		prompt, focus = focus, ""
 	}
-	result, err := summarize(ctx, history, "", prompt, focus, model, stream, opts)
+	result, err := summarize(ctx, history, "", prompt, focus, model, stream, streamOpts)
 	if err != nil {
 		return Result{}, err
 	}

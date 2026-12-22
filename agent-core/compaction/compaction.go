@@ -30,16 +30,18 @@ type Settings struct {
 	ModelOverrides map[string]ModelOverride
 }
 
+// DefaultSettings returns Pi's default compaction thresholds.
 func DefaultSettings() Settings {
 	return Settings{Enabled: true, ReserveTokens: 16384, KeepRecentTokens: 20000}
 }
 
-func ShouldCompact(tokens, window int, s Settings) bool {
-	return s.Enabled && window > 0 && tokens > window-s.ReserveTokens
+// ShouldCompact reports whether estimated context usage exceeds the active budget.
+func ShouldCompact(tokens, contextWindow int, settings Settings) bool {
+	return settings.Enabled && contextWindow > 0 && tokens > contextWindow-settings.ReserveTokens
 }
 
-// Pi uses JavaScript string lengths, measured in UTF-16 code units.
-func charsIn(s string) int {
+// utf16Len counts UTF-16 code units, matching JavaScript string length in Pi.
+func utf16Len(s string) int {
 	n := 0
 	for _, r := range s {
 		n++
@@ -51,10 +53,10 @@ func charsIn(s string) int {
 }
 
 func systemTokens(system ai.SystemMessage, tools []ai.Tool) int {
-	chars := charsIn(system.Text)
+	units := utf16Len(system.Text)
 	for _, section := range system.Sections {
 		if !section.Remove {
-			chars += charsIn(section.Text)
+			units += utf16Len(section.Text)
 		}
 	}
 	if len(tools) > 0 {
@@ -62,17 +64,17 @@ func systemTokens(system ai.SystemMessage, tools []ai.Tool) int {
 		encoder := json.NewEncoder(&b)
 		encoder.SetEscapeHTML(false)
 		if encoder.Encode(tools) == nil {
-			chars += charsIn(strings.TrimSuffix(b.String(), "\n"))
+			units += utf16Len(strings.TrimSuffix(b.String(), "\n"))
 		}
 	}
-	return (chars + 3) / 4
+	return (units + 3) / 4
 }
 
 // EstimateTokens approximates text at four characters per token and images
 // at 1,200 tokens. It does not include host-only tool details.
 func EstimateTokens(m ai.Message) int {
 	var blocks []ai.Content
-	chars := 0
+	units := 0
 	switch v := m.(type) {
 	case ai.SystemMessage:
 		return systemTokens(v, nil)
@@ -88,20 +90,20 @@ func EstimateTokens(m ai.Message) int {
 	for _, block := range blocks {
 		switch v := block.(type) {
 		case ai.TextContent:
-			chars += charsIn(v.Text)
+			units += utf16Len(v.Text)
 		case ai.ImageContent:
-			chars += 4800
+			units += 4800
 		case ai.ThinkingContent:
-			chars += charsIn(v.Thinking)
+			units += utf16Len(v.Thinking)
 		case ai.ToolCall:
 			var args bytes.Buffer
 			if json.Compact(&args, v.Arguments) != nil {
 				args.Write(v.Arguments)
 			}
-			chars += charsIn(v.Name) + charsIn(args.String())
+			units += utf16Len(v.Name) + utf16Len(args.String())
 		}
 	}
-	return (chars + 3) / 4
+	return (units + 3) / 4
 }
 
 // CalculateContextTokens prefers the provider's total over the sum of its parts.
@@ -155,7 +157,7 @@ func estimateContextTokens(messages []ai.Message, usageStart int, projected bool
 // FindCutPoint returns the index of the first message to keep. It never
 // starts at a tool result or splits an assistant call from its results.
 // Zero means there is no older prefix worth summarizing.
-func FindCutPoint(messages []ai.Message, keep int) int {
+func FindCutPoint(messages []ai.Message, keepRecentTokens int) int {
 	if len(messages) < 2 {
 		return 0
 	}
@@ -168,7 +170,7 @@ func FindCutPoint(messages []ai.Message, keep int) int {
 		total += EstimateTokens(messages[i])
 		// Prefer the next complete boundary. At a trailing tool result,
 		// keep walking back until we reach its assistant call.
-		if total > 0 && total >= keep && next >= 0 {
+		if total > 0 && total >= keepRecentTokens && next >= 0 {
 			return next
 		}
 	}
@@ -177,4 +179,4 @@ func FindCutPoint(messages []ai.Message, keep int) int {
 
 // SummarizeFunc receives only the old prefix, including a previous summary
 // when present. It must honor ctx and must not mutate the messages.
-type SummarizeFunc func(context.Context, []ai.Message) (string, error)
+type SummarizeFunc func(ctx context.Context, messages []ai.Message) (string, error)

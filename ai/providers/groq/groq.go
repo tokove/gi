@@ -13,14 +13,14 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New returns an independent catalog. Credentials default to GROQ_API_KEY
 // at request time. The caller may override them per request.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "groq",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		API:    openaicompletions.API("https://api.groq.com/openai/v1"),
 		APIKey: func(context.Context) (string, error) {
 			return os.Getenv("GROQ_API_KEY"), nil

@@ -51,7 +51,7 @@ func (compat Compat) API(baseURL string) ai.ProviderStreams {
 				Model: model.ID, Provider: model.Provider, API: model.API,
 			}}
 			err := s.request(ctx, endpoint, model, input, opts, compat)
-			if err != nil && !errors.Is(err, errStopped) {
+			if err != nil && !errors.Is(err, wire.ErrStopped) {
 				if ctx.Err() != nil {
 					err = ctx.Err()
 				}
@@ -98,7 +98,7 @@ func (s *responseStream) request(ctx context.Context, endpoint string, model ai.
 	}
 	defer response.Close()
 	if !s.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: s.msg, Partial: s.msg}) {
-		return errStopped
+		return wire.ErrStopped
 	}
 	return s.read(ctx, response, opts)
 }

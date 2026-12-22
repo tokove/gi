@@ -11,6 +11,7 @@ import (
 	"github.com/tokove/gi/ai/internal/wire"
 )
 
+// Options configures native OpenAI Responses request settings.
 type Options struct {
 	ReasoningEffort string
 	ToolChoice      ai.ToolChoice
@@ -19,14 +20,14 @@ type Options struct {
 type obj = map[string]any
 
 // API binds a trusted root including the version path.
-func API(root string) ai.ProviderStreams {
-	root = strings.TrimRight(root, "/")
+func API(baseURL string) ai.ProviderStreams {
+	baseURL = strings.TrimRight(baseURL, "/")
 	return wire.API(func(out *wire.Output, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
-		chatGPT := out.Model.Provider == "openai" && root == "https://api.openai.com/v1" &&
+		chatGPT := out.Model.Provider == "openai" && baseURL == "https://api.openai.com/v1" &&
 			o.APIKey != "" && !strings.HasPrefix(o.APIKey, "sk-")
 		body, err := encode(out, in, o, chatGPT)
 		d := &decoder{}
-		return root + "/responses", wire.Bearer(o.APIKey), body, d.accept, err
+		return baseURL + "/responses", wire.Bearer(o.APIKey), body, d.accept, err
 	}, func(m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.StreamOptions {
 		base := wire.BaseOptions(m, in, o)
 		level := ai.ClampThinkingLevel(m, wire.ThinkingLevel(o))

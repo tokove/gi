@@ -17,19 +17,19 @@ func RunAgentLoop(ctx context.Context, prompts []ai.Message, input Context, cfg 
 	if len(prompts) == 0 {
 		return nil, ErrNoMessages
 	}
-	return runLoop(ctx, prompts, input, cfg, emit, nil)
+	return executeLoop(ctx, prompts, input, cfg, emit, nil)
 }
 
 // RunAgentLoopContinue resumes after a user or tool message without replaying
 // its events. History and options follow the same rules as RunAgentLoop.
 func RunAgentLoopContinue(ctx context.Context, input Context, cfg LoopConfig, emit EventSink) ([]ai.Message, error) {
-	if err := canContinue(input.Messages); err != nil {
+	if err := validateContinue(input.Messages); err != nil {
 		return nil, err
 	}
-	return runLoop(ctx, nil, input, cfg, emit, nil)
+	return executeLoop(ctx, nil, input, cfg, emit, nil)
 }
 
-func canContinue(history []ai.Message) error {
+func validateContinue(history []ai.Message) error {
 	if len(history) > 0 && history[len(history)-1].Role() == "assistant" {
 		return ErrAssistantLast
 	}
@@ -103,7 +103,7 @@ func (cfg LoopConfig) prepareRequest(ctx context.Context, current Context) (Requ
 	})
 }
 
-func runLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig, emit EventSink, prepare sessionPrepare) (added []ai.Message, err error) {
+func executeLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig, emit EventSink, prepare sessionPrepare) (added []ai.Message, err error) {
 	if cfg.Stream == nil {
 		return nil, ErrMissingStream
 	}

@@ -72,7 +72,7 @@ func TestLogin(t *testing.T) {
 	}
 }
 
-func TestRejectUnrelatedCallback(t *testing.T) {
+func TestLoginRejectsUnrelatedCallback(t *testing.T) {
 	client := &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) {
 		t.Fatal("unexpected exchange")
 		return nil, nil

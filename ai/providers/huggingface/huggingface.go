@@ -12,13 +12,13 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New returns an independent catalog. Requests default to HF_TOKEN.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "huggingface",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		API:    openaicompletions.Compat{UseMaxCompletionTokens: true}.API("https://router.huggingface.co/v1"),
 		APIKey: func(context.Context) (string, error) {
 			return os.Getenv("HF_TOKEN"), nil

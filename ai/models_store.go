@@ -20,9 +20,9 @@ type ModelsStoreEntry struct {
 // returns nil for missing entries and a caller-owned snapshot otherwise.
 // Write must not retain references to the caller's data.
 type ModelsStore interface {
-	Read(context.Context, string) (*ModelsStoreEntry, error)
-	Write(context.Context, string, ModelsStoreEntry) error
-	Delete(context.Context, string) error
+	Read(ctx context.Context, providerID string) (*ModelsStoreEntry, error)
+	Write(ctx context.Context, providerID string, entry ModelsStoreEntry) error
+	Delete(ctx context.Context, providerID string) error
 }
 
 // InMemoryModelsStore keeps snapshots for the lifetime of the store.
@@ -40,18 +40,18 @@ func cloneEntry(e ModelsStoreEntry) ModelsStoreEntry {
 	return e
 }
 
-func (s *InMemoryModelsStore) Read(ctx context.Context, id string) (*ModelsStoreEntry, error) {
+func (s *InMemoryModelsStore) Read(ctx context.Context, providerID string) (*ModelsStoreEntry, error) {
 	s.mu.RLock()
-	e, ok := s.entries[id]
+	e, ok := s.entries[providerID]
 	s.mu.RUnlock()
 	if err := ctx.Err(); err != nil || !ok {
 		return nil, err
 	}
-	copy := cloneEntry(e)
-	return &copy, nil
+	snapshot := cloneEntry(e)
+	return &snapshot, nil
 }
 
-func (s *InMemoryModelsStore) Write(ctx context.Context, id string, e ModelsStoreEntry) error {
+func (s *InMemoryModelsStore) Write(ctx context.Context, providerID string, e ModelsStoreEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -64,16 +64,16 @@ func (s *InMemoryModelsStore) Write(ctx context.Context, id string, e ModelsStor
 	if s.entries == nil {
 		s.entries = make(map[string]ModelsStoreEntry)
 	}
-	s.entries[id] = snapshot
+	s.entries[providerID] = snapshot
 	return nil
 }
 
-func (s *InMemoryModelsStore) Delete(ctx context.Context, id string) error {
+func (s *InMemoryModelsStore) Delete(ctx context.Context, providerID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	delete(s.entries, id)
+	delete(s.entries, providerID)
 	return nil
 }

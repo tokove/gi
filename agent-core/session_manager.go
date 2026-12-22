@@ -160,15 +160,15 @@ func (m *SessionManager) path(leaf string) []int {
 	return path
 }
 
-// GetBranch returns the path to fromID, or the active path for an empty ID.
+// GetBranch returns the path to leafID, or the active path for an empty ID.
 // An unknown ID returns an empty path.
-func (m *SessionManager) GetBranch(fromID string) []SessionEntry {
+func (m *SessionManager) GetBranch(leafID string) []SessionEntry {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if fromID == "" {
-		fromID = m.leafID
+	if leafID == "" {
+		leafID = m.leafID
 	}
-	path := m.path(fromID)
+	path := m.path(leafID)
 	entries := make([]SessionEntry, len(path))
 	for i, index := range path {
 		entries[i] = m.entries[index]
@@ -218,13 +218,13 @@ func (m *SessionManager) AppendMessage(message ai.Message) (string, error) {
 
 // AppendUsage records a non-message charge on a detached manager. It does
 // not affect model selection or the active transcript.
-func (m *SessionManager) AppendUsage(kind, provider, model string, usage ai.Usage, note string) (string, error) {
+func (m *SessionManager) AppendUsage(kind, provider, modelID string, usage ai.Usage, note string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.attached {
 		return "", ErrBusy
 	}
-	return m.append(SessionEntry{Type: SessionUsage, Kind: kind, Provider: provider, ModelID: model, Usage: usage, Note: note}), nil
+	return m.append(SessionEntry{Type: SessionUsage, Kind: kind, Provider: provider, ModelID: modelID, Usage: usage, Note: note}), nil
 }
 
 // AppendModelChange records only the model identity on a detached manager.
@@ -300,7 +300,7 @@ func (m *SessionManager) AppendContextEdit(targetID string, replacement []ai.Con
 	switch msg := m.entries[target].Message.(type) {
 	case ai.UserMessage:
 	case ai.AssistantMessage:
-		if !slices.Equal(toolIDs(msg.Content), toolIDs(replacement)) {
+		if !slices.Equal(toolCallKeys(msg.Content), toolCallKeys(replacement)) {
 			return "", errors.New("agent: context edit cannot change tool calls")
 		}
 	case ai.ToolResultMessage:
@@ -313,14 +313,14 @@ func (m *SessionManager) AppendContextEdit(targetID string, replacement []ai.Con
 	return m.append(SessionEntry{Type: SessionContextEdit, TargetID: targetID, Replacement: slices.Clone(replacement)}), nil
 }
 
-func toolIDs(content []ai.Content) []string {
-	var ids []string
+func toolCallKeys(content []ai.Content) []string {
+	var keys []string
 	for _, block := range content {
 		if call, ok := block.(ai.ToolCall); ok {
-			ids = append(ids, call.ID, call.Name)
+			keys = append(keys, call.ID, call.Name)
 		}
 	}
-	return ids
+	return keys
 }
 
 // BuildSessionContext rebuilds the active transcript from the latest

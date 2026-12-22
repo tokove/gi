@@ -12,13 +12,13 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New returns an independent catalog. Requests default to MINIMAX_API_KEY.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "minimax",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		API:    anthropicmessages.API("https://api.minimax.io/anthropic"),
 		APIKey: func(context.Context) (string, error) {
 			return os.Getenv("MINIMAX_API_KEY"), nil

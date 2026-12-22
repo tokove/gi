@@ -26,13 +26,13 @@ func TestDeviceLogin(t *testing.T) {
 	for _, name := range []string{"xai", "meta"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			start, token := "https://auth.x.ai/oauth2/device/code", "https://auth.x.ai/oauth2/token"
+			deviceAuthURL, tokenURL := "https://auth.x.ai/oauth2/device/code", "https://auth.x.ai/oauth2/token"
 			if name == "meta" {
-				start = "https://auth.meta.com/oidc/device/authorization/"
-				token = "https://auth.meta.com/oidc/device/token/"
+				deviceAuthURL = "https://auth.meta.com/oidc/device/authorization/"
+				tokenURL = "https://auth.meta.com/oidc/device/token/"
 			}
 			notified := false
-			minted := 0
+			mintCalls := 0
 			client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 				defer r.Body.Close()
 				if r.Method != "POST" {
@@ -42,8 +42,8 @@ func TestDeviceLogin(t *testing.T) {
 					if name != "meta" || r.Header.Get("Authorization") != "Bearer identity" || r.Header.Get("X-Api-Version") != "1.0.0" {
 						t.Error("wrong mint request")
 					}
-					minted++
-					if minted == 1 {
+					mintCalls++
+					if mintCalls == 1 {
 						return oauthResponse(200, `{"api_key":"first"}`), nil
 					}
 					return oauthResponse(200, `{"api_key":"second"}`), nil
@@ -55,10 +55,10 @@ func TestDeviceLogin(t *testing.T) {
 					t.Error("missing host client ID")
 				}
 				switch r.URL.String() {
-				case start:
+				case deviceAuthURL:
 					return oauthResponse(200, `{"device_code":"private","user_code":"ABC","interval":1,`+
 						`"expires_in":30,"verification_uri":"https://example.org","verification_uri_complete":"https://example.org/verify"}`), nil
-				case token:
+				case tokenURL:
 					if !notified {
 						t.Error("polled before notifying host")
 					}
@@ -118,7 +118,7 @@ func TestDeviceLoginRejectsUnsafeResponse(t *testing.T) {
 	}
 }
 
-func TestCancelDeviceLogin(t *testing.T) {
+func TestDeviceLoginCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {

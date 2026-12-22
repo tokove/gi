@@ -49,7 +49,7 @@ func TestOfflineRefresh(t *testing.T) {
 	var keys, requests int
 	unavailable := errors.New("offline")
 	p := ai.Provider{
-		ID: "p", API: binding(fake("ok")),
+		ID: "p", API: streamBinding(fakeStream("ok")),
 		Models: []ai.Model{{ID: "baseline", API: "a"}},
 		APIKey: func(context.Context) (string, error) { keys++; return "key", nil },
 		FetchModels: func(_ context.Context, opts ai.RefreshModelsContext) ([]ai.Model, error) {
@@ -122,7 +122,7 @@ func TestCatalogWriteOrdering(t *testing.T) {
 	second := make(chan struct{})
 	var calls atomic.Int32
 	p := ai.Provider{
-		ID: "p", API: binding(fake("ok")),
+		ID: "p", API: streamBinding(fakeStream("ok")),
 		FetchModels: func(context.Context, ai.RefreshModelsContext) ([]ai.Model, error) {
 			name := "first"
 			if calls.Add(1) == 2 {

@@ -1,3 +1,4 @@
+// Package agent provides host-side facilities for running agents with gi.
 package agent
 
 import (
@@ -222,24 +223,28 @@ func (a *Agent) PeekQueuedMessages() []ai.Message {
 	return append(slices.Clone(a.steering.messages), a.followUp.messages...)
 }
 
+// HasQueuedMessages reports whether steering or follow-up input is waiting.
 func (a *Agent) HasQueuedMessages() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return len(a.steering.messages) > 0 || len(a.followUp.messages) > 0
 }
 
+// ClearSteeringQueue discards pending steering messages.
 func (a *Agent) ClearSteeringQueue() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.steering.clear()
 }
 
+// ClearFollowUpQueue discards pending follow-up messages.
 func (a *Agent) ClearFollowUpQueue() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.followUp.clear()
 }
 
+// ClearAllQueues discards all pending steering and follow-up messages.
 func (a *Agent) ClearAllQueues() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -411,7 +416,7 @@ func (a *Agent) run(ctx context.Context, prompts []ai.Message, execute func(cont
 	}
 	skipSteering := false
 	if len(prompts) == 0 {
-		if reason := canContinue(a.state.Messages); reason != nil {
+		if reason := validateContinue(a.state.Messages); reason != nil {
 			if reason == ErrAssistantLast {
 				prompts, skipSteering = a.queuedContinuation()
 			}
@@ -439,7 +444,7 @@ func (a *Agent) run(ctx context.Context, prompts []ai.Message, execute func(cont
 	if execute != nil {
 		return execute(ctx, prompts, input, cfg)
 	}
-	_, err = runLoop(ctx, prompts, input, cfg, a.process, prepare)
+	_, err = executeLoop(ctx, prompts, input, cfg, a.process, prepare)
 	return err
 }
 

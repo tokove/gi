@@ -11,6 +11,7 @@ import (
 	"github.com/tokove/gi/ai/internal/wire"
 )
 
+// Options configures native Anthropic Messages request settings.
 type Options struct {
 	// ThinkingEnabled overrides the default when set. False suppresses
 	// per-message effort updates on models that allow disabling thinking.

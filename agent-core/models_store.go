@@ -1,4 +1,3 @@
-// Package agent provides host-side facilities for running agents with gi.
 package agent
 
 import (
@@ -28,20 +27,20 @@ func NewFileModelsStore(dir string) *FileModelsStore {
 	return &FileModelsStore{dir: dir}
 }
 
-func (s *FileModelsStore) path(id string) (string, error) {
-	if s.dir == "" || id == "" {
+func (s *FileModelsStore) path(providerID string) (string, error) {
+	if s.dir == "" || providerID == "" {
 		return "", errors.New("agent: missing catalog directory or provider ID")
 	}
 	// A host-defined provider ID can contain separators or reserved filenames.
-	return filepath.Join(s.dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(id)))), nil
+	return filepath.Join(s.dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(providerID)))), nil
 }
 
 // Read returns an independent snapshot, or nil when no file exists.
-func (s *FileModelsStore) Read(ctx context.Context, id string) (*ai.ModelsStoreEntry, error) {
+func (s *FileModelsStore) Read(ctx context.Context, providerID string) (*ai.ModelsStoreEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	name, err := s.path(id)
+	name, err := s.path(providerID)
 	if err != nil {
 		return nil, err
 	}
@@ -66,11 +65,11 @@ func (s *FileModelsStore) Read(ctx context.Context, id string) (*ai.ModelsStoreE
 }
 
 // Write replaces one provider's catalog. Request headers are never persisted.
-func (s *FileModelsStore) Write(ctx context.Context, id string, entry ai.ModelsStoreEntry) error {
+func (s *FileModelsStore) Write(ctx context.Context, providerID string, entry ai.ModelsStoreEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	name, err := s.path(id)
+	name, err := s.path(providerID)
 	if err != nil {
 		return err
 	}
@@ -109,11 +108,11 @@ func (s *FileModelsStore) Write(ctx context.Context, id string, entry ai.ModelsS
 }
 
 // Delete removes just this provider's cached catalog. Missing files are ignored.
-func (s *FileModelsStore) Delete(ctx context.Context, id string) error {
+func (s *FileModelsStore) Delete(ctx context.Context, providerID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	name, err := s.path(id)
+	name, err := s.path(providerID)
 	if err != nil {
 		return err
 	}

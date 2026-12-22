@@ -22,8 +22,8 @@ type Options struct {
 type object = map[string]any
 
 // API binds a trusted service root without /v1.
-func API(root string) ai.ProviderStreams {
-	endpoint := strings.TrimRight(root, "/") + "/v1/chat/completions"
+func API(baseURL string) ai.ProviderStreams {
+	endpoint := strings.TrimRight(baseURL, "/") + "/v1/chat/completions"
 	return wire.API(func(out *wire.Output, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
 		headers := wire.Bearer(o.APIKey)
 		payload, err := encode(out.Model, in, o)

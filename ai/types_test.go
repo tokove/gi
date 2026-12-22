@@ -30,7 +30,7 @@ func TestTranscript(t *testing.T) {
 	}
 }
 
-func TestResult(t *testing.T) {
+func TestStreamResult(t *testing.T) {
 	cause := errors.New("disconnected")
 	for _, tc := range []struct {
 		event ai.EventType

@@ -9,13 +9,13 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-func binding(fn ai.StreamFunc) ai.ProviderStreams {
+func streamBinding(fn ai.StreamFunc) ai.ProviderStreams {
 	return ai.ProviderStreams{StreamSimple: fn, Stream: func(ctx context.Context, m ai.Model, c ai.Context, o ai.StreamOptions) ai.AssistantMessageEventStream {
 		return fn(ctx, m, c, ai.SimpleStreamOptions{StreamOptions: o})
 	}}
 }
 
-func fake(name string) ai.StreamFunc {
+func fakeStream(name string) ai.StreamFunc {
 	return func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 		return func(yield func(ai.AssistantMessageEvent) bool) {
 			if !yield(ai.AssistantMessageEvent{Type: ai.EventStart}) {
@@ -32,7 +32,7 @@ func fake(name string) ai.StreamFunc {
 func TestModels(t *testing.T) {
 	ms := ai.NewModels()
 	var stream ai.StreamFunc = ms.StreamSimple
-	p := ai.Provider{ID: "test", APIs: map[string]ai.ProviderStreams{"a": binding(fake("one")), "b": binding(fake("two"))},
+	p := ai.Provider{ID: "test", APIs: map[string]ai.ProviderStreams{"a": streamBinding(fakeStream("one")), "b": streamBinding(fakeStream("two"))},
 		Models: []ai.Model{{ID: "m", API: "b", Input: []string{"text"}}}}
 	if err := ms.SetProvider(p); err != nil {
 		t.Fatal(err)
@@ -77,11 +77,11 @@ func TestOptionsAndCancellation(t *testing.T) {
 	authErr := errors.New("unavailable")
 	p := ai.Provider{ID: "p", Defaults: ai.StreamOptions{MaxTokens: 42, Temperature: &def},
 		APIKey: func(context.Context) (string, error) { authCalls++; return "", authErr },
-		API: binding(func(ctx context.Context, m ai.Model, c ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		API: streamBinding(func(ctx context.Context, m ai.Model, c ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
 			if o.APIKey != "override" || o.MaxTokens != 42 || *o.Temperature != 0 || o.Thinking == nil || !*o.Thinking {
 				t.Fatal("wrong options")
 			}
-			return fake("ok")(ctx, m, c, o)
+			return fakeStream("ok")(ctx, m, c, o)
 		})}
 	if err := ms.SetProvider(p); err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestOptionsAndCancellation(t *testing.T) {
 
 func TestConcurrentReplacement(t *testing.T) {
 	ms := ai.NewModels()
-	p := ai.Provider{ID: "test", API: binding(fake("ok")), Models: []ai.Model{{ID: "m", API: "a"}}}
+	p := ai.Provider{ID: "test", API: streamBinding(fakeStream("ok")), Models: []ai.Model{{ID: "m", API: "a"}}}
 	if err := ms.SetProvider(p); err != nil {
 		t.Fatal(err)
 	}
@@ -138,12 +138,12 @@ func TestConcurrentReplacement(t *testing.T) {
 
 func TestSeparateProtocolEntryPoints(t *testing.T) {
 	ms := ai.NewModels()
-	b := binding(fake("simple"))
+	b := streamBinding(fakeStream("simple"))
 	b.Stream = func(ctx context.Context, m ai.Model, c ai.Context, o ai.StreamOptions) ai.AssistantMessageEventStream {
 		if o.ProtocolOptions != "native" || o.Headers.Get("X-Test") != "request" || o.Headers.Get("X-Other") != "model" {
 			t.Fatal("raw options or header precedence")
 		}
-		return fake("raw")(ctx, m, c, ai.SimpleStreamOptions{})
+		return fakeStream("raw")(ctx, m, c, ai.SimpleStreamOptions{})
 	}
 	model := ai.Model{ID: "m", API: "test", Headers: map[string][]string{"X-Test": {"model"}, "X-Other": {"model"}}, ThinkingLevelMap: map[ai.ThinkingLevel]string{ai.ThinkingHigh: "high"}}
 	p := ai.Provider{ID: "test", Models: []ai.Model{model}, API: b, Defaults: ai.StreamOptions{Headers: map[string][]string{"X-Other": {"default"}}}}
@@ -171,7 +171,7 @@ func TestProviderLifecycle(t *testing.T) {
 	ms := ai.NewModels()
 	add := func(id, name string) {
 		t.Helper()
-		p := ai.Provider{ID: id, APIs: map[string]ai.ProviderStreams{"a": binding(fake(name))}, Models: []ai.Model{{ID: name, API: "a", Input: []string{"text"}}}}
+		p := ai.Provider{ID: id, APIs: map[string]ai.ProviderStreams{"a": streamBinding(fakeStream(name))}, Models: []ai.Model{{ID: name, API: "a", Input: []string{"text"}}}}
 		if err := ms.SetProvider(p); err != nil {
 			t.Fatal(err)
 		}
@@ -220,7 +220,7 @@ func TestConcurrentProviderLifecycle(t *testing.T) {
 			for range 30 {
 				switch i {
 				case 0:
-					if err := ms.SetProvider(ai.Provider{ID: "p", API: binding(fake("ok"))}); err != nil {
+					if err := ms.SetProvider(ai.Provider{ID: "p", API: streamBinding(fakeStream("ok"))}); err != nil {
 						t.Error(err)
 					}
 				case 1:

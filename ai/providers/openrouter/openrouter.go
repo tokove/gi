@@ -14,14 +14,14 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New returns an independent catalog. Credentials default to OPENROUTER_API_KEY
 // at request time. The caller may override them per request.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "openrouter",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		APIs: map[string]ai.ProviderStreams{
 			"anthropic-messages": anthropicmessages.API("https://openrouter.ai/api"),
 			"openai-completions": openaicompletions.Compat{ThinkingFormat: "openrouter"}.API("https://openrouter.ai/api/v1"),

@@ -219,9 +219,9 @@ func TestProviderStreamEvent(t *testing.T) {
 			m := ai.Model{ID: "model", API: name, Provider: "test"}
 			p := ai.Provider{ID: m.Provider, API: bind(server.URL), Models: []ai.Model{m}}
 			count := 0
-			p.Defaults.OnProviderStreamEvent = func(c context.Context, event map[string]any, model ai.Model) error {
+			p.Defaults.OnProviderStreamEvent = func(hookCtx context.Context, event map[string]any, model ai.Model) error {
 				count++
-				if c.Err() != nil || model.ID != m.ID || event["n"] != json.Number("9007199254740993") {
+				if hookCtx.Err() != nil || model.ID != m.ID || event["n"] != json.Number("9007199254740993") {
 					t.Errorf("unexpected hook arguments %v %v", model, event)
 				}
 				clear(event)

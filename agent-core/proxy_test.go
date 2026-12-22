@@ -34,16 +34,17 @@ func TestStreamProxy(t *testing.T) {
 				}
 			}
 			Options struct {
-				MaxTokens, MaxRetryDelayMs int
-				SessionID                  string
-				Transport                  string
-				Metadata                   map[string]string
-				SamplingParams             map[string]float64
-				DisableContinuation        bool
+				MaxTokens           int
+				MaxRetryDelayMS     int `json:"maxRetryDelayMs"`
+				SessionID           string
+				Transport           string
+				Metadata            map[string]string
+				SamplingParams      map[string]float64
+				DisableContinuation bool
 			}
 		}
 		if json.Unmarshal(body, &req) != nil || req.Model.ID != "model" || req.Options.MaxTokens != 200 ||
-			req.Options.MaxRetryDelayMs != 100 || req.Options.SessionID != "s" ||
+			req.Options.MaxRetryDelayMS != 100 || req.Options.SessionID != "s" ||
 			req.Options.Transport != "sse" || req.Options.Metadata["key"] != "value" ||
 			req.Options.SamplingParams["top_p"] != 0.9 || !req.Options.DisableContinuation {
 			t.Error("incorrect request options")

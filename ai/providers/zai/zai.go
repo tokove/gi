@@ -12,13 +12,13 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New returns an independent catalog. Requests default to ZAI_API_KEY.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "zai",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		API:    openaicompletions.Compat{ThinkingFormat: "zai"}.API("https://api.z.ai/api/coding/paas/v4"),
 		APIKey: func(context.Context) (string, error) {
 			return os.Getenv("ZAI_API_KEY"), nil

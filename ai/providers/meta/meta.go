@@ -12,13 +12,13 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New returns an independent catalog. Requests default to META_API_KEY.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "meta",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		API:    openairesponses.API("https://api.meta.ai/v1"),
 		APIKey: func(context.Context) (string, error) {
 			return os.Getenv("META_API_KEY"), nil

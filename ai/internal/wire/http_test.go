@@ -20,7 +20,7 @@ func TestRetry(t *testing.T) {
 		after                 string
 	}{{429, 1, 2, "0"}, {500, 0, 1, "0"}, {401, 1, 1, "0"}, {503, 2, 1, "999"}} {
 		var calls atomic.Int32
-		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)
 			if string(b) != "body" {
 				t.Error("missing body")
@@ -30,11 +30,11 @@ func TestRetry(t *testing.T) {
 				w.WriteHeader(tc.status)
 			}
 		}))
-		body, err := Post(context.Background(), ai.Model{}, h.URL, []byte("body"), nil, ai.StreamOptions{MaxRetries: tc.retries})
+		body, err := Post(context.Background(), ai.Model{}, server.URL, []byte("body"), nil, ai.StreamOptions{MaxRetries: tc.retries})
 		if body != nil {
 			body.Close()
 		}
-		h.Close()
+		server.Close()
 		if int(calls.Load()) != tc.want || (err == nil) != (tc.want == 2) {
 			t.Fatal(tc, calls.Load(), err)
 		}
@@ -44,12 +44,12 @@ func TestRetry(t *testing.T) {
 func TestCancelRetry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
-	defer h.Close()
-	_, err := Post(ctx, ai.Model{}, h.URL, nil, nil, ai.StreamOptions{MaxRetries: 1})
+	defer server.Close()
+	_, err := Post(ctx, ai.Model{}, server.URL, nil, nil, ai.StreamOptions{MaxRetries: 1})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
@@ -57,16 +57,16 @@ func TestCancelRetry(t *testing.T) {
 
 func TestQuotaFailureIsTerminal(t *testing.T) {
 	var calls atomic.Int32
-	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		w.Header().Set("Retry-After", "0")
 		w.WriteHeader(http.StatusTooManyRequests)
 		io.WriteString(w, `{"error":{"code":"insufficient_quota","message":"sensitive"}}`)
 	}))
-	defer h.Close()
-	_, err := Post(context.Background(), ai.Model{}, h.URL, nil, nil, ai.StreamOptions{MaxRetries: 2})
-	var status *HTTPError
-	if !errors.As(err, &status) || status.StatusCode != 429 || calls.Load() != 1 || strings.Contains(err.Error(), "sensitive") || ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.Error}, err) {
+	defer server.Close()
+	_, err := Post(context.Background(), ai.Model{}, server.URL, nil, nil, ai.StreamOptions{MaxRetries: 2})
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != 429 || calls.Load() != 1 || strings.Contains(err.Error(), "sensitive") || ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.Error}, err) {
 		t.Fatal(err, calls.Load())
 	}
 }

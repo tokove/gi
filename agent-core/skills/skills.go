@@ -38,7 +38,7 @@ var validName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // Supply user roots before project roots for Pi's precedence. Directory links
 // are followed, so trust the entire tree. Cancellation stops traversal.
 func Load(ctx context.Context, paths ...string) ([]Skill, []Diagnostic, error) {
-	var skills []Skill
+	var list []Skill
 	var diagnostics []Diagnostic
 	seen := make(map[string]bool)
 	names := make(map[string]string)
@@ -47,12 +47,12 @@ func Load(ctx context.Context, paths ...string) ([]Skill, []Diagnostic, error) {
 	}
 
 	add := func(path string) {
-		real, err := filepath.EvalSymlinks(path)
+		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
 			warn(path, "cannot resolve file")
 			return
 		}
-		if seen[real] {
+		if seen[resolved] {
 			return
 		}
 		file, err := os.Open(path)
@@ -91,9 +91,9 @@ func Load(ctx context.Context, paths ...string) ([]Skill, []Diagnostic, error) {
 			diagnostics = append(diagnostics, Diagnostic{Path: path, Message: "duplicate skill name", WinnerPath: winner})
 			return
 		}
-		seen[real] = true
+		seen[resolved] = true
 		names[name] = path
-		skills = append(skills, Skill{Name: name, Description: desc, FilePath: path, BaseDir: dir, DisableModelInvocation: data["disable-model-invocation"] == true})
+		list = append(list, Skill{Name: name, Description: desc, FilePath: path, BaseDir: dir, DisableModelInvocation: data["disable-model-invocation"] == true})
 	}
 
 	var scan func(string, bool, ignore.Rules)
@@ -101,16 +101,16 @@ func Load(ctx context.Context, paths ...string) ([]Skill, []Diagnostic, error) {
 		if ctx.Err() != nil {
 			return
 		}
-		real, err := filepath.EvalSymlinks(dir)
+		resolved, err := filepath.EvalSymlinks(dir)
 		if err != nil {
 			warn(dir, "cannot resolve directory")
 			return
 		}
-		if seen[real] {
+		if seen[resolved] {
 			return
 		}
-		seen[real] = true
-		defer delete(seen, real)
+		seen[resolved] = true
+		defer delete(seen, resolved)
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			warn(dir, "cannot read directory")
@@ -166,7 +166,7 @@ func Load(ctx context.Context, paths ...string) ([]Skill, []Diagnostic, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	return skills, diagnostics, nil
+	return list, diagnostics, nil
 }
 
 func header(ctx context.Context, r *bufio.Reader) ([]byte, error) {
@@ -230,9 +230,9 @@ func (s Skill) Read(ctx context.Context) (string, error) {
 
 // FormatForPrompt lists discoverable skills for agents with a read tool.
 // Manual-only skills remain available to the host through Skill.Read.
-func FormatForPrompt(skills []Skill) string {
+func FormatForPrompt(list []Skill) string {
 	var out strings.Builder
-	for _, s := range skills {
+	for _, s := range list {
 		if s.DisableModelInvocation {
 			continue
 		}

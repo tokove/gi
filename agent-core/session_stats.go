@@ -43,16 +43,16 @@ func (p SessionProjection) estimateTokens(active Context, includeTools bool) int
 // GetContextUsage returns a detached snapshot, or nil for an unknown window.
 // It is safe to call from event listeners during a run.
 func (s *AgentSession) GetContextUsage() *ContextUsage {
-	return s.stats(false).ContextUsage
+	return s.collectStats(false).ContextUsage
 }
 
 // GetSessionStats returns a detached snapshot, including tool and summary
 // charges. It is safe to call from event listeners during a run.
 func (s *AgentSession) GetSessionStats() SessionStats {
-	return s.stats(true)
+	return s.collectStats(true)
 }
 
-func (s *AgentSession) stats(totals bool) SessionStats {
+func (s *AgentSession) collectStats(totals bool) SessionStats {
 	a, m := s.agent, s.manager
 	a.mu.Lock()
 	window, active := a.state.Model.ContextWindow, a.state.Context

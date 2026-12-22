@@ -24,10 +24,10 @@ type Options struct {
 type object = map[string]any
 
 // API binds a trusted root including the API version.
-func API(root string) ai.ProviderStreams {
+func API(baseURL string) ai.ProviderStreams {
 	return wire.API(func(out *wire.Output, in ai.Context, opts ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
 		m := out.Model
-		endpoint := strings.TrimRight(root, "/") + "/models/" + url.PathEscape(m.ID) + ":streamGenerateContent?alt=sse"
+		endpoint := strings.TrimRight(baseURL, "/") + "/models/" + url.PathEscape(m.ID) + ":streamGenerateContent?alt=sse"
 		headers := make(http.Header)
 		if opts.APIKey != "" {
 			headers.Set("X-Goog-Api-Key", opts.APIKey)

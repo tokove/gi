@@ -71,9 +71,9 @@ func Login(ctx context.Context, client *http.Client, callbackBase string, author
 	if err != nil {
 		return auth.Credential{}, err
 	}
-	exchange, cancelExchange := context.WithTimeout(ctx, 30*time.Second)
+	exchangeCtx, cancelExchange := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelExchange()
-	req, err := http.NewRequestWithContext(exchange, http.MethodPost, "https://openrouter.ai/api/v1/auth/keys", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(exchangeCtx, http.MethodPost, "https://openrouter.ai/api/v1/auth/keys", bytes.NewReader(body))
 	if err != nil {
 		return auth.Credential{}, err
 	}

@@ -179,8 +179,14 @@ func TestFailures(t *testing.T) {
 }
 
 func TestStopReading(t *testing.T) {
-	for _, abort := range []bool{true, false} {
-		t.Run(fmt.Sprint(abort), func(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		abort bool
+	}{
+		{"cancel", true},
+		{"early_break", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			closed := make(chan struct{})
@@ -193,7 +199,7 @@ func TestStopReading(t *testing.T) {
 			var stopped bool
 			for e := range stream(ctx, testModel, ai.Context{}, ai.SimpleStreamOptions{}) {
 				if e.Type == ai.EventStart {
-					if !abort {
+					if !tc.abort {
 						break
 					}
 					cancel()
@@ -202,7 +208,7 @@ func TestStopReading(t *testing.T) {
 					stopped = errors.Is(e.Err, context.Canceled) && e.Message.StopReason == ai.Aborted
 				}
 			}
-			if stopped != abort {
+			if stopped != tc.abort {
 				t.Fatal("unexpected cancellation result")
 			}
 			select {

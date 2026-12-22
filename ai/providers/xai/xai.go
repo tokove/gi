@@ -13,14 +13,14 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New returns an independent catalog. Credentials default to XAI_API_KEY
 // at request time. The caller may override them per request.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "xai",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		API:    openairesponses.API("https://api.x.ai/v1"),
 		APIKey: func(context.Context) (string, error) {
 			return os.Getenv("XAI_API_KEY"), nil

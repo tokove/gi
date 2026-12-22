@@ -12,13 +12,13 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New creates an independent catalog. Requests default to MISTRAL_API_KEY.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "mistral",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		API:    mistralconversations.API("https://api.mistral.ai"),
 		APIKey: func(context.Context) (string, error) { return os.Getenv("MISTRAL_API_KEY"), nil },
 	}

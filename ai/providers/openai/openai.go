@@ -13,14 +13,14 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New returns an independent catalog. Credentials default to OPENAI_API_KEY
 // at request time. The caller may override them per request.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "openai",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		API:    openairesponses.API("https://api.openai.com/v1"),
 		APIKey: func(context.Context) (string, error) {
 			return os.Getenv("OPENAI_API_KEY"), nil

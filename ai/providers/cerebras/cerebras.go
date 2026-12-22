@@ -12,13 +12,13 @@ import (
 )
 
 //go:embed models.json
-var models string
+var modelsJSON string
 
 // New returns an independent catalog. Requests default to CEREBRAS_API_KEY.
 func New() ai.Provider {
 	return ai.Provider{
 		ID:     "cerebras",
-		Models: catalog.Decode(models),
+		Models: catalog.Decode(modelsJSON),
 		API:    openaicompletions.Compat{UseMaxCompletionTokens: true}.API("https://api.cerebras.ai/v1"),
 		APIKey: func(context.Context) (string, error) {
 			return os.Getenv("CEREBRAS_API_KEY"), nil

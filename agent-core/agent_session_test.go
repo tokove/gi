@@ -122,17 +122,18 @@ func TestModelCompactionBudgets(t *testing.T) {
 	}
 	delete(settings.ModelOverrides, "local/bad")
 	for _, tc := range []struct {
+		name         string
 		provider, id string
 		usage, keep  int
 		compact      bool
 	}{
-		{"local", "tiny", 80, 1, true},
-		{"local", "tiny", 79, 1, false},
-		{"other", "tiny", 80, 1, false},
-		{"local", "zero", 95, 1, false},
-		{"local", "keep", 95, 20000, true},
+		{"local/tiny_over_budget", "local", "tiny", 80, 1, true},
+		{"local/tiny_within_budget", "local", "tiny", 79, 1, false},
+		{"other/tiny", "other", "tiny", 80, 1, false},
+		{"local/zero", "local", "zero", 95, 1, false},
+		{"local/keep", "local", "keep", 95, 20000, true},
 	} {
-		t.Run(tc.provider+"/"+tc.id, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			settings.KeepRecentTokens = tc.keep
 			a := agent.New(agent.Options{
 				InitialState: agent.Context{Messages: []ai.Message{

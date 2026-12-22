@@ -18,7 +18,7 @@ func TestRefreshCatalog(t *testing.T) {
 		{ID: "extra", API: "a", Input: []string{"text"}},
 	}
 	p := ai.Provider{
-		ID: "p", API: binding(fake("ok")), Models: []ai.Model{baseline},
+		ID: "p", API: streamBinding(fakeStream("ok")), Models: []ai.Model{baseline},
 		APIKey: func(context.Context) (string, error) { return "key", nil },
 		FetchModels: func(ctx context.Context, o ai.RefreshModelsContext) ([]ai.Model, error) {
 			if o.Auth.APIKey != "key" || !o.Force {
@@ -35,7 +35,7 @@ func TestRefreshCatalog(t *testing.T) {
 	}
 	failure := errors.New("fetch failed")
 	bad := ai.Provider{
-		ID: "bad", API: binding(fake("bad")),
+		ID: "bad", API: streamBinding(fakeStream("bad")),
 		FetchModels: func(context.Context, ai.RefreshModelsContext) ([]ai.Model, error) { return nil, failure },
 	}
 	if err := ms.SetProvider(bad); err != nil {
@@ -78,7 +78,7 @@ func TestRefreshSuperseded(t *testing.T) {
 			started := make(chan struct{})
 			var count atomic.Int32
 			p := ai.Provider{
-				ID: "p", API: binding(fake("ok")),
+				ID: "p", API: streamBinding(fakeStream("ok")),
 				FetchModels: func(ctx context.Context, o ai.RefreshModelsContext) ([]ai.Model, error) {
 					name := "current"
 					if count.Add(1) == 1 {

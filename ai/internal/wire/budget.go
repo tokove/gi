@@ -60,13 +60,13 @@ func estimateContextTokens(in ai.Context) int {
 		latest = max(latest, timestamp)
 	}
 	if start == 0 {
-		total = textTokens(chars(in.SystemPrompt))
+		total = textTokens(utf16Len(in.SystemPrompt))
 		if len(in.Tools) > 0 {
 			var buf bytes.Buffer
 			encoder := json.NewEncoder(&buf)
 			encoder.SetEscapeHTML(false)
 			if encoder.Encode(in.Tools) == nil {
-				total += textTokens(chars(buf.String()) - 1)
+				total += textTokens(utf16Len(buf.String()) - 1)
 			}
 		}
 	}
@@ -74,7 +74,7 @@ func estimateContextTokens(in ai.Context) int {
 		var blocks []ai.Content
 		switch m := message.(type) {
 		case ai.SystemMessage:
-			total += textTokens(chars(ai.GetSystemMessageText(m)))
+			total += textTokens(utf16Len(ai.GetSystemMessageText(m)))
 		case ai.UserMessage:
 			blocks = m.Content
 		case ai.AssistantMessage:
@@ -86,17 +86,17 @@ func estimateContextTokens(in ai.Context) int {
 		for _, block := range blocks {
 			switch b := block.(type) {
 			case ai.TextContent:
-				n += chars(b.Text)
+				n += utf16Len(b.Text)
 			case ai.ImageContent:
 				n += 4800
 			case ai.ThinkingContent:
-				n += chars(b.Thinking)
+				n += utf16Len(b.Thinking)
 			case ai.ToolCall:
 				var buf bytes.Buffer
 				if json.Compact(&buf, b.Arguments) != nil {
 					buf.WriteString("[unserializable]")
 				}
-				n += chars(b.Name) + chars(buf.String())
+				n += utf16Len(b.Name) + utf16Len(buf.String())
 			}
 		}
 		total += textTokens(n)
@@ -104,8 +104,8 @@ func estimateContextTokens(in ai.Context) int {
 	return total
 }
 
-// Pi counts UTF-16 code units, including surrogate pairs.
-func chars(s string) int {
+// utf16Len counts UTF-16 code units, including surrogate pairs, matching Pi.
+func utf16Len(s string) int {
 	n := 0
 	for _, r := range s {
 		n++

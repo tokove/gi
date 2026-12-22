@@ -176,6 +176,7 @@ type Usage struct {
 	Cost                                                         UsageCost
 }
 
+// StopReason identifies why an assistant message ended.
 type StopReason string
 
 const (
@@ -265,6 +266,7 @@ type SimpleStreamOptions struct {
 	ToolChoice      ToolChoice
 }
 
+// EventType identifies a normalized assistant stream event.
 type EventType string
 
 const (

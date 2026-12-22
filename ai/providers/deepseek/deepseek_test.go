@@ -13,11 +13,11 @@ import (
 	"github.com/tokove/gi/ai/providers/deepseek"
 )
 
-type roundTrip func(*http.Request) (*http.Response, error)
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestDeepSeek(t *testing.T) {
+func TestProviderStream(t *testing.T) {
 	t.Setenv("DEEPSEEK_API_KEY", "")
 	ms := ai.NewModels()
 	if err := ms.SetProvider(deepseek.New()); err != nil {
@@ -29,7 +29,7 @@ func TestDeepSeek(t *testing.T) {
 	}
 	ctx := context.Background()
 	calls := 0
-	opts := ai.StreamOptions{HTTPClient: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+	opts := ai.StreamOptions{HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
 		defer r.Body.Close()
 		if r.URL.String() != "https://api.deepseek.com/chat/completions" || r.Header.Get("Authorization") != "Bearer fake" {

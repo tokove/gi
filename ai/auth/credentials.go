@@ -30,8 +30,8 @@ type Check struct {
 // Supply only the callbacks needed by the provider. Each must honor ctx.
 type Interaction struct {
 	Prompt       func(ctx context.Context, providerID string) (string, error)
-	Notify       func(context.Context, DeviceCode) error
-	Authorize    func(context.Context, string) (string, error)
+	Notify       func(ctx context.Context, code DeviceCode) error
+	Authorize    func(ctx context.Context, authURL string) (redirectURL string, err error)
 	CallbackBase string
 	HTTPClient   *http.Client
 }
@@ -72,13 +72,13 @@ type InMemoryCredentialStore struct {
 	writers map[string]chan struct{}
 }
 
-func (s *InMemoryCredentialStore) Read(ctx context.Context, id string) (Credential, error) {
+func (s *InMemoryCredentialStore) Read(ctx context.Context, providerID string) (Credential, error) {
 	if err := ctx.Err(); err != nil {
 		return Credential{}, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.values[id], nil
+	return s.values[providerID], nil
 }
 
 func (s *InMemoryCredentialStore) List(ctx context.Context) ([]CredentialInfo, error) {
@@ -101,8 +101,8 @@ func (s *InMemoryCredentialStore) List(ctx context.Context) ([]CredentialInfo, e
 
 // acquire reserves one provider until release. The global lock is never
 // held across a host callback or a wait for another writer.
-func (s *InMemoryCredentialStore) acquire(ctx context.Context, id string) (func(), error) {
-	if id == "" {
+func (s *InMemoryCredentialStore) acquire(ctx context.Context, providerID string) (func(), error) {
+	if providerID == "" {
 		return nil, errors.New("auth: empty provider ID")
 	}
 	for {
@@ -110,7 +110,7 @@ func (s *InMemoryCredentialStore) acquire(ctx context.Context, id string) (func(
 			return nil, err
 		}
 		s.mu.Lock()
-		if done := s.writers[id]; done != nil {
+		if done := s.writers[providerID]; done != nil {
 			s.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -124,11 +124,11 @@ func (s *InMemoryCredentialStore) acquire(ctx context.Context, id string) (func(
 			s.values = make(map[string]Credential)
 		}
 		done := make(chan struct{})
-		s.writers[id] = done
+		s.writers[providerID] = done
 		s.mu.Unlock()
 		return func() {
 			s.mu.Lock()
-			delete(s.writers, id)
+			delete(s.writers, providerID)
 			close(done)
 			s.mu.Unlock()
 		}, nil
@@ -137,13 +137,13 @@ func (s *InMemoryCredentialStore) acquire(ctx context.Context, id string) (func(
 
 // Modify calls update at most once. The callback must not write the same
 // provider recursively. It may read the store or update other providers.
-func (s *InMemoryCredentialStore) Modify(ctx context.Context, id string, update func(Credential) (Credential, error)) (Credential, error) {
-	release, err := s.acquire(ctx, id)
+func (s *InMemoryCredentialStore) Modify(ctx context.Context, providerID string, update func(Credential) (Credential, error)) (Credential, error) {
+	release, err := s.acquire(ctx, providerID)
 	if err != nil {
 		return Credential{}, err
 	}
 	defer release()
-	current, err := s.Read(ctx, id)
+	current, err := s.Read(ctx, providerID)
 	if err != nil {
 		return Credential{}, err
 	}
@@ -155,19 +155,19 @@ func (s *InMemoryCredentialStore) Modify(ctx context.Context, id string, update 
 		return Credential{}, errors.New("auth: invalid credential")
 	}
 	s.mu.Lock()
-	s.values[id] = next
+	s.values[providerID] = next
 	s.mu.Unlock()
 	return next, nil
 }
 
-func (s *InMemoryCredentialStore) Delete(ctx context.Context, id string) error {
-	release, err := s.acquire(ctx, id)
+func (s *InMemoryCredentialStore) Delete(ctx context.Context, providerID string) error {
+	release, err := s.acquire(ctx, providerID)
 	if err != nil {
 		return err
 	}
 	defer release()
 	s.mu.Lock()
-	delete(s.values, id)
+	delete(s.values, providerID)
 	s.mu.Unlock()
 	return nil
 }
@@ -192,10 +192,10 @@ type DeviceCode struct {
 type OAuthProvider struct {
 	// Login handles an interactive sign-in. Models.Login falls back to
 	// LoginDevice for providers using the device authorization flow.
-	Login func(context.Context, Interaction) (Credential, error)
+	Login func(ctx context.Context, in Interaction) (Credential, error)
 	// LoginDevice is optional. The host presents the code, then saves the
 	// returned credential via CredentialStore.Modify.
-	LoginDevice func(context.Context, func(context.Context, DeviceCode) error) (Credential, error)
-	Refresh     func(context.Context, Credential) (Credential, error)
-	ToAuth      func(context.Context, Credential) (ModelAuth, error)
+	LoginDevice func(ctx context.Context, notify func(context.Context, DeviceCode) error) (Credential, error)
+	Refresh     func(ctx context.Context, current Credential) (Credential, error)
+	ToAuth      func(ctx context.Context, cred Credential) (ModelAuth, error)
 }

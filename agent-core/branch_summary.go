@@ -21,11 +21,11 @@ func (s *AgentSession) NavigateTree(id string) (string, error) {
 // NavigateTreeWithSummary requests a summary of the branch being left.
 // The model sees only the old path after the common ancestor. Cancel ctx
 // or call Agent.Abort to stop the request. Errors leave the leaf unchanged.
-func (s *AgentSession) NavigateTreeWithSummary(ctx context.Context, id string, options compaction.BranchSummaryOptions) (string, error) {
-	return s.navigateTree(ctx, id, &options)
+func (s *AgentSession) NavigateTreeWithSummary(ctx context.Context, id string, opts compaction.BranchSummaryOptions) (string, error) {
+	return s.navigateTree(ctx, id, &opts)
 }
 
-func (s *AgentSession) navigateTree(ctx context.Context, id string, options *compaction.BranchSummaryOptions) (text string, err error) {
+func (s *AgentSession) navigateTree(ctx context.Context, id string, opts *compaction.BranchSummaryOptions) (text string, err error) {
 	if !s.mu.TryLock() {
 		return "", ErrBusy
 	}
@@ -62,7 +62,7 @@ func (s *AgentSession) navigateTree(ctx context.Context, id string, options *com
 		a.mu.Unlock()
 		return text, nil
 	}
-	if options == nil {
+	if opts == nil {
 		s.installBranch(id, compaction.Result{})
 		a.mu.Unlock()
 		return text, nil
@@ -74,7 +74,7 @@ func (s *AgentSession) navigateTree(ctx context.Context, id string, options *com
 	ctx = a.begin(ctx)
 	a.mu.Unlock()
 	defer func() { a.finish(err) }()
-	messages, files, err := m.branchMessages(ctx, id, cfg.Model.ContextWindow, options.ReserveTokens)
+	messages, files, err := m.branchMessages(ctx, id, cfg.Model.ContextWindow, opts.ReserveTokens)
 	if err != nil {
 		return "", err
 	}
@@ -86,7 +86,7 @@ func (s *AgentSession) navigateTree(ctx context.Context, id string, options *com
 		// Historical file paths may have been removed by the host.
 		files = compaction.Details{}
 	}
-	result, err := compaction.GenerateBranchSummary(ctx, messages, files, cfg.Model, s.summaryStream(cfg.Stream, "branchSummary", ""), cfg.StreamOptions, *options)
+	result, err := compaction.GenerateBranchSummary(ctx, messages, files, cfg.Model, s.summaryStream(cfg.Stream, "branchSummary", ""), cfg.StreamOptions, *opts)
 	if err != nil {
 		return "", err
 	}

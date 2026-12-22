@@ -46,6 +46,7 @@ type Models struct {
 	writes    map[string]chan struct{}
 }
 
+// NewModels returns a registry with independent in-memory credential and catalog stores.
 func NewModels() *Models {
 	return &Models{
 		Credentials: &auth.InMemoryCredentialStore{},
@@ -140,8 +141,8 @@ func cloneProvider(p Provider) Provider {
 // GetProvider returns a copy of the provider, or an error for an unknown ID.
 // Clients, functions and opaque protocol options remain shared and must be
 // treated as read-only. Provider defaults may include credentials.
-func (ms *Models) GetProvider(id string) (Provider, error) {
-	p, err := ms.provider(id)
+func (ms *Models) GetProvider(providerID string) (Provider, error) {
+	p, err := ms.lookupProvider(providerID)
 	if err != nil {
 		return Provider{}, err
 	}
@@ -162,13 +163,13 @@ func (ms *Models) GetProviders() []Provider {
 
 // DeleteProvider removes a registration. Requests that have already resolved
 // it keep their existing binding. Unknown IDs are ignored.
-func (ms *Models) DeleteProvider(id string) {
+func (ms *Models) DeleteProvider(providerID string) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	if _, ok := ms.providers[id]; ok {
-		ms.removeRefresh(id)
-		delete(ms.providers, id)
-		i := slices.Index(ms.order, id)
+	if _, ok := ms.providers[providerID]; ok {
+		ms.removeRefresh(providerID)
+		delete(ms.providers, providerID)
+		i := slices.Index(ms.order, providerID)
 		ms.order = slices.Delete(ms.order, i, i+1)
 	}
 }
@@ -184,27 +185,27 @@ func (ms *Models) ClearProviders() {
 	ms.order = nil
 }
 
-func (ms *Models) provider(id string) (Provider, error) {
+func (ms *Models) lookupProvider(providerID string) (Provider, error) {
 	ms.mu.RLock()
 	defer ms.mu.RUnlock()
-	p, ok := ms.providers[id]
+	p, ok := ms.providers[providerID]
 	if !ok {
-		return Provider{}, fmt.Errorf("ai: unknown provider %q", id)
+		return Provider{}, fmt.Errorf("ai: unknown provider %q", providerID)
 	}
 	return p, nil
 }
 
 // GetModels returns a caller-owned snapshot of one catalog, or of all
 // catalogs in registration order if the provider ID is omitted.
-func (ms *Models) GetModels(provider ...string) ([]Model, error) {
-	if len(provider) > 1 {
+func (ms *Models) GetModels(providerID ...string) ([]Model, error) {
+	if len(providerID) > 1 {
 		return nil, errors.New("ai: expected at most one provider ID")
 	}
 	ms.mu.RLock()
 	defer ms.mu.RUnlock()
 	ids := ms.order
-	if len(provider) == 1 {
-		ids = provider
+	if len(providerID) == 1 {
+		ids = providerID
 	}
 	var models []Model
 	for _, id := range ids {
@@ -220,21 +221,21 @@ func (ms *Models) GetModels(provider ...string) ([]Model, error) {
 }
 
 // GetModel returns a detached model description.
-func (ms *Models) GetModel(provider, id string) (Model, error) {
-	p, err := ms.provider(provider)
+func (ms *Models) GetModel(providerID, modelID string) (Model, error) {
+	p, err := ms.lookupProvider(providerID)
 	if err != nil {
 		return Model{}, err
 	}
 	for _, m := range p.Models {
-		if m.ID == id {
+		if m.ID == modelID {
 			return cloneModel(m), nil
 		}
 	}
-	return Model{}, fmt.Errorf("ai: unknown model %q for provider %q", id, provider)
+	return Model{}, fmt.Errorf("ai: unknown model %q for provider %q", modelID, providerID)
 }
 
 func (ms *Models) options(ctx context.Context, p Provider, model Model, opts StreamOptions) (StreamOptions, error) {
-	resolved, err := ms.resolveAuth(ctx, p, model, opts, nil)
+	resolved, err := ms.resolveProviderAuth(ctx, p, model, opts, nil)
 	if err != nil {
 		return StreamOptions{}, err
 	}
@@ -321,7 +322,7 @@ func (ms *Models) dispatch(ctx context.Context, model Model, opts StreamOptions,
 			fail(err)
 			return
 		}
-		p, err := ms.provider(model.Provider)
+		p, err := ms.lookupProvider(model.Provider)
 		if err != nil {
 			fail(err)
 			return
