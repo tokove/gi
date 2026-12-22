@@ -1,23 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="gi">
   <defs>
-    <linearGradient id="gi" gradientUnits="userSpaceOnUse" x1="22" y1="6" x2="36" y2="34">
-      <stop offset="0" stop-color="#EA4335"/>
-      <stop offset="0.21" stop-color="#FF7730"/>
-      <stop offset="0.36" stop-color="#FBBC04"/>
-      <stop offset="0.48" stop-color="#FFCE12"/>
-      <stop offset="0.69" stop-color="#34A853"/>
-      <stop offset="0.81" stop-color="#09B18D"/>
-      <stop offset="1" stop-color="#4285F4"/>
-    </linearGradient>
-    <linearGradient id="stem" gradientUnits="userSpaceOnUse" x1="15" y1="58" x2="46" y2="44">
-      <stop offset="0" stop-color="#34A853"/>
-      <stop offset="0.32" stop-color="#09B18D"/>
-      <stop offset="0.85" stop-color="#4285F4"/>
+    <linearGradient id="gi" gradientUnits="userSpaceOnUse" x1="20" y1="4" x2="43" y2="58">
+      <stop offset="0" stop-color="#006AE4"/>
+      <stop offset="0.15" stop-color="#0094FA"/>
+      <stop offset="0.27" stop-color="#78C9FF"/>
+      <stop offset="0.38" stop-color="#168CF6"/>
+      <stop offset="0.55" stop-color="#003ABF"/>
+      <stop offset="0.68" stop-color="#004CCC"/>
+      <stop offset="0.86" stop-color="#008EF4"/>
+      <stop offset="1" stop-color="#83BCFF"/>
     </linearGradient>
   </defs>
   <g fill="url(#gi)">
     <path d="M42 4H24A20 20 0 0 0 24 44H46V30H24A6 6 0 0 1 24 18H42Z"/>
-    <path fill="url(#stem)" d="M46 22H60V40A20 20 0 0 1 40 60H14V48H42A4 4 0 0 0 46 44Z"/>
-    <path fill="#EA4335" d="M46 4H60V18H46Z"/>
+    <path d="M46 22H60V40A20 20 0 0 1 40 60H14V48H42A4 4 0 0 0 46 44Z"/>
+    <path d="M46 4H60V18H46Z"/>
   </g>
 </svg>
