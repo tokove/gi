@@ -1,5 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="gi">
-  <path fill="#5876A1" d="M42 4H24A20 20 0 0 0 24 44H46V30H24A6 6 0 0 1 24 18H42Z"/>
-  <path fill="#78ADA6" d="M46 22H60V40A20 20 0 0 1 40 60H14V48H42A4 4 0 0 0 46 44Z"/>
-  <path fill="#ED986F" d="M46 4H60V18H46Z"/>
+  <defs>
+    <linearGradient id="gi" gradientUnits="userSpaceOnUse" x1="12" y1="50" x2="54" y2="5">
+      <stop offset="0" stop-color="#3689FA"/>
+      <stop offset="0.42" stop-color="#627EF6"/>
+      <stop offset="0.72" stop-color="#A476D9"/>
+      <stop offset="1" stop-color="#F17883"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#gi)">
+    <path d="M42 4H24A20 20 0 0 0 24 44H46V30H24A6 6 0 0 1 24 18H42Z"/>
+    <path d="M46 22H60V40A20 20 0 0 1 40 60H14V48H42A4 4 0 0 0 46 44Z"/>
+    <path d="M46 4H60V18H46Z"/>
+  </g>
 </svg>
