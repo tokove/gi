@@ -5,14 +5,14 @@
 ### Added
 
 - Added two Go 1.23 modules. Applications can use [ai](ai/) independently or inject a model stream into [agent-core](agent-core/).
-- Added per-instance model registries with 15 opt-in [providers](README.md#provider-bindings) and five streaming protocols. Native and portable calls support text, reasoning, tool calls, usage and cost estimates.
+- Added per-instance model registries with 15 opt-in [providers](docs/guide.md#provider-bindings) and five streaming protocols. Native and portable calls support text, reasoning, tool calls, usage and cost estimates.
 - Added credential checks, login, logout, OAuth refresh and offline catalog restoration. Hosts can supply credential and catalog storage.
 - Added hooks for request payloads, HTTP responses and native stream events. Compatible Responses and Anthropic models can record and replay per-message reasoning effort.
 - Added a stateful agent and standalone loop with streaming events, steering, follow-ups, cancellation, per-turn preparation and a Pi proxy client.
 - Added `LoopConfig.GetAPIKey` to resolve short-lived credentials for each assistant request. Session retries look up the current provider again.
 - Added schema validation, host authorization hooks and standalone tool execution. Parallel tool batches return results in call order.
 - Added optional in-memory sessions with branching, context edits, restoration, usage totals, compaction and model retry policies.
-- Added opt-in [local tools](README.md#local-tools), [skills](README.md#skills) and [direct MCP tools](README.md#mcp-tools) over host-provided transports.
+- Added opt-in [local tools](docs/guide.md#local-tools), [skills](docs/guide.md#skills) and [direct MCP tools](docs/guide.md#mcp-tools) over host-provided transports.
 
 ### Changed
 
