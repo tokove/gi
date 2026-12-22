@@ -90,7 +90,7 @@ This layout describes intended responsibilities, not a requirement to create pac
 
 Follow Pi's Models collection.
 
-- Each `Models` instance owns its provider registry and exposes `SetProvider`, `GetModel`, `Stream`, `Complete`, `StreamSimple`, and `CompleteSimple`.
+- Each `Models` instance owns its provider registry and exposes `SetProvider`, `Model`, `Stream`, `Complete`, `StreamSimple`, and `CompleteSimple`.
 - Avoid a separate `Client`, mutable global registries, and init-time registration.
 - `Model` describes identity, capabilities, limits, provider ID, and API ID. Keep stream functions off the model.
 - For a request, `Models` looks up the provider by `Model.Provider`, resolves credentials and request options, then calls the provider. Explicit request options take precedence over defaults.
@@ -126,10 +126,10 @@ Follow Pi Agent Core. Keep agent state and interaction in `agent.go`, the execut
 
 ### Sessions
 
-Follow Pi's `AgentSession` and `SessionManager`.
+Follow Pi's `AgentSession` (named `Session` in `agent`) and `SessionManager`.
 
-- An optional `AgentSession` coordinates an `Agent` and a `SessionManager`. Delegate execution to the same agent loop.
-- `AgentSession` subscribes to agent events, records completed messages on `message_end`, and coordinates compaction.
+- An optional `Session` coordinates an `Agent` and a `SessionManager`. Delegate execution to the same agent loop.
+- `Session` subscribes to agent events, records completed messages on `message_end`, and coordinates compaction.
 - `SessionManager` owns history entries and derives the active messages used to initialize or refresh the agent after restoring or compacting a session.
 - Start with in-memory history. Leave durable persistence to the host. Do not introduce a storage abstraction in anticipation of future persistence requirements.
 - Give concurrent sessions independent agents. Prevent overlapping runs on the same session by default.
@@ -156,7 +156,7 @@ Move reusable session management, compaction, Skills, and built-in tool behavior
 ## Model context and compaction
 
 - Before each model call, apply optional context transforms to the active messages, then convert the result into model input. The loop must work without a session manager.
-- Keep the decision to compact in `AgentSession`. Do not make compaction an implicit responsibility of `Agent` or `ai`.
+- Keep the decision to compact in `Session`. Do not make compaction an implicit responsibility of `Agent` or `ai`.
 - Keep message selection and summarization separate from session coordination. Use `compaction/` when the dependency direction permits it.
 - Allow applications to customize or disable compaction.
 - On compaction, append the summary and first retained entry ID. Preserve original history and keep tool calls paired with their results.
@@ -173,6 +173,9 @@ Follow Go Code Review Comments and established Go conventions. Prefer the standa
 - Prefer concrete types and functions. Introduce interfaces only when a real consumer requires a behavioral boundary. Define them in the consuming package where practical.
 - Avoid speculative configuration, unused extension points, and wrappers that add no behavior.
 - Use Pi's vocabulary where it fits Go conventions. Do not invent synonyms for established concepts.
+- Omit `Get` on simple read methods and pure functions; use descriptive verbs (such as `ResolveAuth` or `FetchModels`) when an operation performs network I/O or mutates state, and keep `Get*` on struct callback fields (such as `LoopConfig.GetAPIKey`).
+- Use `*Config` for component construction (`agent.Config`, `agent.LoopConfig`, `agent.SessionConfig`, `compaction.Config`) and `*Options` for single-call parameters (`StreamOptions`, `RefreshOptions`, `RunToolCallOptions`).
+- Give exported enum constants a consistent prefix (`StopReason*`, `Event*`, `Queue*`, `Tool*`, `Entry*`) while keeping wire and event string values compatible with Pi.
 - Document exported identifiers and their guarantees. Document ownership, mutability, concurrency, cancellation, and lifecycle where relevant.
 - Accept `context.Context` as the first parameter of operations that support cancellation. Do not store request contexts in long-lived structs.
 - Avoid boolean parameters that select substantially different behavior. Prefer clearly named operations when the distinction is part of the API.
@@ -182,6 +185,8 @@ Follow Go Code Review Comments and established Go conventions. Prefer the standa
 - Organize files by concept, not arbitrary size limits. Avoid one-helper files and unrelated collections of utilities.
 - Keep functions focused. Inline trivial single-use helpers when doing so improves readability.
 - Explain non-obvious decisions, constraints, costs, and concurrency requirements in comments. Do not narrate the code.
+- Keep receiver names consistent across a type's methods, and do not shadow Go predeclared identifiers (`copy`, `max`, `min`, `real`, `new`, `len`, `cap`, `clear`).
+- Preserve external JSON, HTTP, MCP, tool schema, and cache field names explicitly via struct tags or map keys when Go field names differ.
 - Avoid `any`, reflection, and type assertions unless the data is genuinely dynamic or the boundary requires them.
 - Prefer explicit types and discriminators for messages, events, and results. Do not infer variants from incidental field presence.
 - Validate external input at trust boundaries. Do not repeatedly validate invariants already guaranteed by the type system or established internal contracts.
