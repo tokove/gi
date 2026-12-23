@@ -5,7 +5,7 @@ go 1.23.0
 require (
 	github.com/bmatcuk/doublestar/v4 v4.10.0
 	github.com/modelcontextprotocol/go-sdk v1.3.1
-	github.com/tokove/gi/ai v0.1.0
+	github.com/tokove/gi/ai v0.2.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 

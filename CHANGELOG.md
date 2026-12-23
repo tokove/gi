@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
+This release includes `ai/v0.2.0` and `agent-core/v0.2.0`. Upgrade both modules together.
+
+When migrating proxy code, change assignments to `proxyOpts.SamplingParams` to `proxyOpts.SamplingOverrides`. The old assignment still compiles but replaces the embedded request parameters instead of merging overrides.
+
 ### Added
 
 - Hoisted `*ai.HTTPError` to the `ai` root package so `errors.As` reports HTTP status codes uniformly across all five protocol adapters, including wrapped overflow and quota errors.

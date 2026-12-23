@@ -8,7 +8,7 @@
 
 gi is a lightweight Go SDK for building agents that hold conversations, stream replies and call tools. It supports [15 model providers](docs/guide.md#provider-bindings), including DeepSeek, OpenAI and Anthropic.
 
-**Go 1.23+** · [v0.1.0](CHANGELOG.md) · [User guide](docs/guide.md) · [Try without an API key](#tool-calls)
+**Go 1.23+** · [v0.2.0](CHANGELOG.md) · [User guide](docs/guide.md) · [Try without an API key](#tool-calls)
 
 ## Installation
 
