@@ -40,12 +40,12 @@ func TestResetKeepsActiveInstructions(t *testing.T) {
 func TestQueueModeDuringRun(t *testing.T) {
 	calls := 0
 	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
-		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			if len(in.Messages) != 1+(calls-1)*3 {
 				t.Fatal(in.Messages)
 			}
-			return reply(ai.Stop)
+			return reply(ai.StopReasonStop)
 		},
 	}})
 	if a.SteeringMode() != agent.OneAtATime || a.FollowUpMode() != agent.OneAtATime {
@@ -83,12 +83,12 @@ func TestProviderSwitchWithExplicitOptions(t *testing.T) {
 			cfg := agent.LoopConfig{
 				Model:         first,
 				StreamOptions: ai.SimpleStreamOptions{StreamOptions: tc.opts},
-				Stream: func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				Stream: func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 					calls++
 					if model.Provider != first.Provider || opts.APIKey != tc.opts.APIKey || opts.Headers.Get("X-Custom") != tc.opts.Headers.Get("X-Custom") {
 						t.Fatal("unexpected provider or request credentials")
 					}
-					return reply(ai.Stop)
+					return reply(ai.StopReasonStop)
 				},
 			}
 			a := agent.New(agent.Options{LoopConfig: cfg})
@@ -134,16 +134,16 @@ func TestProviderSwitchUsesProviderDefaults(t *testing.T) {
 	models := ai.NewModels()
 	var providers []string
 	streams := ai.ProviderStreams{
-		Stream: func(context.Context, ai.Model, ai.Context, ai.StreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(context.Context, ai.Model, ai.Context, ai.StreamOptions) ai.EventStream {
 			t.Fatal("unexpected raw stream")
 			return nil
 		},
-		StreamSimple: func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		StreamSimple: func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 			providers = append(providers, model.Provider)
 			if opts.APIKey != "key-"+model.Provider || opts.Headers.Get("X-Provider") != model.Provider {
 				t.Fatal("wrong provider defaults")
 			}
-			return reply(ai.Stop)
+			return reply(ai.StopReasonStop)
 		},
 	}
 	for _, id := range []string{"first", "second"} {
@@ -175,13 +175,13 @@ func TestAgentQueues(t *testing.T) {
 	ctx := context.Background()
 	var requests []string
 	cfg := agent.LoopConfig{
-		Stream: func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 			last := in.Messages[len(in.Messages)-1].(ai.UserMessage)
 			requests = append(requests, last.Content[0].(ai.TextContent).Text)
 			if len(requests) > 6 {
 				t.Fatal("unexpected request")
 			}
-			return reply(ai.Stop, ai.TextContent{Text: "ok"})
+			return reply(ai.StopReasonStop, ai.TextContent{Text: "ok"})
 		},
 	}
 	a := agent.New(agent.Options{LoopConfig: cfg})
@@ -252,13 +252,13 @@ func TestPendingInputSurvivesFailedTurnPreparation(t *testing.T) {
 			calls := 0
 			cfg := agent.LoopConfig{
 				Model: ai.Model{Provider: "first"},
-				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 					calls++
 					if calls == 1 {
 						enqueue(ai.User("one"))
 						enqueue(ai.User("two"))
 					}
-					return reply(ai.Stop)
+					return reply(ai.StopReasonStop)
 				},
 				PrepareNextTurn: func(context.Context, agent.TurnContext) (agent.TurnUpdate, error) {
 					if calls != 1 {
@@ -319,7 +319,7 @@ func TestPendingInputSurvivesFailedTurnPreparation(t *testing.T) {
 func TestRequestFailureKeepsDeliveredInputOutOfQueue(t *testing.T) {
 	cause := errors.New("request blocked")
 	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
-		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 			t.Fatal("unexpected model request")
 			return nil
 		},
@@ -349,11 +349,11 @@ func TestAgentAbortAndExclusion(t *testing.T) {
 				return agent.ToolResult{}, ctx.Err()
 			}
 			cfg := agent.LoopConfig{
-				Stream: func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				Stream: func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 					if where == "tool" {
-						return reply(ai.ToolUse, invoke("id"))
+						return reply(ai.StopReasonToolUse, invoke("id"))
 					}
-					return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+					return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 						close(entered)
 						<-ctx.Done()
 						yield(ai.ErrorEvent(ai.AssistantMessage{}, ctx.Err()))
@@ -404,11 +404,11 @@ func TestAgentAbortAndExclusion(t *testing.T) {
 
 func TestIndependentAgents(t *testing.T) {
 	cfg := agent.LoopConfig{
-		Stream: func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 			if len(in.Messages) != 1 {
 				t.Error("shared state")
 			}
-			return reply(ai.Stop, ai.TextContent{Text: "ok"})
+			return reply(ai.StopReasonStop, ai.TextContent{Text: "ok"})
 		},
 	}
 	var wg sync.WaitGroup

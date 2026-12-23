@@ -24,10 +24,10 @@ func TestSessionRestore(t *testing.T) {
 	opts := agent.Options{
 		InitialState: agent.Context{SystemPrompt: "system", Tools: []agent.Tool{tool}},
 		LoopConfig: agent.LoopConfig{
-			Stream: func(ctx context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			Stream: func(ctx context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 				requests++
 				if requests == 1 {
-					return reply(ai.ToolUse, invoke("call"))
+					return reply(ai.StopReasonToolUse, invoke("call"))
 				}
 				if requests == 4 {
 					if len(in.Messages) != 5 || in.SystemPrompt != "new" || len(in.Tools) != 1 {
@@ -37,7 +37,7 @@ func TestSessionRestore(t *testing.T) {
 						t.Fatal(in.Messages)
 					}
 				}
-				return reply(ai.Stop, ai.TextContent{Text: "done"})
+				return reply(ai.StopReasonStop, ai.TextContent{Text: "done"})
 			},
 		},
 	}
@@ -137,11 +137,11 @@ func TestModelCompactionBudgets(t *testing.T) {
 			settings.KeepRecentTokens = tc.keep
 			a := agent.New(agent.Options{
 				InitialState: agent.Context{Messages: []ai.Message{
-					ai.User("old"), ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: tc.usage}},
+					ai.User("old"), ai.AssistantMessage{StopReason: ai.StopReasonStop, Usage: ai.Usage{TotalTokens: tc.usage}},
 				}},
 				LoopConfig: agent.LoopConfig{
-					Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-						return reply(ai.Stop)
+					Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+						return reply(ai.StopReasonStop)
 					},
 				},
 			})
@@ -174,7 +174,7 @@ func TestSessionAutoCompaction(t *testing.T) {
 	m := &agent.SessionManager{}
 	for _, msg := range []ai.Message{
 		ai.User("first"),
-		ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: 90}},
+		ai.AssistantMessage{StopReason: ai.StopReasonStop, Usage: ai.Usage{TotalTokens: 90}},
 	} {
 		if _, err := m.AppendMessage(msg); err != nil {
 			t.Fatal(err)
@@ -185,7 +185,7 @@ func TestSessionAutoCompaction(t *testing.T) {
 		InitialState: agent.Context{SystemPrompt: "active", Tools: []agent.Tool{lookup()}},
 		LoopConfig: agent.LoopConfig{
 			Model: ai.Model{ContextWindow: 100},
-			Stream: func(ctx context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			Stream: func(ctx context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 				if in.SystemPrompt != "active" || len(in.Tools) != 1 || len(in.Messages) != 2 {
 					t.Fatal(in)
 				}
@@ -193,7 +193,7 @@ func TestSessionAutoCompaction(t *testing.T) {
 				if !strings.Contains(summary, "recap") {
 					t.Fatal("missing summary")
 				}
-				return reply(ai.Stop, ai.TextContent{Text: "finished"})
+				return reply(ai.StopReasonStop, ai.TextContent{Text: "finished"})
 			},
 		},
 	})
@@ -246,7 +246,7 @@ func TestSessionAutoCompaction(t *testing.T) {
 func TestCompactPreservesToolBatch(t *testing.T) {
 	messages := []ai.Message{
 		ai.User("old"),
-		ai.AssistantMessage{StopReason: ai.ToolUse, Content: []ai.Content{invoke("a"), invoke("b")}},
+		ai.AssistantMessage{StopReason: ai.StopReasonToolUse, Content: []ai.Content{invoke("a"), invoke("b")}},
 		ai.ToolResultMessage{ToolCallID: "a"},
 		ai.ToolResultMessage{ToolCallID: "b", Content: []ai.Content{ai.TextContent{Text: "large output"}}},
 	}
@@ -350,7 +350,7 @@ func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, err := m.AppendMessage(ai.AssistantMessage{
-		StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: 90},
+		StopReason: ai.StopReasonStop, Usage: ai.Usage{TotalTokens: 90},
 		Content: []ai.Content{ai.TextContent{Text: "kept"}},
 	})
 	if err != nil {
@@ -362,14 +362,14 @@ func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
 
 	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
 		Model: ai.Model{ContextWindow: 100},
-		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 			requests++
 			if requests == 2 {
-				return reply(ai.Stop, ai.TextContent{Text: "done"})
+				return reply(ai.StopReasonStop, ai.TextContent{Text: "done"})
 			}
-			return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-				yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
-					StopReason: ai.Stop, Usage: ai.Usage{Input: 81, Output: 2, CacheRead: 3, CacheWrite: 1},
+			return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
+				yield(ai.StreamEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+					StopReason: ai.StopReasonStop, Usage: ai.Usage{Input: 81, Output: 2, CacheRead: 3, CacheWrite: 1},
 				}})
 			})
 		},
@@ -421,7 +421,7 @@ func TestSessionRestoreSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	appendMessage(t, m, ai.User("old"))
-	appendMessage(t, m, ai.AssistantMessage{Provider: "local", Model: "second", StopReason: ai.Stop})
+	appendMessage(t, m, ai.AssistantMessage{Provider: "local", Model: "second", StopReason: ai.StopReasonStop})
 	kept := appendMessage(t, m, ai.User("kept"))
 	if _, err := m.AppendCompaction("summary", kept, 100); err != nil {
 		t.Fatal(err)
@@ -436,12 +436,12 @@ func TestSessionRestoreSelection(t *testing.T) {
 	cfg := agent.LoopConfig{
 		Model:         ai.Model{Provider: "original", ID: "base"},
 		StreamOptions: ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh},
-		Stream: func(_ context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 			called = true
 			if model.ID != "second" || model.ContextWindow != 100000 || o.Reasoning != ai.ThinkingLow || len(in.Messages) != 2 {
 				t.Fatal(model, o, in)
 			}
-			return reply(ai.Stop)
+			return reply(ai.StopReasonStop)
 		},
 	}
 	a := agent.New(agent.Options{LoopConfig: cfg})
@@ -482,13 +482,13 @@ func TestSessionNavigateTree(t *testing.T) {
 	second := ai.Model{Provider: "local", ID: "second"}
 	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
 		Model: first,
-		Stream: func(_ context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 			if len(in.Messages) != 1 {
 				t.Fatal(in)
 			}
-			return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-				yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
-					Provider: model.Provider, Model: model.ID, StopReason: ai.Stop,
+			return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
+				yield(ai.StreamEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+					Provider: model.Provider, Model: model.ID, StopReason: ai.StopReasonStop,
 				}})
 			})
 		},
@@ -629,13 +629,13 @@ func TestSummaryContextTransforms(t *testing.T) {
 					}
 					return msgs, nil
 				},
-				Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 					calls++
 					text := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
 					if strings.Contains(text, "private") || !strings.Contains(text, "public") || calls == 1 && !strings.Contains(text, "public recap") {
 						t.Fatal("summary bypassed conversion", text)
 					}
-					return reply(ai.Stop, ai.TextContent{Text: "summary"})
+					return reply(ai.StopReasonStop, ai.TextContent{Text: "summary"})
 				},
 			}
 			opts := agent.AgentSessionConfig{Agent: agent.New(agent.Options{LoopConfig: cfg}), SessionManager: &m,
@@ -697,7 +697,7 @@ func TestFilteredCheckpointUsesOneSummaryRequest(t *testing.T) {
 			msgs[0] = ai.User("filtered checkpoint")
 			return msgs, nil
 		},
-		Stream: func(_ context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
 			if strings.Contains(prompt, "private") {
@@ -705,7 +705,7 @@ func TestFilteredCheckpointUsesOneSummaryRequest(t *testing.T) {
 			}
 			part, _, _ := strings.Cut(strings.TrimPrefix(prompt, "<conversation>\n"), "\n</conversation>")
 			seen.WriteString(part)
-			return reply(ai.Stop, ai.TextContent{Text: "progress"})
+			return reply(ai.StopReasonStop, ai.TextContent{Text: "progress"})
 		},
 	}
 	s, err := agent.NewAgentSession(agent.AgentSessionConfig{
@@ -735,13 +735,13 @@ func TestIncrementalCompaction(t *testing.T) {
 	last := appendMessage(t, &m, ai.User("latest"))
 	calls := 0
 	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
-		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
 			if !strings.Contains(prompt, "<previous-summary>\ncheckpoint") || !strings.Contains(prompt, "[User]: second") || strings.Contains(prompt, "[User]: latest") || strings.Contains(prompt, "[User]: original") || strings.Contains(prompt, "Summary of earlier conversation") {
 				t.Fatal(prompt)
 			}
-			return reply(ai.Stop, ai.TextContent{Text: "updated"})
+			return reply(ai.StopReasonStop, ai.TextContent{Text: "updated"})
 		},
 	}})
 	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
@@ -765,12 +765,12 @@ func TestSplitCompactionFailureIsAtomic(t *testing.T) {
 	calls := 0
 	a := agent.New(agent.Options{
 		InitialState: agent.Context{Messages: []ai.Message{ai.User("old"), ai.User("new"), ai.AssistantMessage{Content: []ai.Content{ai.TextContent{Text: "kept"}}}}},
-		LoopConfig: agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		LoopConfig: agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			if calls == 1 {
-				return reply(ai.Stop, ai.TextContent{Text: "first"})
+				return reply(ai.StopReasonStop, ai.TextContent{Text: "first"})
 			}
-			return reply(ai.Length, ai.TextContent{Text: "partial"})
+			return reply(ai.StopReasonLength, ai.TextContent{Text: "partial"})
 		}},
 	})
 	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1}})

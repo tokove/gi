@@ -51,7 +51,7 @@ func TestModelsLogin(t *testing.T) {
 	if _, err := ms.Login(cancelCtx, "p", auth.APIKey, auth.Interaction{Prompt: func(context.Context, string) (string, error) { cancel(); return "replacement", nil }}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if got, err := ms.GetAuth(ctx, "p"); err != nil || got.APIKey != "test" {
+	if got, err := ms.ResolveAuth(ctx, "p"); err != nil || got.APIKey != "test" {
 		t.Fatal("stored key changed", err)
 	}
 	if err := ms.Logout(ctx, "p"); err != nil {
@@ -74,9 +74,9 @@ func TestModelsDeviceLogin(t *testing.T) {
 			t.Fatal("check refreshed token")
 			return auth.Credential{}, nil
 		},
-		ToAuth: func(context.Context, auth.Credential) (auth.ModelAuth, error) {
+		ToAuth: func(context.Context, auth.Credential) (auth.RequestCredentials, error) {
 			t.Fatal("check exchanged token")
-			return auth.ModelAuth{}, nil
+			return auth.RequestCredentials{}, nil
 		},
 	}
 	if err := ms.SetProvider(p); err != nil {
@@ -92,7 +92,7 @@ func TestModelsDeviceLogin(t *testing.T) {
 	}
 }
 
-func TestGetAvailable(t *testing.T) {
+func TestAvailableModels(t *testing.T) {
 	ctx := context.Background()
 	ms := ai.NewModels()
 	p := ai.Provider{
@@ -104,19 +104,19 @@ func TestGetAvailable(t *testing.T) {
 	if err := ms.SetProvider(p); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ms.GetAuth(ctx, "p"); !errors.Is(err, ai.ErrMissingCredentials) {
+	if _, err := ms.ResolveAuth(ctx, "p"); !errors.Is(err, ai.ErrMissingCredentials) {
 		t.Fatal(err)
 	}
-	available, err := ms.GetAvailable(ctx)
+	available, err := ms.AvailableModels(ctx)
 	if err != nil || len(available) != 0 {
 		t.Fatal(available, err)
 	}
 	saveCredential(t, ms, "p", auth.Credential{Type: auth.APIKey, Key: "saved"})
-	got, err := ms.GetAuth(ctx, "p")
+	got, err := ms.ResolveAuth(ctx, "p")
 	if err != nil || got.APIKey != "saved" {
 		t.Fatal("missing stored key", err)
 	}
-	available, err = ms.GetAvailable(ctx, "p")
+	available, err = ms.AvailableModels(ctx, "p")
 	if err != nil || len(available) != 1 {
 		t.Fatal(available, err)
 	}
@@ -124,7 +124,7 @@ func TestGetAvailable(t *testing.T) {
 	if err := other.SetProvider(p); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := other.GetAuth(ctx, "p"); !errors.Is(err, ai.ErrMissingCredentials) {
+	if _, err := other.ResolveAuth(ctx, "p"); !errors.Is(err, ai.ErrMissingCredentials) {
 		t.Fatal("shared credential", err)
 	}
 }
@@ -137,7 +137,7 @@ func TestExplicitCredentials(t *testing.T) {
 	p := ai.Provider{
 		ID:       "p",
 		Defaults: ai.StreamOptions{APIKey: "default"},
-		API: streamBinding(func(ctx context.Context, m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		API: streamBinding(func(ctx context.Context, m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 			seen = opts.StreamOptions
 			return fakeStream("ok")(ctx, m, in, opts)
 		}),
@@ -184,8 +184,8 @@ func TestOAuthRefresh(t *testing.T) {
 				c.Expires = time.Now().Add(time.Hour)
 				return c, nil
 			},
-			ToAuth: func(ctx context.Context, c auth.Credential) (auth.ModelAuth, error) {
-				return auth.ModelAuth{APIKey: c.Access}, nil
+			ToAuth: func(ctx context.Context, c auth.Credential) (auth.RequestCredentials, error) {
+				return auth.RequestCredentials{APIKey: c.Access}, nil
 			},
 		},
 	}
@@ -193,14 +193,14 @@ func TestOAuthRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	saveCredential(t, ms, "p", auth.Credential{Type: auth.OAuth, Access: "old", Expires: time.Now().Add(time.Minute)})
-	if available, err := ms.GetAvailable(ctx); err != nil || len(available) != 1 || calls.Load() != 0 {
+	if available, err := ms.AvailableModels(ctx); err != nil || len(available) != 1 || calls.Load() != 0 {
 		t.Fatal("listing triggered refresh", err)
 	}
 
 	first, cancel := context.WithCancel(ctx)
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { _, err := ms.GetAuth(first, "p"); result <- err }()
+	go func() { _, err := ms.ResolveAuth(first, "p"); result <- err }()
 	select {
 	case <-entered:
 	case err := <-result:
@@ -212,7 +212,7 @@ func TestOAuthRefresh(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got, err := ms.GetAuth(ctx, "p")
+			got, err := ms.ResolveAuth(ctx, "p")
 			if err != nil || got.APIKey != "new" {
 				t.Error("incorrect refreshed token", err)
 			}

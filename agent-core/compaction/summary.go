@@ -166,7 +166,7 @@ func summarize(ctx context.Context, history, previous, instruction, focus string
 		}
 	}
 	summary := strings.TrimSpace(msg.Text())
-	if msg.StopReason != ai.Stop || summary == "" {
+	if msg.StopReason != ai.StopReasonStop || summary == "" {
 		return Result{}, errors.New("compaction: incomplete summary")
 	}
 	return Result{Summary: summary, Usage: msg.Usage}, nil

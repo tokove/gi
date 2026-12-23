@@ -318,10 +318,10 @@ func streamAssistantResponse(ctx context.Context, current Context, cfg LoopConfi
 			if e.Err != nil {
 				return fail(e.Err)
 			}
-			if e.Type == ai.EventError || msg.StopReason == ai.Error {
+			if e.Type == ai.EventError || msg.StopReason == ai.StopReasonError {
 				return fail(errors.New("agent: model request failed"))
 			}
-			if msg.StopReason == ai.Aborted {
+			if msg.StopReason == ai.StopReasonAborted {
 				return fail(context.Canceled)
 			}
 			if msg.StopReason == "" {

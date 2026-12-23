@@ -20,11 +20,11 @@ func TestRefreshCatalog(t *testing.T) {
 	p := ai.Provider{
 		ID: "p", API: streamBinding(fakeStream("ok")), Models: []ai.Model{baseline},
 		APIKey: func(context.Context) (string, error) { return "key", nil },
-		FetchModels: func(ctx context.Context, o ai.RefreshModelsContext) ([]ai.Model, error) {
+		FetchModels: func(ctx context.Context, o ai.FetchModelsOptions) ([]ai.Model, error) {
 			if o.Auth.APIKey != "key" || !o.Force {
 				t.Error("missing refresh options")
 			}
-			if _, err := ms.GetModels("p"); err != nil {
+			if _, err := ms.ListModels("p"); err != nil {
 				t.Error(err)
 			}
 			return dynamic, nil
@@ -36,18 +36,18 @@ func TestRefreshCatalog(t *testing.T) {
 	failure := errors.New("fetch failed")
 	bad := ai.Provider{
 		ID: "bad", API: streamBinding(fakeStream("bad")),
-		FetchModels: func(context.Context, ai.RefreshModelsContext) ([]ai.Model, error) { return nil, failure },
+		FetchModels: func(context.Context, ai.FetchModelsOptions) ([]ai.Model, error) { return nil, failure },
 	}
 	if err := ms.SetProvider(bad); err != nil {
 		t.Fatal(err)
 	}
-	opts := ai.ModelsRefreshOptions{Force: true}
+	opts := ai.RefreshOptions{Force: true}
 	r := ms.Refresh(ctx, opts)
 	if r.Aborted || len(r.Errors) != 1 || !errors.Is(r.Errors["bad"], failure) {
 		t.Fatal(r)
 	}
 	dynamic[1].Input[0] = "mutated"
-	got, err := ms.GetModels("p")
+	got, err := ms.ListModels("p")
 	if err != nil || len(got) != 2 || got[0].Name != "updated" || got[1].Input[0] != "text" || got[1].Provider != "p" {
 		t.Fatal(got, err)
 	}
@@ -58,12 +58,12 @@ func TestRefreshCatalog(t *testing.T) {
 	if len(r.Errors) != 1 || r.Errors["p"] == nil {
 		t.Fatal(r)
 	}
-	if _, err := ms.GetModel("p", "extra"); err != nil {
+	if _, err := ms.Model("p", "extra"); err != nil {
 		t.Fatal("failed refresh replaced good catalog", err)
 	}
 	dynamic = nil
 	r = ms.Refresh(ctx, opts)
-	got, err = ms.GetModels("p")
+	got, err = ms.ListModels("p")
 	if err != nil || len(r.Errors) != 0 || len(got) != 1 || got[0].Name != "static" {
 		t.Fatal(got, r, err)
 	}
@@ -79,7 +79,7 @@ func TestRefreshSuperseded(t *testing.T) {
 			var count atomic.Int32
 			p := ai.Provider{
 				ID: "p", API: streamBinding(fakeStream("ok")),
-				FetchModels: func(ctx context.Context, o ai.RefreshModelsContext) ([]ai.Model, error) {
+				FetchModels: func(ctx context.Context, o ai.FetchModelsOptions) ([]ai.Model, error) {
 					name := "current"
 					if count.Add(1) == 1 {
 						close(started)
@@ -92,12 +92,12 @@ func TestRefreshSuperseded(t *testing.T) {
 			if err := ms.SetProvider(p); err != nil {
 				t.Fatal(err)
 			}
-			result := make(chan ai.ModelsRefreshResult, 1)
-			go func() { result <- ms.Refresh(ctx, ai.ModelsRefreshOptions{}) }()
+			result := make(chan ai.RefreshResult, 1)
+			go func() { result <- ms.Refresh(ctx, ai.RefreshOptions{}) }()
 			<-started
 			switch action {
 			case "refresh":
-				ms.Refresh(ctx, ai.ModelsRefreshOptions{})
+				ms.Refresh(ctx, ai.RefreshOptions{})
 			case "delete":
 				ms.DeleteProvider("p")
 			case "clear":
@@ -114,11 +114,11 @@ func TestRefreshSuperseded(t *testing.T) {
 			if r.Aborted != (action == "cancel") || len(r.Errors) != 0 {
 				t.Fatal(r)
 			}
-			if _, err := ms.GetModel("p", "stale"); err == nil {
+			if _, err := ms.Model("p", "stale"); err == nil {
 				t.Fatal("published stale refresh")
 			}
 			if action == "refresh" || action == "replace" {
-				if _, err := ms.GetModel("p", "current"); err != nil {
+				if _, err := ms.Model("p", "current"); err != nil {
 					t.Fatal(err)
 				}
 			}

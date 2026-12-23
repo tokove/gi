@@ -27,7 +27,7 @@ func CurrentSystem(messages []ai.Message) ai.SystemMessage {
 			systems = append(systems, m.SystemMessage)
 		}
 	}
-	return ai.GetCurrentSystemMessage(systems)
+	return ai.CurrentSystemMessage(systems)
 }
 
 // CurrentTools replays declarations in order without granting execution access.

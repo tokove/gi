@@ -18,7 +18,7 @@ func TestOverflowRecovery(t *testing.T) {
 			cause := errors.New("summary failed")
 			cfg := agent.LoopConfig{
 				Model: ai.Model{ID: "test", ContextWindow: 1000, MaxTokens: 30},
-				Stream: func(_ context.Context, model ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				Stream: func(_ context.Context, model ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 					calls++
 					if calls > 2 {
 						t.Fatal("unbounded recovery")
@@ -28,17 +28,17 @@ func TestOverflowRecovery(t *testing.T) {
 							t.Fatal(in.Messages)
 						}
 						if mode != "repeated" {
-							return reply(ai.Stop, ai.TextContent{Text: "answer"})
+							return reply(ai.StopReasonStop, ai.TextContent{Text: "answer"})
 						}
 					}
 					if mode == "truncated" || mode == "limit" || mode == "complete" {
-						return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-							msg := ai.AssistantMessage{Model: model.ID, StopReason: ai.Length, Usage: ai.Usage{Output: 5}, Content: []ai.Content{ai.TextContent{Text: "response"}}}
+						return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
+							msg := ai.AssistantMessage{Model: model.ID, StopReason: ai.StopReasonLength, Usage: ai.Usage{Output: 5}, Content: []ai.Content{ai.TextContent{Text: "response"}}}
 							if mode == "complete" {
-								msg.StopReason = ai.Stop
+								msg.StopReason = ai.StopReasonStop
 								msg.Usage.Input = 1001
 							}
-							yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: msg})
+							yield(ai.StreamEvent{Type: ai.EventDone, Message: msg})
 						})
 					}
 					return failStream(ai.ErrContextOverflow, ai.TextContent{Text: "partial"})
@@ -48,7 +48,7 @@ func TestOverflowRecovery(t *testing.T) {
 				cfg.StreamOptions.MaxTokens = 5
 			}
 			a := agent.New(agent.Options{InitialState: agent.Context{Messages: []ai.Message{
-				ai.User("old"), ai.AssistantMessage{StopReason: ai.Stop, Content: []ai.Content{ai.TextContent{Text: "kept"}}},
+				ai.User("old"), ai.AssistantMessage{StopReason: ai.StopReasonStop, Content: []ai.Content{ai.TextContent{Text: "kept"}}},
 			}}, LoopConfig: cfg})
 			s, err := agent.NewAgentSession(agent.AgentSessionConfig{
 				Agent: a, Compaction: &compaction.Settings{Enabled: mode != "disabled", KeepRecentTokens: 2},
@@ -138,7 +138,7 @@ func TestOverflowSummaryRejectionStopsRecovery(t *testing.T) {
 	summaries, calls := 0, 0
 	cfg := agent.LoopConfig{
 		Model: ai.Model{ID: "test", ContextWindow: 1024, MaxTokens: 900},
-		Stream: func(_ context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 			if opts.ToolChoice == ai.ToolChoiceNone {
 				summaries++
 				prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
@@ -191,7 +191,7 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 			calls, summaries := 0, 0
 			cfg := agent.LoopConfig{
 				Model: ai.Model{ID: "test", ContextWindow: 1024},
-				Stream: func(_ context.Context, _ ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				Stream: func(_ context.Context, _ ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 					if opts.ToolChoice == ai.ToolChoiceNone {
 						summaries++
 						prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
@@ -201,7 +201,7 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 						if mode == "failed" {
 							return failStream(ai.ErrContextOverflow)
 						}
-						return reply(ai.Stop, ai.TextContent{Text: "recap"})
+						return reply(ai.StopReasonStop, ai.TextContent{Text: "recap"})
 					}
 					calls++
 					if calls == 1 {
@@ -217,7 +217,7 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 					if mode == "repeated" {
 						return failStream(ai.ErrContextOverflow)
 					}
-					return reply(ai.Stop, ai.TextContent{Text: "done"})
+					return reply(ai.StopReasonStop, ai.TextContent{Text: "done"})
 				},
 			}
 			settings := compaction.Settings{Enabled: mode != "disabled", KeepRecentTokens: 10}
@@ -286,8 +286,8 @@ func TestCompactionReasons(t *testing.T) {
 	for _, reason := range []agent.CompactionReason{agent.CompactionManual, agent.CompactionThreshold} {
 		t.Run(string(reason), func(t *testing.T) {
 			a := agent.New(agent.Options{InitialState: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}}, LoopConfig: agent.LoopConfig{
-				Model: ai.Model{ContextWindow: 10}, Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-					return reply(ai.Stop)
+				Model: ai.Model{ContextWindow: 10}, Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+					return reply(ai.StopReasonStop)
 				},
 			}})
 			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Compaction: &compaction.Settings{Enabled: true, ReserveTokens: 9, KeepRecentTokens: 1},
@@ -323,20 +323,20 @@ func TestPostRunQueueAndSettlement(t *testing.T) {
 			var a *agent.Agent
 			a = agent.New(agent.Options{LoopConfig: agent.LoopConfig{
 				Model: ai.Model{ContextWindow: 100},
-				Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 					calls++
 					if calls > 1 {
 						last := in.Messages[len(in.Messages)-1].(ai.UserMessage)
 						if last.Content[0].(ai.TextContent).Text != []string{"first", "second", "third"}[calls-2] {
 							t.Fatal(in.Messages)
 						}
-						return reply(ai.Stop, ai.TextContent{Text: "ok"})
+						return reply(ai.StopReasonStop, ai.TextContent{Text: "ok"})
 					}
 					if mode == "agent_end" {
-						return reply(ai.Stop, ai.TextContent{Text: "done"})
+						return reply(ai.StopReasonStop, ai.TextContent{Text: "done"})
 					}
-					return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-						yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{StopReason: ai.Stop, Content: []ai.Content{ai.TextContent{Text: "done"}}, Usage: ai.Usage{TotalTokens: 90}}})
+					return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
+						yield(ai.StreamEvent{Type: ai.EventDone, Message: ai.AssistantMessage{StopReason: ai.StopReasonStop, Content: []ai.Content{ai.TextContent{Text: "done"}}, Usage: ai.Usage{TotalTokens: 90}}})
 					})
 				},
 			}})

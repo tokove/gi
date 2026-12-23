@@ -15,7 +15,7 @@ func TestRequestBudget(t *testing.T) {
 		{0, 1000, 0, 64000},
 	} {
 		m := ai.Model{ContextWindow: tc.window, MaxTokens: 64000}
-		in := ai.Context{Messages: []ai.Message{ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: tc.input}}}}
+		in := ai.Context{Messages: []ai.Message{ai.AssistantMessage{StopReason: ai.StopReasonStop, Usage: ai.Usage{TotalTokens: tc.input}}}}
 		got := BaseOptions(m, in, ai.SimpleStreamOptions{StreamOptions: ai.StreamOptions{MaxTokens: tc.request}})
 		if got.MaxTokens != tc.want {
 			t.Errorf("%+v got %d", tc, got.MaxTokens)
@@ -36,7 +36,7 @@ func TestRequestEstimate(t *testing.T) {
 		t.Fatal(n)
 	}
 	in.Messages = append(in.Messages, ai.AssistantMessage{Timestamp: 21, Usage: ai.Usage{Input: 20, CacheRead: 10}},
-		ai.AssistantMessage{StopReason: ai.Error, Timestamp: 22, Usage: ai.Usage{TotalTokens: 800}},
+		ai.AssistantMessage{StopReason: ai.StopReasonError, Timestamp: 22, Usage: ai.Usage{TotalTokens: 800}},
 		ai.ToolResultMessage{Content: []ai.Content{ai.ImageContent{}}})
 	if n := estimateContextTokens(in); n != 30+1372 {
 		t.Fatal(n)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"iter"
 	"net/http"
 	"strings"
@@ -16,17 +17,17 @@ import (
 // Model identifies a catalog entry. Provider and API select the service and
 // wire protocol respectively. A zero token limit means unspecified.
 type Model struct {
-	ID, Name, Provider, API        string
-	Reasoning                      bool
-	AdaptiveThinking               bool
-	DisableTemperature             bool
-	DisableReasoningEffort         bool
-	DisableLongCacheRetention      bool
-	SupportsMidConvoSystemMessages bool
-	SupportsMidConvoEffort         bool
-	Input                          []string
-	Cost                           ModelCost
-	CostTiers                      []CostTier
+	ID, Name, Provider, API               string
+	Reasoning                             bool
+	AdaptiveThinking                      bool
+	DisableTemperature                    bool
+	DisableReasoningEffort                bool
+	DisableLongCacheRetention             bool
+	SupportsMidConversationSystemMessages bool `json:"SupportsMidConvoSystemMessages"`
+	SupportsMidConversationEffort         bool `json:"SupportsMidConvoEffort"`
+	Input                                 []string
+	Cost                                  ModelCost
+	CostTiers                             []CostTier
 	// ThinkingLevelMap translates normalized levels to protocol effort names.
 	ThinkingLevelMap map[ThinkingLevel]string
 	// Sampling defaults are merged per key for supported protocols. Nested
@@ -180,20 +181,29 @@ type Usage struct {
 type StopReason string
 
 const (
-	Stop    StopReason = "stop"
-	Length  StopReason = "length"
-	ToolUse StopReason = "toolUse"
-	Error   StopReason = "error"
-	Aborted StopReason = "aborted"
+	StopReasonStop    StopReason = "stop"
+	StopReasonLength  StopReason = "length"
+	StopReasonToolUse StopReason = "toolUse"
+	StopReasonError   StopReason = "error"
+	StopReasonAborted StopReason = "aborted"
 )
 
 // SamplingParams holds provider-specific, JSON-compatible sampling options.
 type SamplingParams = map[string]any
 
+// HTTPError reports a non-2xx provider HTTP status without exposing the body.
+type HTTPError struct {
+	StatusCode int
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("model request: HTTP %d", e.StatusCode)
+}
+
 // ProviderResponse is a snapshot of HTTP metadata. Treat headers as private.
 type ProviderResponse struct {
-	Status  int
-	Headers http.Header
+	StatusCode int
+	Headers    http.Header
 }
 
 // StreamOptions overrides provider defaults for one call. A nil Temperature
@@ -284,10 +294,10 @@ const (
 	EventError         EventType = "error"
 )
 
-// AssistantMessageEvent is a read-only update. ContentIndex identifies a
+// StreamEvent is a read-only update. ContentIndex identifies a
 // block across interleaved deltas. Block is complete on block-end events.
 // Done and error carry the final or partial Message, respectively.
-type AssistantMessageEvent struct {
+type StreamEvent struct {
 	Type         EventType
 	ContentIndex int
 	Delta        string
@@ -298,10 +308,10 @@ type AssistantMessageEvent struct {
 	Err     error
 }
 
-// AssistantMessageEventStream is a lazy synchronous sequence. Streams created
+// EventStream is a lazy synchronous sequence. Streams created
 // by NewEventStream run once. Later iterations receive only the terminal event.
 // Cancel the request context to interrupt a blocked read.
-type AssistantMessageEventStream iter.Seq[AssistantMessageEvent]
+type EventStream iter.Seq[StreamEvent]
 
 // ErrStreamInUse indicates that another reader is still consuming the stream.
 var ErrStreamInUse = errors.New("ai: response stream is in use")
@@ -309,11 +319,11 @@ var ErrStreamInUse = errors.New("ai: response stream is in use")
 // NewEventStream wraps a synchronous producer. It must stop when yield returns
 // false. An early break cancels consumption. A competing reader fails fast,
 // so a callback can never deadlock waiting for its own producer.
-func NewEventStream(produce iter.Seq[AssistantMessageEvent]) AssistantMessageEventStream {
+func NewEventStream(produce iter.Seq[StreamEvent]) EventStream {
 	var mu sync.Mutex
 	var started bool
-	var final *AssistantMessageEvent
-	return func(yield func(AssistantMessageEvent) bool) {
+	var final *StreamEvent
+	return func(yield func(StreamEvent) bool) {
 		mu.Lock()
 		if started {
 			event := final
@@ -331,12 +341,12 @@ func NewEventStream(produce iter.Seq[AssistantMessageEvent]) AssistantMessageEve
 		startedAt := time.Now().UnixMilli()
 		partial := AssistantMessage{Timestamp: startedAt}
 		// Publish before calling yield: Result is valid inside a done/error callback.
-		publish := func(e AssistantMessageEvent) {
+		publish := func(e StreamEvent) {
 			mu.Lock()
 			final = &e
 			mu.Unlock()
 		}
-		produce(func(e AssistantMessageEvent) bool {
+		produce(func(e StreamEvent) bool {
 			if e.Type == EventStart || e.Type == EventDone || e.Type == EventError {
 				if e.Message.Timestamp == 0 {
 					e.Message.Timestamp = startedAt
@@ -367,7 +377,7 @@ func NewEventStream(produce iter.Seq[AssistantMessageEvent]) AssistantMessageEve
 
 // Result starts an unread stream or returns its cached terminal result.
 // The returned message, like its events, is read-only.
-func (s AssistantMessageEventStream) Result() (AssistantMessage, error) {
+func (s EventStream) Result() (AssistantMessage, error) {
 	for e := range s {
 		switch e.Type {
 		case EventDone:
@@ -383,12 +393,12 @@ func (s AssistantMessageEventStream) Result() (AssistantMessage, error) {
 }
 
 // StreamFunc is the simple model invocation signature used by agents.
-type StreamFunc func(context.Context, Model, Context, SimpleStreamOptions) AssistantMessageEventStream
+type StreamFunc func(context.Context, Model, Context, SimpleStreamOptions) EventStream
 
 // ProviderStreams binds both entry points of a protocol. Stream accepts
 // protocol-specific options. StreamSimple translates portable preferences.
 // Both functions must honor ctx and be safe for concurrent calls.
 type ProviderStreams struct {
-	Stream       func(context.Context, Model, Context, StreamOptions) AssistantMessageEventStream
+	Stream       func(context.Context, Model, Context, StreamOptions) EventStream
 	StreamSimple StreamFunc
 }

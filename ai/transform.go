@@ -55,7 +55,7 @@ func TransformMessages(messages []Message, target Model, normalizeID func(string
 		switch m := msg.(type) {
 		case AssistantMessage:
 			closeCalls()
-			if m.StopReason == Error || m.StopReason == Aborted {
+			if m.StopReason == StopReasonError || m.StopReason == StopReasonAborted {
 				continue
 			}
 			same := m.Model == target.ID && m.Provider == target.Provider && m.API == target.API

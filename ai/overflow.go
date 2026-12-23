@@ -34,7 +34,7 @@ func overflowText(provider, text string) bool {
 // signals. Pass a zero window for explicit errors only. An output cap alone
 // is not evidence that a shorter transcript is needed.
 func IsContextOverflow(m AssistantMessage, contextWindow int) bool {
-	if m.StopReason == Error {
+	if m.StopReason == StopReasonError {
 		return overflowText(m.Provider, m.ErrorMessage)
 	}
 	if contextWindow <= 0 {
@@ -42,9 +42,9 @@ func IsContextOverflow(m AssistantMessage, contextWindow int) bool {
 	}
 	input := m.Usage.Input + m.Usage.CacheRead
 	switch m.StopReason {
-	case Stop:
+	case StopReasonStop:
 		return input > contextWindow
-	case Length:
+	case StopReasonLength:
 		// ceil(99% of the window), without floating-point rounding.
 		return m.Usage.Output == 0 && input >= contextWindow-contextWindow/100
 	}
@@ -54,5 +54,5 @@ func IsContextOverflow(m AssistantMessage, contextWindow int) bool {
 // IsRecoverableLength reports truncation below the intended output limit,
 // before any provider adjustment for remaining context space.
 func IsRecoverableLength(m AssistantMessage, desiredMaxOutput int) bool {
-	return m.StopReason == Length && desiredMaxOutput > 0 && m.Usage.Output < desiredMaxOutput
+	return m.StopReason == StopReasonLength && desiredMaxOutput > 0 && m.Usage.Output < desiredMaxOutput
 }

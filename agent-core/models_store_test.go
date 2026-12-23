@@ -20,7 +20,7 @@ func TestFileModelsStore(t *testing.T) {
 	dir := t.TempDir()
 	store := agent.NewFileModelsStore(dir)
 	const id = "../vendor/a"
-	entry := ai.ModelsStoreEntry{
+	entry := ai.CatalogEntry{
 		CheckedAt: 42,
 		ETag:      "etag",
 		Models: []ai.Model{{
@@ -41,12 +41,12 @@ func TestFileModelsStore(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := store.Write(canceled, id, ai.ModelsStoreEntry{}); !errors.Is(err, context.Canceled) {
+	if err := store.Write(canceled, id, ai.CatalogEntry{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	ms := ai.NewModels()
-	ms.ModelsStore = agent.NewFileModelsStore(dir)
-	got, err := ms.ModelsStore.Read(ctx, id)
+	ms.CatalogStore = agent.NewFileModelsStore(dir)
+	got, err := ms.CatalogStore.Read(ctx, id)
 	if err != nil || got == nil || got.ETag != "etag" || got.CheckedAt != 42 || got.Models[0].ID != "m" {
 		t.Fatal(got, err)
 	}
@@ -55,7 +55,7 @@ func TestFileModelsStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, err := ms.ModelsStore.Read(ctx, id); err != nil || got != nil {
+	if got, err := ms.CatalogStore.Read(ctx, id); err != nil || got != nil {
 		t.Fatal(got, err)
 	}
 }
@@ -70,7 +70,7 @@ func TestConcurrentCatalogFiles(t *testing.T) {
 			defer wg.Done()
 			store := agent.NewFileModelsStore(dir)
 			id := fmt.Sprint(i % 3)
-			if err := store.Write(ctx, id, ai.ModelsStoreEntry{Source: id}); err != nil {
+			if err := store.Write(ctx, id, ai.CatalogEntry{Source: id}); err != nil {
 				t.Error(err)
 			}
 		}()

@@ -82,12 +82,12 @@ data: {"type":"done","reason":"toolUse","usage":{"input":10,"totalTokens":12,"co
 	opts.SessionID = "s"
 	opts.MaxRetryDelay = 100 * time.Millisecond
 	stream := agent.StreamProxy(context.Background(), ai.Model{ID: "model", Headers: http.Header{"X-Key": {"private"}}}, input, opts)
-	var events []ai.AssistantMessageEvent
+	var events []ai.StreamEvent
 	for e := range stream {
 		events = append(events, e)
 	}
 	m, err := stream.Result()
-	if err != nil || len(events) != 12 || len(m.Content) != 3 || m.StopReason != ai.ToolUse || m.ProviderThinkingLevel != "high" ||
+	if err != nil || len(events) != 12 || len(m.Content) != 3 || m.StopReason != ai.StopReasonToolUse || m.ProviderThinkingLevel != "high" ||
 		m.Usage.TotalTokens != 12 || m.Usage.Cost.Total != 0.5 {
 		t.Fatal(m, err, len(events))
 	}
@@ -120,7 +120,7 @@ func TestProxyFailures(t *testing.T) {
 			}))
 			defer server.Close()
 			m, err := agent.StreamProxy(context.Background(), ai.Model{}, ai.Context{}, agent.ProxyStreamOptions{ProxyURL: server.URL}).Result()
-			if err == nil || strings.Contains(err.Error(), "private") || m.StopReason != ai.Error || tc.name == "remote" && m.Usage.Input != 3 {
+			if err == nil || strings.Contains(err.Error(), "private") || m.StopReason != ai.StopReasonError || tc.name == "remote" && m.Usage.Input != 3 {
 				t.Fatal(m, err)
 			}
 		})
@@ -146,7 +146,7 @@ func TestProxyCancel(t *testing.T) {
 		}
 	}
 	m, err := stream.Result()
-	if !errors.Is(err, context.Canceled) || m.StopReason != ai.Aborted {
+	if !errors.Is(err, context.Canceled) || m.StopReason != ai.StopReasonAborted {
 		t.Fatal(m, err)
 	}
 }

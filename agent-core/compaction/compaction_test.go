@@ -28,14 +28,14 @@ func TestThreshold(t *testing.T) {
 func TestSummaryUsesModelOutputLimit(t *testing.T) {
 	model := ai.Model{ContextWindow: 1024, MaxTokens: 900}
 	calls := 0
-	stream := func(_ context.Context, got ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+	stream := func(_ context.Context, got ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 		calls++
 		if got.MaxTokens != model.MaxTokens || opts.MaxTokens != model.MaxTokens {
 			t.Errorf("summary output limit %d, want %d", opts.MaxTokens, model.MaxTokens)
 		}
-		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
-				StopReason: ai.Stop, Content: []ai.Content{ai.TextContent{Text: "ok"}},
+		return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
+			yield(ai.StreamEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				StopReason: ai.StopReasonStop, Content: []ai.Content{ai.TextContent{Text: "ok"}},
 			}})
 		})
 	}
@@ -53,13 +53,13 @@ func TestSummaryUsesModelOutputLimit(t *testing.T) {
 }
 
 func TestSummaryFailure(t *testing.T) {
-	stream := func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+	stream := func(ctx context.Context, m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 		if len(in.Tools) != 0 || o.ToolChoice != ai.ToolChoiceNone || len(in.Messages) != 1 {
 			t.Fatal("bad summary request")
 		}
-		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
-				StopReason: ai.Length, Content: []ai.Content{ai.TextContent{Text: "truncated"}},
+		return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
+			yield(ai.StreamEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				StopReason: ai.StopReasonLength, Content: []ai.Content{ai.TextContent{Text: "truncated"}},
 			}})
 		})
 	}
@@ -101,7 +101,7 @@ func TestProjectedSystemBudget(t *testing.T) {
 	}
 	msgs := []ai.Message{
 		agent.ToolStateChanges{SystemMessage: ai.SystemMessage{Text: "alpha"}, ToolsAdded: []ai.Tool{old, {Name: "new", Description: "stale"}}},
-		ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: 99}},
+		ai.AssistantMessage{StopReason: ai.StopReasonStop, Usage: ai.Usage{TotalTokens: 99}},
 		change, ai.User("tail"),
 	}
 	if got, want := compaction.EstimateProjectedContextTokens(msgs, 0), 99+compaction.EstimateTokens(change)+1; got != want {
@@ -116,16 +116,16 @@ func TestEstimateContextTokensUsage(t *testing.T) {
 	usage := ai.Usage{Input: 10, Output: 4, CacheRead: 3, CacheWrite: 2, Reasoning: 2}
 	messages := []ai.Message{
 		ai.User("old"),
-		ai.AssistantMessage{StopReason: ai.Stop, Usage: usage},
-		ai.AssistantMessage{StopReason: ai.Aborted, Usage: ai.Usage{TotalTokens: 800}},
-		ai.AssistantMessage{StopReason: ai.Error, Usage: ai.Usage{TotalTokens: 900}},
+		ai.AssistantMessage{StopReason: ai.StopReasonStop, Usage: usage},
+		ai.AssistantMessage{StopReason: ai.StopReasonAborted, Usage: ai.Usage{TotalTokens: 800}},
+		ai.AssistantMessage{StopReason: ai.StopReasonError, Usage: ai.Usage{TotalTokens: 900}},
 		ai.User("next"),
 	}
 	if got := compaction.EstimateContextTokens(messages); got != 20 {
 		t.Errorf("fallback usage plus trailing message = %d, want 20", got)
 	}
 	usage.TotalTokens = 23
-	messages[1] = ai.AssistantMessage{StopReason: ai.Stop, Usage: usage}
+	messages[1] = ai.AssistantMessage{StopReason: ai.StopReasonStop, Usage: usage}
 	if got := compaction.EstimateContextTokens(messages); got != 24 {
 		t.Errorf("reported total plus trailing message = %d, want 24", got)
 	}
@@ -134,7 +134,7 @@ func TestEstimateContextTokensUsage(t *testing.T) {
 func TestEstimateRetainedMessages(t *testing.T) {
 	messages := []ai.Message{
 		ai.User("recap"),
-		ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: 900}, Content: []ai.Content{ai.TextContent{Text: "kept"}}},
+		ai.AssistantMessage{StopReason: ai.StopReasonStop, Usage: ai.Usage{TotalTokens: 900}, Content: []ai.Content{ai.TextContent{Text: "kept"}}},
 		ai.User("new"),
 	}
 	if got := compaction.EstimateProjectedContextTokens(messages, 2); got != 4 {
@@ -166,14 +166,14 @@ func TestSplitCheckpoint(t *testing.T) {
 	p.PreviousDetails = compaction.Details{ReadFiles: []string{"a", "b"}, ModifiedFiles: []string{"c"}}
 	p.CustomInstructions = "check deadlines"
 	var prompts []string
-	stream := func(_ context.Context, _ ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+	stream := func(_ context.Context, _ ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 		if len(in.Messages) != 1 || len(in.Tools) != 0 || o.ToolChoice != ai.ToolChoiceNone || o.CacheRetention != ai.CacheNone || o.MaxTokens != 2048 || o.ProtocolOptions != nil || o.SessionID != "route" || o.Reasoning != ai.ThinkingLow {
 			t.Fatal("unexpected summary options")
 		}
 		prompts = append(prompts, in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text)
-		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
-				Content: []ai.Content{ai.TextContent{Text: "summary"}}, StopReason: ai.Stop,
+		return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
+			yield(ai.StreamEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				Content: []ai.Content{ai.TextContent{Text: "summary"}}, StopReason: ai.StopReasonStop,
 				Usage: ai.Usage{TotalTokens: 10, Reasoning: 1, Cost: ai.UsageCost{Total: 1}},
 			}})
 		})
@@ -202,10 +202,10 @@ func TestSplitCheckpoint(t *testing.T) {
 }
 
 func TestRejectToolInSummary(t *testing.T) {
-	stream := func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
-				Content: []ai.Content{ai.TextContent{Text: "ok"}, ai.ToolCall{Name: "unexpected"}}, StopReason: ai.Stop,
+	stream := func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+		return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
+			yield(ai.StreamEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				Content: []ai.Content{ai.TextContent{Text: "ok"}, ai.ToolCall{Name: "unexpected"}}, StopReason: ai.StopReasonStop,
 			}})
 		})
 	}

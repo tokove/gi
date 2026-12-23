@@ -33,22 +33,22 @@ func Decode(data string) []ai.Model {
 	models := make([]ai.Model, len(entries))
 	for i, e := range entries {
 		models[i] = ai.Model{
-			ID:                        e.ID,
-			Name:                      e.Name,
-			API:                       e.API,
-			Provider:                  e.Provider,
-			Reasoning:                 e.Reasoning,
-			Input:                     e.Input,
-			ContextWindow:             e.ContextWindow,
-			MaxTokens:                 e.MaxTokens,
-			ThinkingLevelMap:          e.ThinkingLevelMap,
-			Cost:                      e.Cost.ModelCost,
-			CostTiers:                 e.Cost.Tiers,
-			AdaptiveThinking:          e.Compat.ForceAdaptiveThinking,
-			SupportsMidConvoEffort:    e.Compat.SupportsMidConvoEffort,
-			DisableTemperature:        e.Compat.SupportsTemperature != nil && !*e.Compat.SupportsTemperature,
-			DisableReasoningEffort:    e.Compat.SupportsReasoningEffort != nil && !*e.Compat.SupportsReasoningEffort,
-			DisableLongCacheRetention: e.Compat.SupportsLongCacheRetention != nil && !*e.Compat.SupportsLongCacheRetention,
+			ID:                            e.ID,
+			Name:                          e.Name,
+			API:                           e.API,
+			Provider:                      e.Provider,
+			Reasoning:                     e.Reasoning,
+			Input:                         e.Input,
+			ContextWindow:                 e.ContextWindow,
+			MaxTokens:                     e.MaxTokens,
+			ThinkingLevelMap:              e.ThinkingLevelMap,
+			Cost:                          e.Cost.ModelCost,
+			CostTiers:                     e.Cost.Tiers,
+			AdaptiveThinking:              e.Compat.ForceAdaptiveThinking,
+			SupportsMidConversationEffort: e.Compat.SupportsMidConvoEffort,
+			DisableTemperature:            e.Compat.SupportsTemperature != nil && !*e.Compat.SupportsTemperature,
+			DisableReasoningEffort:        e.Compat.SupportsReasoningEffort != nil && !*e.Compat.SupportsReasoningEffort,
+			DisableLongCacheRetention:     e.Compat.SupportsLongCacheRetention != nil && !*e.Compat.SupportsLongCacheRetention,
 		}
 	}
 	return models

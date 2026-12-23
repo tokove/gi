@@ -218,7 +218,7 @@ const (
 type Event struct {
 	Type                  EventType
 	Message               ai.Message
-	AssistantMessageEvent ai.AssistantMessageEvent
+	AssistantMessageEvent ai.StreamEvent
 	ToolCall              ai.ToolCall
 	Result                ToolResult
 	Duration              time.Duration

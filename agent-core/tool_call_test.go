@@ -132,7 +132,7 @@ func TestRejectedToolCalls(t *testing.T) {
 			case "canceled":
 				cancel()
 			case "truncated":
-				opts.AssistantMessage.StopReason = ai.Length
+				opts.AssistantMessage.StopReason = ai.StopReasonLength
 			case "malformed":
 				call.ArgumentsError = "secret"
 			case "missing":

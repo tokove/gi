@@ -56,7 +56,7 @@ func TestCatalogs(t *testing.T) {
 		if key, err := provider.APIKey(context.Background()); err != nil || key != "test-key" {
 			t.Fatal(provider.ID, "key resolution failed")
 		}
-		models, err := registry.GetModels(provider.ID)
+		models, err := registry.ListModels(provider.ID)
 		if err != nil || len(models) != tc.size {
 			t.Fatal(provider.ID, err, len(models))
 		}
@@ -70,11 +70,11 @@ func TestCatalogs(t *testing.T) {
 			t.Fatal("shared catalog")
 		}
 	}
-	m, err := registry.GetModel("openai", "gpt-4.1-mini")
+	m, err := registry.Model("openai", "gpt-4.1-mini")
 	if err != nil || m.Cost.Input == 0 || m.API != "openai-responses" {
 		t.Fatal(m, err)
 	}
-	m, err = registry.GetModel("anthropic", "claude-sonnet-5-5")
+	m, err = registry.Model("anthropic", "claude-sonnet-5-5")
 	if err != nil || !m.AdaptiveThinking || !m.DisableTemperature || ai.ClampThinkingLevel(m, ai.ThinkingOff) != ai.ThinkingLow {
 		t.Fatal(m, err)
 	}
@@ -224,7 +224,7 @@ func TestProviderRequests(t *testing.T) {
 				Tools:    []ai.Tool{{Name: "test", Parameters: json.RawMessage(`{"type":"object"}`)}},
 			}
 			msg, err := registry.CompleteSimple(context.Background(), model, input, opts)
-			if err != nil || msg.StopReason != ai.Stop {
+			if err != nil || msg.StopReason != ai.StopReasonStop {
 				t.Fatal(err, msg.StopReason)
 			}
 		})

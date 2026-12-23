@@ -13,7 +13,7 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-// FileModelsStore is a JSON-backed ai.ModelsStore. Use a separate private
+// FileModelsStore is a JSON-backed ai.CatalogStore. Use a separate private
 // directory per account. Each provider has its own file. Concurrent writers
 // replace complete snapshots; the last successful rename wins. Cancellation
 // is checked before I/O and before committing a replacement.
@@ -36,7 +36,7 @@ func (s *FileModelsStore) path(providerID string) (string, error) {
 }
 
 // Read returns an independent snapshot, or nil when no file exists.
-func (s *FileModelsStore) Read(ctx context.Context, providerID string) (*ai.ModelsStoreEntry, error) {
+func (s *FileModelsStore) Read(ctx context.Context, providerID string) (*ai.CatalogEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func (s *FileModelsStore) Read(ctx context.Context, providerID string) (*ai.Mode
 	if err != nil {
 		return nil, err
 	}
-	var entry *ai.ModelsStoreEntry
+	var entry *ai.CatalogEntry
 	if json.Unmarshal(data, &entry) != nil || entry == nil {
 		return nil, errors.New("agent: invalid model catalog")
 	}
@@ -65,7 +65,7 @@ func (s *FileModelsStore) Read(ctx context.Context, providerID string) (*ai.Mode
 }
 
 // Write replaces one provider's catalog. Request headers are never persisted.
-func (s *FileModelsStore) Write(ctx context.Context, providerID string, entry ai.ModelsStoreEntry) error {
+func (s *FileModelsStore) Write(ctx context.Context, providerID string, entry ai.CatalogEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

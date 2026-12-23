@@ -12,14 +12,14 @@ func TestIsContextOverflow(t *testing.T) {
 		input, cache, output, window int
 		want                         bool
 	}{
-		{ai.Stop, 90, 11, 1, 100, true},
-		{ai.Stop, 90, 10, 1, 100, false},
-		{ai.Stop, 90, 11, 1, 0, false},
-		{ai.Length, 80, 19, 0, 100, true},
-		{ai.Length, 98, 0, 0, 100, false},
-		{ai.Length, 99, 0, 0, 101, false},
-		{ai.Length, 99, 0, 1, 100, false},
-		{ai.Aborted, 101, 0, 0, 100, false},
+		{ai.StopReasonStop, 90, 11, 1, 100, true},
+		{ai.StopReasonStop, 90, 10, 1, 100, false},
+		{ai.StopReasonStop, 90, 11, 1, 0, false},
+		{ai.StopReasonLength, 80, 19, 0, 100, true},
+		{ai.StopReasonLength, 98, 0, 0, 100, false},
+		{ai.StopReasonLength, 99, 0, 0, 101, false},
+		{ai.StopReasonLength, 99, 0, 1, 100, false},
+		{ai.StopReasonAborted, 101, 0, 0, 100, false},
 	} {
 		m := ai.AssistantMessage{StopReason: tc.reason, Usage: ai.Usage{Input: tc.input, CacheRead: tc.cache, Output: tc.output}}
 		if ai.IsContextOverflow(m, tc.window) != tc.want {
@@ -39,7 +39,7 @@ func TestIsContextOverflow(t *testing.T) {
 		{"cerebras", "400 status code (no body)", true},
 		{"other", "400 status code (no body)", false},
 	} {
-		m := ai.AssistantMessage{Provider: tc.provider, StopReason: ai.Error, ErrorMessage: tc.text}
+		m := ai.AssistantMessage{Provider: tc.provider, StopReason: ai.StopReasonError, ErrorMessage: tc.text}
 		if ai.IsContextOverflow(m, 0) != tc.want {
 			t.Error(tc)
 		}

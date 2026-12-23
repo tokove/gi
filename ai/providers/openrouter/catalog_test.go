@@ -21,8 +21,8 @@ func TestPersonalizeCatalog(t *testing.T) {
 	"pricing":{"prompt":"0.000002","completion":"0.00001","input_cache_read":"-1",
 		"overrides":[{"min_prompt_tokens":800,"prompt":"0.000003"},{"min_prompt_tokens":50,"utc_start":1}]
 	}}]}`
-	opts := ai.RefreshModelsContext{
-		Auth: auth.ModelAuth{APIKey: "key"},
+	opts := ai.FetchModelsOptions{
+		Auth: auth.RequestCredentials{APIKey: "key"},
 		HTTPClient: &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 			if r.URL.String() != "https://openrouter.ai/api/v1/models/user" || r.Header.Get("Authorization") != "Bearer key" {
 				t.Error("wrong endpoint or credential")

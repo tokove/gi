@@ -17,10 +17,6 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-type HTTPError struct{ StatusCode int }
-
-func (e *HTTPError) Error() string { return fmt.Sprintf("model request: HTTP %d", e.StatusCode) }
-
 func Post(ctx context.Context, model ai.Model, endpoint string, body []byte, headers http.Header, opts ai.StreamOptions) (io.ReadCloser, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -70,7 +66,7 @@ func Post(ctx context.Context, model ai.Model, endpoint string, body []byte, hea
 			return nil, err
 		}
 		if opts.OnResponse != nil {
-			meta := ai.ProviderResponse{Status: res.StatusCode, Headers: res.Header.Clone()}
+			meta := ai.ProviderResponse{StatusCode: res.StatusCode, Headers: res.Header.Clone()}
 			if err := opts.OnResponse(ctx, meta, model); err != nil {
 				res.Body.Close()
 				return nil, err
@@ -87,10 +83,10 @@ func Post(ctx context.Context, model ai.Model, endpoint string, body []byte, hea
 			// A quota failure often shares the same status as transient throttling.
 			// Classify it here so neither retry layer needs the provider body.
 			data, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
-			msg := ai.AssistantMessage{StopReason: ai.Error, ErrorMessage: "rate limit: " + string(data)}
+			msg := ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: "rate limit: " + string(data)}
 			if !ai.IsRetryableAssistantError(msg, nil) {
 				res.Body.Close()
-				return nil, fmt.Errorf("%w: quota exceeded", &HTTPError{StatusCode: res.StatusCode})
+				return nil, fmt.Errorf("%w: quota exceeded", &ai.HTTPError{StatusCode: res.StatusCode})
 			}
 		}
 		if delay, ok := retryDelay(res, attempt, opts); ok {
@@ -105,7 +101,7 @@ func Post(ctx context.Context, model ai.Model, endpoint string, body []byte, hea
 			continue
 		}
 		defer res.Body.Close()
-		statusErr := &HTTPError{StatusCode: res.StatusCode}
+		statusErr := &ai.HTTPError{StatusCode: res.StatusCode}
 		if res.StatusCode == 413 {
 			return nil, fmt.Errorf("%w: %w", statusErr, ai.ErrContextOverflow)
 		}
@@ -173,5 +169,5 @@ func OverflowResponse(provider string, data []byte) bool {
 	} else if json.Unmarshal(data, &diagnostic) != nil {
 		diagnostic = string(data)
 	}
-	return ai.IsContextOverflow(ai.AssistantMessage{Provider: provider, StopReason: ai.Error, ErrorMessage: diagnostic}, 0)
+	return ai.IsContextOverflow(ai.AssistantMessage{Provider: provider, StopReason: ai.StopReasonError, ErrorMessage: diagnostic}, 0)
 }

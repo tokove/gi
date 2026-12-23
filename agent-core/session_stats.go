@@ -86,7 +86,7 @@ func (p SessionProjection) hasUsageAfterCompaction() bool {
 	// precede it in history. Only trust a visible, later assistant response.
 	for i := len(p.Messages) - 1; i >= 0 && p.indexes[i] > p.checkpointIndex; i-- {
 		a, ok := p.Messages[i].(ai.AssistantMessage)
-		if ok && a.StopReason != ai.Aborted && a.StopReason != ai.Error && compaction.CalculateContextTokens(a.Usage) > 0 {
+		if ok && a.StopReason != ai.StopReasonAborted && a.StopReason != ai.StopReasonError && compaction.CalculateContextTokens(a.Usage) > 0 {
 			return true
 		}
 	}

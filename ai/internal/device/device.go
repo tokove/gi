@@ -78,6 +78,6 @@ func failure(ctx context.Context, message string) error {
 	return errors.New(message)
 }
 
-func ToAuth(ctx context.Context, c auth.Credential) (auth.ModelAuth, error) {
-	return auth.ModelAuth{APIKey: c.Access}, ctx.Err()
+func ToAuth(ctx context.Context, c auth.Credential) (auth.RequestCredentials, error) {
+	return auth.RequestCredentials{APIKey: c.Access}, ctx.Err()
 }

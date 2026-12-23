@@ -20,19 +20,19 @@ func TestRetryableErrors(t *testing.T) {
 		{"429 insufficient_quota", false}, {"HTTP 429 billing disabled", false}, {"HTTP 429 {\"code\":1308}", false},
 		{"context length exceeded", false}, {"request id X503abc", false}, {"HTTP 401", false}, {"subscription_sharing_usage_limit_exceeded", false},
 	} {
-		if ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.Error, ErrorMessage: tc.text}, nil) != tc.want {
+		if ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: tc.text}, nil) != tc.want {
 			t.Error(tc.text)
 		}
 	}
 	for _, err := range []error{context.Canceled, context.DeadlineExceeded, ai.ErrContextOverflow} {
-		if ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.Error, ErrorMessage: "503"}, err) {
+		if ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: "503"}, err) {
 			t.Error(err)
 		}
 	}
-	if ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.Stop}, io.ErrUnexpectedEOF) {
+	if ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.StopReasonStop}, io.ErrUnexpectedEOF) {
 		t.Fatal("retried success")
 	}
-	m := ai.AssistantMessage{StopReason: ai.Length, Usage: ai.Usage{Output: 10}}
+	m := ai.AssistantMessage{StopReason: ai.StopReasonLength, Usage: ai.Usage{Output: 10}}
 	if ai.IsRecoverableLength(m, 0) || ai.IsRecoverableLength(m, 10) || !ai.IsRecoverableLength(m, 11) {
 		t.Fatal(m)
 	}
@@ -43,7 +43,7 @@ func TestRetryAssistantCall(t *testing.T) {
 	if p.Delay(1) != 2*time.Second || p.Delay(3) != 8*time.Second || p.Delay(1000) != time.Minute {
 		t.Fatal("backoff")
 	}
-	p.MaxAgentDelay = 3 * time.Second
+	p.MaxDelay = 3 * time.Second
 	if p.Delay(3) != 3*time.Second {
 		t.Fatal("cap")
 	}
@@ -54,9 +54,9 @@ func TestRetryAssistantCall(t *testing.T) {
 		_, err := ai.RetryAssistantCall(context.Background(), p, func(context.Context) (ai.AssistantMessage, error) {
 			calls++
 			if success && calls == 3 {
-				return ai.AssistantMessage{StopReason: ai.Stop}, nil
+				return ai.AssistantMessage{StopReason: ai.StopReasonStop}, nil
 			}
-			return ai.AssistantMessage{StopReason: ai.Error}, io.ErrUnexpectedEOF
+			return ai.AssistantMessage{StopReason: ai.StopReasonError}, io.ErrUnexpectedEOF
 		}, ai.RetryCallbacks{
 			Scheduled: func(i, maxAttempts int, d time.Duration, err error) {
 				if i != calls || maxAttempts != 2 || d != 0 || err != io.ErrUnexpectedEOF {
@@ -84,7 +84,7 @@ func TestCancelBackoff(t *testing.T) {
 	calls, finished := 0, 0
 	msg, err := ai.RetryAssistantCall(ctx, ai.RetryPolicy{Enabled: true, MaxRetries: 3, BaseDelay: time.Minute}, func(context.Context) (ai.AssistantMessage, error) {
 		calls++
-		return ai.AssistantMessage{StopReason: ai.Error}, io.EOF
+		return ai.AssistantMessage{StopReason: ai.StopReasonError}, io.EOF
 	}, ai.RetryCallbacks{
 		Scheduled:    func(int, int, time.Duration, error) { cancel() },
 		AttemptStart: func() { t.Fatal("started after cancellation") },
@@ -95,7 +95,7 @@ func TestCancelBackoff(t *testing.T) {
 			}
 		},
 	})
-	if msg.StopReason != ai.Aborted || err != context.Canceled || calls != 1 || finished != 1 {
+	if msg.StopReason != ai.StopReasonAborted || err != context.Canceled || calls != 1 || finished != 1 {
 		t.Fatal(msg, err, calls, finished)
 	}
 }

@@ -13,9 +13,9 @@ type SystemSection struct {
 	Remove     bool
 }
 
-// GetCurrentSystemMessage replays ordered instructions without modifying history.
+// CurrentSystemMessage replays ordered instructions without modifying history.
 // The returned section slice belongs to the caller.
-func GetCurrentSystemMessage(messages []Message) SystemMessage {
+func CurrentSystemMessage(messages []Message) SystemMessage {
 	var out SystemMessage
 	var parts []string
 	first := true
@@ -49,8 +49,8 @@ func GetCurrentSystemMessage(messages []Message) SystemMessage {
 	return out
 }
 
-// GetSystemMessageText renders a resolved system message.
-func GetSystemMessageText(m SystemMessage) string {
+// SystemMessageText renders a resolved system message.
+func SystemMessageText(m SystemMessage) string {
 	var parts []string
 	if m.Text != "" {
 		parts = append(parts, m.Text)
@@ -88,7 +88,7 @@ func ResolveTranscript(in Context, supportsUpdates bool) Context {
 	}
 	messages := make([]Message, 0, len(in.Messages))
 	if !supportsUpdates {
-		text := GetSystemMessageText(GetCurrentSystemMessage(in.Messages))
+		text := SystemMessageText(CurrentSystemMessage(in.Messages))
 		if text != "" {
 			if in.SystemPrompt != "" {
 				in.SystemPrompt += "\n\n"
@@ -106,7 +106,7 @@ func ResolveTranscript(in Context, supportsUpdates bool) Context {
 			continue
 		}
 		if i == 0 && in.SystemPrompt == "" && len(in.Tools) == 0 {
-			system.Text = GetSystemMessageText(system)
+			system.Text = SystemMessageText(system)
 		} else {
 			system.Text = RenderSystemMessageUpdate(system)
 		}

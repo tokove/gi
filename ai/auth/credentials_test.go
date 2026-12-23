@@ -9,7 +9,7 @@ import (
 )
 
 func TestCredentialStore(t *testing.T) {
-	var store auth.InMemoryCredentialStore
+	var store auth.MemoryCredentialStore
 	ctx := context.Background()
 	save := func(auth.Credential) (auth.Credential, error) {
 		return auth.Credential{Type: auth.APIKey, Key: "secret"}, nil

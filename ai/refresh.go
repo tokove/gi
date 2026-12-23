@@ -11,28 +11,28 @@ import (
 	"github.com/tokove/gi/ai/auth"
 )
 
-// RefreshModelsContext belongs to a single provider invocation. Do not log
+// FetchModelsOptions belongs to a single provider invocation. Do not log
 // Auth. HTTPClient is the provider's default client and may be nil.
-type RefreshModelsContext struct {
-	Auth       auth.ModelAuth
+type FetchModelsOptions struct {
+	Auth       auth.RequestCredentials
 	HTTPClient *http.Client
 	Force      bool
 	// Stored is a detached snapshot from the previous successful refresh.
-	Stored *ModelsStoreEntry
+	Stored *CatalogEntry
 }
 
-// ModelsRefreshOptions selects dynamic providers. A nil Providers slice
+// RefreshOptions selects dynamic providers. A nil Providers slice
 // selects all of them. Static and unknown IDs are ignored.
-type ModelsRefreshOptions struct {
+type RefreshOptions struct {
 	// Offline restores cached models without resolving credentials or fetching.
 	Offline   bool
 	Providers []string
 	Force     bool
 }
 
-// ModelsRefreshResult reports independent provider failures. Aborted
+// RefreshResult reports independent provider failures. Aborted
 // reflects caller cancellation. Completed updates are retained.
-type ModelsRefreshResult struct {
+type RefreshResult struct {
 	Aborted bool
 	Errors  map[string]error
 }
@@ -58,8 +58,8 @@ func (ms *Models) removeRefresh(providerID string) {
 // readable until a complete, valid result can be published. Results overlay
 // the registered baseline by ID. A later refresh or provider replacement
 // cancels any earlier refresh for that provider. Callbacks must honor ctx.
-func (ms *Models) Refresh(ctx context.Context, opts ModelsRefreshOptions) ModelsRefreshResult {
-	result := ModelsRefreshResult{Errors: make(map[string]error)}
+func (ms *Models) Refresh(ctx context.Context, opts RefreshOptions) RefreshResult {
+	result := RefreshResult{Errors: make(map[string]error)}
 	if ctx.Err() != nil {
 		result.Aborted = true
 		return result
@@ -103,11 +103,11 @@ func (ms *Models) Refresh(ctx context.Context, opts ModelsRefreshOptions) Models
 	return result
 }
 
-func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalogRefresh, opts ModelsRefreshOptions) error {
-	var stored *ModelsStoreEntry
-	if ms.ModelsStore != nil {
+func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalogRefresh, opts RefreshOptions) error {
+	var stored *CatalogEntry
+	if ms.CatalogStore != nil {
 		var err error
-		stored, err = ms.ModelsStore.Read(ctx, p.ID)
+		stored, err = ms.CatalogStore.Read(ctx, p.ID)
 		if err != nil {
 			return err
 		}
@@ -132,7 +132,7 @@ func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalog
 	if err != nil {
 		return err
 	}
-	fetchOpts := RefreshModelsContext{
+	fetchOpts := FetchModelsOptions{
 		Auth:       credentials,
 		HTTPClient: p.Defaults.HTTPClient,
 		Force:      opts.Force,
@@ -149,8 +149,8 @@ func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalog
 	if err != nil {
 		return err
 	}
-	if ms.ModelsStore != nil {
-		entry := ModelsStoreEntry{Models: slices.Clone(dynamic), CheckedAt: time.Now().UnixMilli()}
+	if ms.CatalogStore != nil {
+		entry := CatalogEntry{Models: slices.Clone(dynamic), CheckedAt: time.Now().UnixMilli()}
 		for i := range entry.Models {
 			entry.Models[i].Provider = p.ID
 			entry.Models[i].Headers = nil
@@ -176,7 +176,7 @@ func (ms *Models) publishCatalog(ctx context.Context, p Provider, state *catalog
 
 // Order writes across replacement and re-registration without holding the
 // registry lock while the host performs I/O. Recheck after each wait.
-func (ms *Models) saveCatalog(ctx context.Context, providerID string, state *catalogRefresh, e ModelsStoreEntry) error {
+func (ms *Models) saveCatalog(ctx context.Context, providerID string, state *catalogRefresh, e CatalogEntry) error {
 	for {
 		ms.mu.Lock()
 		if ctx.Err() != nil || ms.refreshes[providerID] != state {
@@ -204,7 +204,7 @@ func (ms *Models) saveCatalog(ctx context.Context, providerID string, state *cat
 			close(done)
 			ms.mu.Unlock()
 		}()
-		return ms.ModelsStore.Write(ctx, providerID, e)
+		return ms.CatalogStore.Write(ctx, providerID, e)
 	}
 }
 

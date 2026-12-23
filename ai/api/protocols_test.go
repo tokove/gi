@@ -55,9 +55,9 @@ func TestMidConversationEffort(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			m := ai.Model{ID: "model", Provider: "p", API: tc.api, Reasoning: true, SupportsMidConvoEffort: true,
+			m := ai.Model{ID: "model", Provider: "p", API: tc.api, Reasoning: true, SupportsMidConversationEffort: true,
 				ThinkingLevelMap: map[ai.ThinkingLevel]string{ai.ThinkingHigh: "xhigh", ai.ThinkingXHigh: "max"}}
-			past := ai.AssistantMessage{Provider: m.Provider, API: m.API, Model: m.ID, StopReason: ai.Stop,
+			past := ai.AssistantMessage{Provider: m.Provider, API: m.API, Model: m.ID, StopReason: ai.StopReasonStop,
 				ProviderThinkingLevel: "medium", Content: []ai.Content{ai.TextContent{Text: "past"}}}
 			other := past
 			other.Provider = "other"
@@ -124,7 +124,7 @@ func TestResponsesEffortCompatibility(t *testing.T) {
 		body["reasoning"].(map[string]any)["effort"] != "high" {
 		t.Fatal(body)
 	}
-	m.SupportsMidConvoEffort = true
+	m.SupportsMidConversationEffort = true
 	opts.APIKey = "sign-in"
 	body = simplePayload(t, api, m, opts)
 	if body["max_output_tokens"] != nil || len(body["input"].([]any)) != 1 ||
@@ -239,7 +239,7 @@ func TestProviderStreamEvent(t *testing.T) {
 				if err != nil || msg.Text() != "ok" || msg.ResponseID != "raw" {
 					t.Fatal(msg, err)
 				}
-			} else if !errors.Is(err, io.EOF) || msg.StopReason != ai.Error {
+			} else if !errors.Is(err, io.EOF) || msg.StopReason != ai.StopReasonError {
 				t.Fatal(msg, err)
 			}
 			opts := ai.StreamOptions{OnProviderStreamEvent: func(context.Context, map[string]any, ai.Model) error {
@@ -247,7 +247,7 @@ func TestProviderStreamEvent(t *testing.T) {
 				return nil
 			}}
 			msg, err = reg.Complete(ctx, m, in, opts)
-			if !errors.Is(err, context.Canceled) || msg.StopReason != ai.Aborted || msg.Text() != "" || count != 1 {
+			if !errors.Is(err, context.Canceled) || msg.StopReason != ai.StopReasonAborted || msg.Text() != "" || count != 1 {
 				t.Fatal(count, msg, err)
 			}
 		})
@@ -280,7 +280,7 @@ func TestRequestHooksAndSampling(t *testing.T) {
 				t.Fatal(err)
 			}
 			model.SamplingParamsByThinkingLevel[ai.ThinkingHigh]["top_k"] = 9
-			model, err := reg.GetModel("p", "id")
+			model, err := reg.Model("p", "id")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -297,7 +297,7 @@ func TestRequestHooksAndSampling(t *testing.T) {
 				return map[string]any{"replacement": true, "provider": body["provider"]}, nil
 			}
 			opts.OnResponse = func(_ context.Context, meta ai.ProviderResponse, _ ai.Model) error {
-				statuses = append(statuses, meta.Status)
+				statuses = append(statuses, meta.StatusCode)
 				meta.Headers.Set("Retry-After", "999")
 				return nil
 			}
@@ -439,7 +439,7 @@ func TestProtocolStreams(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := []ai.EventType{ai.EventThinkingEnd, ai.EventTextEnd, ai.EventToolCallEnd, ai.EventDone}
-			if !slices.Equal(ends, want) || msg.ResponseID != "r" || msg.StopReason != ai.ToolUse || msg.Text() != "ok" {
+			if !slices.Equal(ends, want) || msg.ResponseID != "r" || msg.StopReason != ai.StopReasonToolUse || msg.Text() != "ok" {
 				t.Fatalf("events %v, message %+v", ends, msg)
 			}
 			if u := msg.Usage; u.Input != 7 || u.CacheRead != 3 || u.Output != 5 || u.TotalTokens != 15 {
@@ -478,6 +478,52 @@ func TestInterruptedStream(t *testing.T) {
 		}
 		if !errors.Is(err, want) || len(msg.Content) != 0 {
 			t.Fatal(err, msg)
+		}
+	}
+}
+
+func TestProtocolHTTPErrors(t *testing.T) {
+	protocols := map[string]func(string) ai.ProviderStreams{
+		"openai-completions":    openaicompletions.API,
+		"openai-responses":      openairesponses.API,
+		"anthropic-messages":    anthropicmessages.API,
+		"google-generative-ai":  googlegenerative.API,
+		"mistral-conversations": mistralconversations.API,
+	}
+	cases := []struct {
+		name     string
+		status   int
+		body     string
+		overflow bool
+	}{
+		{"unauthorized", http.StatusUnauthorized, `{"error":{"message":"invalid key"}}`, false},
+		{"wrapped_overflow", http.StatusBadRequest, `{"error":{"code":"context_length_exceeded","message":"too long"}}`, true},
+		{"wrapped_quota", http.StatusTooManyRequests, `{"error":{"code":"insufficient_quota","message":"quota"}}`, false},
+	}
+	for apiName, bind := range protocols {
+		for _, tc := range cases {
+			t.Run(apiName+"/"+tc.name, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(tc.status)
+					io.WriteString(w, tc.body)
+				}))
+				defer server.Close()
+
+				model := ai.Model{ID: "model", API: apiName, Provider: "test"}
+				msg, err := bind(server.URL).StreamSimple(context.Background(), model, ai.Context{
+					Messages: []ai.Message{ai.User("hello")},
+				}, ai.SimpleStreamOptions{}).Result()
+				if err == nil || msg.StopReason != ai.StopReasonError {
+					t.Fatalf("got msg=%+v err=%v, want StopReasonError", msg, err)
+				}
+				var httpErr *ai.HTTPError
+				if !errors.As(err, &httpErr) || httpErr.StatusCode != tc.status {
+					t.Fatalf("errors.As(*ai.HTTPError) = (%v, %+v), want status %d (err=%v)", errors.As(err, &httpErr), httpErr, tc.status, err)
+				}
+				if errors.Is(err, ai.ErrContextOverflow) != tc.overflow {
+					t.Fatalf("errors.Is(ErrContextOverflow) = %v, want %v (err=%v)", errors.Is(err, ai.ErrContextOverflow), tc.overflow, err)
+				}
+			})
 		}
 	}
 }

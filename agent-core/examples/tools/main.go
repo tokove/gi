@@ -40,7 +40,7 @@ func run(ctx context.Context, out io.Writer) error {
 	if err := models.SetProvider(p); err != nil {
 		return err
 	}
-	model, err := models.GetModel("local", "demo")
+	model, err := models.Model("local", "demo")
 	if err != nil {
 		return err
 	}

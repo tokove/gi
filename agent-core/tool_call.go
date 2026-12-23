@@ -108,7 +108,7 @@ func (c *preparedCall) prepare(ctx context.Context, current Context, msg ai.Assi
 	case ctx.Err() != nil:
 		c.result = failure("Operation aborted")
 		return
-	case msg.StopReason == ai.Length:
+	case msg.StopReason == ai.StopReasonLength:
 		c.result = failure("The response reached its token limit. Reissue this tool call with complete arguments.")
 		return
 	case invalidID:
@@ -250,7 +250,7 @@ func (c *preparedCall) publish(emit EventSink) ai.ToolResultMessage {
 }
 
 func executeToolCalls(ctx context.Context, current Context, msg ai.AssistantMessage, cfg LoopConfig, emit EventSink) ([]ai.ToolResultMessage, bool) {
-	sequential := cfg.ToolExecution == Sequential || msg.StopReason == ai.Length
+	sequential := cfg.ToolExecution == Sequential || msg.StopReason == ai.StopReasonLength
 	var calls []*preparedCall
 	counts := make(map[string]int)
 	for _, block := range msg.Content {

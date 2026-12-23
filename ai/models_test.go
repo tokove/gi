@@ -10,19 +10,19 @@ import (
 )
 
 func streamBinding(fn ai.StreamFunc) ai.ProviderStreams {
-	return ai.ProviderStreams{StreamSimple: fn, Stream: func(ctx context.Context, m ai.Model, c ai.Context, o ai.StreamOptions) ai.AssistantMessageEventStream {
+	return ai.ProviderStreams{StreamSimple: fn, Stream: func(ctx context.Context, m ai.Model, c ai.Context, o ai.StreamOptions) ai.EventStream {
 		return fn(ctx, m, c, ai.SimpleStreamOptions{StreamOptions: o})
 	}}
 }
 
 func fakeStream(name string) ai.StreamFunc {
-	return func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-		return func(yield func(ai.AssistantMessageEvent) bool) {
-			if !yield(ai.AssistantMessageEvent{Type: ai.EventStart}) {
+	return func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
+		return func(yield func(ai.StreamEvent) bool) {
+			if !yield(ai.StreamEvent{Type: ai.EventStart}) {
 				return
 			}
-			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
-				Model: model.ID, Provider: model.Provider, StopReason: ai.Stop,
+			yield(ai.StreamEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				Model: model.ID, Provider: model.Provider, StopReason: ai.StopReasonStop,
 				Content: []ai.Content{ai.TextContent{Text: name}},
 			}})
 		}
@@ -39,12 +39,12 @@ func TestModels(t *testing.T) {
 	}
 	delete(p.APIs, "b")
 	p.Models[0].Input[0] = "changed"
-	catalog, err := ms.GetModels("test")
+	catalog, err := ms.ListModels("test")
 	if err != nil || catalog[0].Input[0] != "text" {
 		t.Fatal(catalog, err)
 	}
 	catalog[0].Input[0] = "modified"
-	model, err := ms.GetModel("test", "m")
+	model, err := ms.Model("test", "m")
 	if err != nil || model.Provider != "test" || model.Input[0] != "text" {
 		t.Fatal(model, err)
 	}
@@ -52,7 +52,7 @@ func TestModels(t *testing.T) {
 	if err != nil || reply.Text() != "two" {
 		t.Fatal(reply, err)
 	}
-	if _, err := ms.GetModel("test", "unknown"); err == nil {
+	if _, err := ms.Model("test", "unknown"); err == nil {
 		t.Fatal("unknown model")
 	}
 	model.API = "missing"
@@ -65,7 +65,7 @@ func TestModels(t *testing.T) {
 	if err := ms.SetProvider(p); err == nil {
 		t.Fatal("invalid catalog accepted")
 	}
-	if _, err := ms.GetModel("test", "m"); err != nil {
+	if _, err := ms.Model("test", "m"); err != nil {
 		t.Fatal("lost valid registration", err)
 	}
 }
@@ -77,7 +77,7 @@ func TestOptionsAndCancellation(t *testing.T) {
 	authErr := errors.New("unavailable")
 	p := ai.Provider{ID: "p", Defaults: ai.StreamOptions{MaxTokens: 42, Temperature: &def},
 		APIKey: func(context.Context) (string, error) { authCalls++; return "", authErr },
-		API: streamBinding(func(ctx context.Context, m ai.Model, c ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		API: streamBinding(func(ctx context.Context, m ai.Model, c ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 			if o.APIKey != "override" || o.MaxTokens != 42 || *o.Temperature != 0 || o.Thinking == nil || !*o.Thinking {
 				t.Fatal("wrong options")
 			}
@@ -99,7 +99,7 @@ func TestOptionsAndCancellation(t *testing.T) {
 	}
 	cancel()
 	msg, err := ms.Complete(ctx, m, ai.Context{}, ai.StreamOptions{})
-	if !errors.Is(err, context.Canceled) || msg.StopReason != ai.Aborted || authCalls != 1 {
+	if !errors.Is(err, context.Canceled) || msg.StopReason != ai.StopReasonAborted || authCalls != 1 {
 		t.Fatal(msg, err, authCalls)
 	}
 }
@@ -122,7 +122,7 @@ func TestConcurrentReplacement(t *testing.T) {
 					}
 					continue
 				}
-				m, err := ms.GetModel("test", "m")
+				m, err := ms.Model("test", "m")
 				if err != nil {
 					t.Error(err)
 					return
@@ -139,7 +139,7 @@ func TestConcurrentReplacement(t *testing.T) {
 func TestSeparateProtocolEntryPoints(t *testing.T) {
 	ms := ai.NewModels()
 	b := streamBinding(fakeStream("simple"))
-	b.Stream = func(ctx context.Context, m ai.Model, c ai.Context, o ai.StreamOptions) ai.AssistantMessageEventStream {
+	b.Stream = func(ctx context.Context, m ai.Model, c ai.Context, o ai.StreamOptions) ai.EventStream {
 		if o.ProtocolOptions != "native" || o.Headers.Get("X-Test") != "request" || o.Headers.Get("X-Other") != "model" {
 			t.Fatal("raw options or header precedence")
 		}
@@ -152,7 +152,7 @@ func TestSeparateProtocolEntryPoints(t *testing.T) {
 	}
 	model.Headers.Set("X-Other", "modified")
 	model.ThinkingLevelMap[ai.ThinkingHigh] = "modified"
-	m, err := ms.GetModel("test", "m")
+	m, err := ms.Model("test", "m")
 	if err != nil || m.ThinkingLevelMap[ai.ThinkingHigh] != "high" {
 		t.Fatal(m, err)
 	}
@@ -179,32 +179,32 @@ func TestProviderLifecycle(t *testing.T) {
 	add("b", "one")
 	add("a", "two")
 	add("b", "three")
-	ps := ms.GetProviders()
+	ps := ms.Providers()
 	if len(ps) != 2 || ps[0].ID != "b" || ps[1].ID != "a" {
 		t.Fatal("registration order")
 	}
 	delete(ps[0].APIs, "a")
 	ps[0].Models[0].Input[0] = "modified"
-	p, err := ms.GetProvider("b")
+	p, err := ms.Provider("b")
 	if err != nil || p.Models[0].Input[0] != "text" || p.APIs["a"].Stream == nil {
 		t.Fatal("registry mutated", err)
 	}
 	p.Models[0].ID = "changed"
-	all, err := ms.GetModels()
+	all, err := ms.ListModels()
 	if err != nil || len(all) != 2 || all[0].ID != "three" || all[1].ID != "two" {
 		t.Fatal(all, err)
 	}
 	ms.DeleteProvider("missing")
 	ms.DeleteProvider("b")
-	if _, err := ms.GetProvider("b"); err == nil {
+	if _, err := ms.Provider("b"); err == nil {
 		t.Fatal("deleted provider still available")
 	}
 	add("b", "again")
-	if ms.GetProviders()[0].ID != "a" {
+	if ms.Providers()[0].ID != "a" {
 		t.Fatal("re-registration order")
 	}
 	ms.ClearProviders()
-	if models, err := ms.GetModels(); err != nil || len(models) != 0 || len(ms.GetProviders()) != 0 {
+	if models, err := ms.ListModels(); err != nil || len(models) != 0 || len(ms.Providers()) != 0 {
 		t.Fatal(models, err)
 	}
 	add("b", "ready")
@@ -228,9 +228,9 @@ func TestConcurrentProviderLifecycle(t *testing.T) {
 				case 2:
 					ms.ClearProviders()
 				case 3:
-					ms.GetProviders()
-					ms.GetModels()
-					ms.GetProvider("p")
+					ms.Providers()
+					ms.ListModels()
+					ms.Provider("p")
 				}
 			}
 		}()

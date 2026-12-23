@@ -30,7 +30,7 @@ func run() error {
 	if err := models.SetProvider(deepseek.New()); err != nil {
 		return err
 	}
-	model, err := models.GetModel("deepseek", "deepseek-flash")
+	model, err := models.Model("deepseek", "deepseek-flash")
 	if err != nil {
 		return err
 	}

@@ -10,8 +10,8 @@ import (
 
 func TestReconcilePendingToolDeclarations(t *testing.T) {
 	stale := agent.ToolStateChanges{SystemMessage: ai.SystemMessage{Text: "keep"}, ToolsAdded: []ai.Tool{{Name: "stale"}}}
-	cfg := agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-		return reply(ai.Stop)
+	cfg := agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+		return reply(ai.StopReasonStop)
 	}}
 	pending := []ai.Message{stale, stale, ai.User("go")}
 	msgs, err := agent.RunAgentLoop(context.Background(), pending, agent.Context{Tools: []agent.Tool{lookup()}}, cfg, nil)
@@ -56,7 +56,7 @@ func TestToolChangesBetweenTurns(t *testing.T) {
 			}
 			return agent.ContinueTurn, nil
 		},
-		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			requests++
 			for _, msg := range in.Messages {
 				if _, ok := msg.(agent.ToolStateChanges); ok {
@@ -76,11 +76,11 @@ func TestToolChangesBetweenTurns(t *testing.T) {
 				if len(in.Tools) != 0 {
 					t.Fatal(in.Tools)
 				}
-				return reply(ai.ToolUse, invoke("removed"))
+				return reply(ai.StopReasonToolUse, invoke("removed"))
 			default:
 				t.Fatal("unexpected extra request")
 			}
-			return reply(ai.Stop)
+			return reply(ai.StopReasonStop)
 		},
 	}
 	var changes []agent.ToolStateChanges
@@ -102,8 +102,8 @@ func TestToolChangesBetweenTurns(t *testing.T) {
 
 func TestToolDeclarationsAcrossPrompts(t *testing.T) {
 	a := agent.New(agent.Options{InitialState: agent.Context{Tools: []agent.Tool{lookup()}}, LoopConfig: agent.LoopConfig{
-		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-			return reply(ai.Stop)
+		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+			return reply(ai.StopReasonStop)
 		},
 	}})
 	ctx := context.Background()

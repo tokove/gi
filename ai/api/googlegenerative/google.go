@@ -337,9 +337,9 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 	case "":
 		return nil
 	case "STOP":
-		return o.Finish(ai.Stop)
+		return o.Finish(ai.StopReasonStop)
 	case "MAX_TOKENS", "CONTINUATION":
-		return o.Finish(ai.Length)
+		return o.Finish(ai.StopReasonLength)
 	default:
 		return o.Failure(data)
 	}

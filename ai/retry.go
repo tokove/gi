@@ -11,10 +11,10 @@ import (
 // RetryPolicy applies to assistant calls, separately from pre-stream HTTP
 // retries. The zero value disables retries. MaxRetries excludes the first call.
 type RetryPolicy struct {
-	Enabled       bool
-	MaxRetries    int
-	BaseDelay     time.Duration
-	MaxAgentDelay time.Duration
+	Enabled    bool
+	MaxRetries int
+	BaseDelay  time.Duration
+	MaxDelay   time.Duration
 }
 
 // Delay returns the capped exponential delay for a one-based attempt.
@@ -23,7 +23,7 @@ func (p RetryPolicy) Delay(attempt int) time.Duration {
 	if p.BaseDelay <= 0 {
 		return 0
 	}
-	limit := p.MaxAgentDelay
+	limit := p.MaxDelay
 	if limit <= 0 {
 		limit = time.Minute
 	}
@@ -77,7 +77,7 @@ var transientError = regexp.MustCompile(`(?i)` +
 // IsRetryableAssistantError checks provider and transport failures. It never
 // copies the raw cause into history. Handle context overflow separately.
 func IsRetryableAssistantError(m AssistantMessage, cause error) bool {
-	if m.StopReason != Error || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, ErrContextOverflow) || IsContextOverflow(m, 0) {
+	if m.StopReason != StopReasonError || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, ErrContextOverflow) || IsContextOverflow(m, 0) {
 		return false
 	}
 	text := m.ErrorMessage
@@ -97,7 +97,7 @@ func RetryAssistantCall(ctx context.Context, policy RetryPolicy, produce func(co
 	attempt := 0
 	defer func() {
 		if attempt > 0 && callbacks.Finished != nil {
-			callbacks.Finished(err == nil && msg.StopReason != Error && msg.StopReason != Aborted, attempt, err)
+			callbacks.Finished(err == nil && msg.StopReason != StopReasonError && msg.StopReason != StopReasonAborted, attempt, err)
 		}
 	}()
 	for {

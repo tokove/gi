@@ -62,11 +62,11 @@ func TestLogin(t *testing.T) {
 	if err := ms.SetProvider(openrouter.New()); err != nil {
 		t.Fatal(err)
 	}
-	c, err := ms.Login(ctx, "openrouter", auth.OAuth, auth.Interaction{HTTPClient: client, CallbackBase: base, Authorize: authorize})
+	c, err := ms.Login(ctx, "openrouter", auth.OAuth, auth.Interaction{HTTPClient: client, CallbackBaseURL: base, Authorize: authorize})
 	if err != nil || c.Type != auth.OAuth || !c.Expires.IsZero() {
 		t.Fatal(err)
 	}
-	got, err := ms.GetAuth(ctx, "openrouter")
+	got, err := ms.ResolveAuth(ctx, "openrouter")
 	if err != nil || got.APIKey != "permanent" {
 		t.Fatal("stored credential not used", err)
 	}

@@ -29,11 +29,11 @@ type Check struct {
 // Authorize receives a browser sign-in URL and returns the full redirect.
 // Supply only the callbacks needed by the provider. Each must honor ctx.
 type Interaction struct {
-	Prompt       func(ctx context.Context, providerID string) (string, error)
-	Notify       func(ctx context.Context, code DeviceCode) error
-	Authorize    func(ctx context.Context, authURL string) (redirectURL string, err error)
-	CallbackBase string
-	HTTPClient   *http.Client
+	Prompt          func(ctx context.Context, providerID string) (string, error)
+	Notify          func(ctx context.Context, code DeviceCode) error
+	Authorize       func(ctx context.Context, authURL string) (redirectURL string, err error)
+	CallbackBaseURL string
+	HTTPClient      *http.Client
 }
 
 // Credential is a value snapshot. Never log it. OAuth access tokens with
@@ -64,15 +64,15 @@ type CredentialStore interface {
 	Delete(ctx context.Context, providerID string) error
 }
 
-// InMemoryCredentialStore is ready to use at its zero value.
+// MemoryCredentialStore is ready to use at its zero value.
 // Do not copy it after first use.
-type InMemoryCredentialStore struct {
+type MemoryCredentialStore struct {
 	mu      sync.RWMutex
 	values  map[string]Credential
 	writers map[string]chan struct{}
 }
 
-func (s *InMemoryCredentialStore) Read(ctx context.Context, providerID string) (Credential, error) {
+func (s *MemoryCredentialStore) Read(ctx context.Context, providerID string) (Credential, error) {
 	if err := ctx.Err(); err != nil {
 		return Credential{}, err
 	}
@@ -81,7 +81,7 @@ func (s *InMemoryCredentialStore) Read(ctx context.Context, providerID string) (
 	return s.values[providerID], nil
 }
 
-func (s *InMemoryCredentialStore) List(ctx context.Context) ([]CredentialInfo, error) {
+func (s *MemoryCredentialStore) List(ctx context.Context) ([]CredentialInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -101,7 +101,7 @@ func (s *InMemoryCredentialStore) List(ctx context.Context) ([]CredentialInfo, e
 
 // acquire reserves one provider until release. The global lock is never
 // held across a host callback or a wait for another writer.
-func (s *InMemoryCredentialStore) acquire(ctx context.Context, providerID string) (func(), error) {
+func (s *MemoryCredentialStore) acquire(ctx context.Context, providerID string) (func(), error) {
 	if providerID == "" {
 		return nil, errors.New("auth: empty provider ID")
 	}
@@ -137,7 +137,7 @@ func (s *InMemoryCredentialStore) acquire(ctx context.Context, providerID string
 
 // Modify calls update at most once. The callback must not write the same
 // provider recursively. It may read the store or update other providers.
-func (s *InMemoryCredentialStore) Modify(ctx context.Context, providerID string, update func(Credential) (Credential, error)) (Credential, error) {
+func (s *MemoryCredentialStore) Modify(ctx context.Context, providerID string, update func(Credential) (Credential, error)) (Credential, error) {
 	release, err := s.acquire(ctx, providerID)
 	if err != nil {
 		return Credential{}, err
@@ -160,7 +160,7 @@ func (s *InMemoryCredentialStore) Modify(ctx context.Context, providerID string,
 	return next, nil
 }
 
-func (s *InMemoryCredentialStore) Delete(ctx context.Context, providerID string) error {
+func (s *MemoryCredentialStore) Delete(ctx context.Context, providerID string) error {
 	release, err := s.acquire(ctx, providerID)
 	if err != nil {
 		return err
@@ -172,8 +172,8 @@ func (s *InMemoryCredentialStore) Delete(ctx context.Context, providerID string)
 	return nil
 }
 
-// ModelAuth contains resolved request credentials. Do not log or persist it.
-type ModelAuth struct {
+// RequestCredentials contains resolved request credentials. Do not log or persist it.
+type RequestCredentials struct {
 	APIKey  string
 	Headers http.Header
 }
@@ -197,5 +197,5 @@ type OAuthProvider struct {
 	// returned credential via CredentialStore.Modify.
 	LoginDevice func(ctx context.Context, notify func(context.Context, DeviceCode) error) (Credential, error)
 	Refresh     func(ctx context.Context, current Credential) (Credential, error)
-	ToAuth      func(ctx context.Context, cred Credential) (ModelAuth, error)
+	ToAuth      func(ctx context.Context, cred Credential) (RequestCredentials, error)
 }

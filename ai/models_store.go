@@ -6,33 +6,33 @@ import (
 	"sync"
 )
 
-// ModelsStoreEntry holds one dynamic catalog. Times are Unix milliseconds.
+// CatalogEntry holds one dynamic catalog. Times are Unix milliseconds.
 // The store is scoped to a host account. Never share personalized catalogs
 // between accounts or put secrets in Source or ETag.
-type ModelsStoreEntry struct {
+type CatalogEntry struct {
 	Models                  []Model
 	CheckedAt, LastModified int64
 	ETag, Source            string
 }
 
-// ModelsStore persists provider catalogs. Implementations must be safe for
+// CatalogStore persists provider catalogs. Implementations must be safe for
 // concurrent calls and honor cancellation before committing a write. Read
 // returns nil for missing entries and a caller-owned snapshot otherwise.
 // Write must not retain references to the caller's data.
-type ModelsStore interface {
-	Read(ctx context.Context, providerID string) (*ModelsStoreEntry, error)
-	Write(ctx context.Context, providerID string, entry ModelsStoreEntry) error
+type CatalogStore interface {
+	Read(ctx context.Context, providerID string) (*CatalogEntry, error)
+	Write(ctx context.Context, providerID string, entry CatalogEntry) error
 	Delete(ctx context.Context, providerID string) error
 }
 
-// InMemoryModelsStore keeps snapshots for the lifetime of the store.
+// MemoryCatalogStore keeps snapshots for the lifetime of the store.
 // Its zero value is ready to use. Do not copy after first use.
-type InMemoryModelsStore struct {
+type MemoryCatalogStore struct {
 	mu      sync.RWMutex
-	entries map[string]ModelsStoreEntry
+	entries map[string]CatalogEntry
 }
 
-func cloneEntry(e ModelsStoreEntry) ModelsStoreEntry {
+func cloneEntry(e CatalogEntry) CatalogEntry {
 	e.Models = slices.Clone(e.Models)
 	for i, m := range e.Models {
 		e.Models[i] = cloneModel(m)
@@ -40,7 +40,7 @@ func cloneEntry(e ModelsStoreEntry) ModelsStoreEntry {
 	return e
 }
 
-func (s *InMemoryModelsStore) Read(ctx context.Context, providerID string) (*ModelsStoreEntry, error) {
+func (s *MemoryCatalogStore) Read(ctx context.Context, providerID string) (*CatalogEntry, error) {
 	s.mu.RLock()
 	e, ok := s.entries[providerID]
 	s.mu.RUnlock()
@@ -51,7 +51,7 @@ func (s *InMemoryModelsStore) Read(ctx context.Context, providerID string) (*Mod
 	return &snapshot, nil
 }
 
-func (s *InMemoryModelsStore) Write(ctx context.Context, providerID string, e ModelsStoreEntry) error {
+func (s *MemoryCatalogStore) Write(ctx context.Context, providerID string, e CatalogEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -62,13 +62,13 @@ func (s *InMemoryModelsStore) Write(ctx context.Context, providerID string, e Mo
 		return err
 	}
 	if s.entries == nil {
-		s.entries = make(map[string]ModelsStoreEntry)
+		s.entries = make(map[string]CatalogEntry)
 	}
 	s.entries[providerID] = snapshot
 	return nil
 }
 
-func (s *InMemoryModelsStore) Delete(ctx context.Context, providerID string) error {
+func (s *MemoryCatalogStore) Delete(ctx context.Context, providerID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {

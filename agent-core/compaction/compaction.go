@@ -131,7 +131,7 @@ func estimateContextTokens(messages []ai.Message, usageStart int, projected bool
 	total := 0
 	for i := len(messages) - 1; i >= max(0, usageStart); i-- {
 		a, ok := messages[i].(ai.AssistantMessage)
-		if !ok || a.StopReason == ai.Error || a.StopReason == ai.Aborted {
+		if !ok || a.StopReason == ai.StopReasonError || a.StopReason == ai.StopReasonAborted {
 			continue
 		}
 		total = CalculateContextTokens(a.Usage)

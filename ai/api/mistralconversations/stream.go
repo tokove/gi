@@ -101,16 +101,16 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 		if choice.Finish == "" {
 			continue
 		}
-		reason := ai.Stop
+		reason := ai.StopReasonStop
 		switch choice.Finish {
 		case "stop":
 		case "length", "model_length":
-			reason = ai.Length
+			reason = ai.StopReasonLength
 		case "tool_calls":
 			if len(d.order) == 0 {
 				return errors.New("mistral: missing tool call")
 			}
-			reason = ai.ToolUse
+			reason = ai.StopReasonToolUse
 		default:
 			return o.Failure(data)
 		}

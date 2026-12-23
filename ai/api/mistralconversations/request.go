@@ -62,7 +62,7 @@ func API(baseURL string) ai.ProviderStreams {
 }
 
 func encode(m ai.Model, in ai.Context, o ai.StreamOptions) (object, error) {
-	in = ai.ResolveTranscript(in, m.SupportsMidConvoSystemMessages)
+	in = ai.ResolveTranscript(in, m.SupportsMidConversationSystemMessages)
 	native, ok := o.ProtocolOptions.(Options)
 	if !ok && o.ProtocolOptions != nil {
 		return nil, errors.New("mistral: expected mistralconversations.Options")

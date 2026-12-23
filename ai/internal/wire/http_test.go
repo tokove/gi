@@ -65,8 +65,8 @@ func TestQuotaFailureIsTerminal(t *testing.T) {
 	}))
 	defer server.Close()
 	_, err := Post(context.Background(), ai.Model{}, server.URL, nil, nil, ai.StreamOptions{MaxRetries: 2})
-	var httpErr *HTTPError
-	if !errors.As(err, &httpErr) || httpErr.StatusCode != 429 || calls.Load() != 1 || strings.Contains(err.Error(), "sensitive") || ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.Error}, err) {
+	var httpErr *ai.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != 429 || calls.Load() != 1 || strings.Contains(err.Error(), "sensitive") || ai.IsRetryableAssistantError(ai.AssistantMessage{StopReason: ai.StopReasonError}, err) {
 		t.Fatal(err, calls.Load())
 	}
 }

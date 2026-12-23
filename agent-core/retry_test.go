@@ -13,8 +13,8 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-func failStream(err error, blocks ...ai.Content) ai.AssistantMessageEventStream {
-	return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+func failStream(err error, blocks ...ai.Content) ai.EventStream {
+	return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 		yield(ai.ErrorEvent(ai.AssistantMessage{Content: blocks}, err))
 	})
 }
@@ -37,7 +37,7 @@ func TestSessionAPIKeyPerAttempt(t *testing.T) {
 			}
 			return "", nil
 		},
-		Stream: func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, model ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			if calls == 1 {
 				if model.Provider != "first" || opts.APIKey != "temporary" {
@@ -48,7 +48,7 @@ func TestSessionAPIKeyPerAttempt(t *testing.T) {
 			if model.Provider != "second" || opts.APIKey != "" {
 				t.Fatal("retry reused the first provider credential")
 			}
-			return reply(ai.Stop)
+			return reply(ai.StopReasonStop)
 		},
 	}
 	a := agent.New(agent.Options{LoopConfig: cfg})
@@ -69,7 +69,7 @@ func TestRetryRebuildsPreparedMessages(t *testing.T) {
 			req.Context.Messages = append(req.Context.Messages, ai.User("temporary"))
 			return agent.RequestUpdate{Context: &req.Context}, nil
 		},
-		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			if len(in.Messages) != 2 || in.Messages[1].(ai.UserMessage).Content[0].(ai.TextContent).Text != "temporary" {
 				t.Fatalf("attempt %d: unexpected prepared messages %v", calls, in.Messages)
@@ -77,7 +77,7 @@ func TestRetryRebuildsPreparedMessages(t *testing.T) {
 			if calls < 3 {
 				return failStream(io.ErrUnexpectedEOF)
 			}
-			return reply(ai.Stop)
+			return reply(ai.StopReasonStop)
 		},
 	}})
 	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 2}})
@@ -107,7 +107,7 @@ func TestSessionRequestMessagesStayLocal(t *testing.T) {
 				}
 				return "", nil
 			},
-			Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 				calls++
 				var users []string
 				for _, msg := range in.Messages {
@@ -128,7 +128,7 @@ func TestSessionRequestMessagesStayLocal(t *testing.T) {
 				if calls == 2 {
 					return failStream(io.ErrUnexpectedEOF)
 				}
-				return reply(ai.Stop)
+				return reply(ai.StopReasonStop)
 			},
 		}
 		if replace {
@@ -173,18 +173,18 @@ func TestRetryAfterTool(t *testing.T) {
 		return agent.ToolResult{Content: []ai.Content{ai.TextContent{Text: "done"}}}, nil
 	}
 	a := agent.New(agent.Options{InitialState: agent.Context{Tools: []agent.Tool{tool}}, LoopConfig: agent.LoopConfig{
-		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			switch calls {
 			case 1:
-				return reply(ai.ToolUse, invoke("once"))
+				return reply(ai.StopReasonToolUse, invoke("once"))
 			case 2:
 				return failStream(io.ErrUnexpectedEOF, invoke("partial"))
 			}
 			if len(in.Messages) != 3 || in.Messages[2].(ai.ToolResultMessage).ToolCallID != "once" {
 				t.Fatal(in.Messages)
 			}
-			return reply(ai.Stop, ai.TextContent{Text: "final"})
+			return reply(ai.StopReasonStop, ai.TextContent{Text: "final"})
 		},
 	}})
 	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
@@ -221,7 +221,7 @@ func TestRetryAfterTool(t *testing.T) {
 	m := s.SessionManager()
 	entries := m.Entries()
 	i := len(entries) - 2
-	if entries[i].Type != agent.SessionContextEdit || entries[i].TargetID != entries[i-1].ID || entries[i-1].Message.(ai.AssistantMessage).StopReason != ai.Error || len(m.BuildSessionContext()) != 5 || len(a.State().Messages) != 5 {
+	if entries[i].Type != agent.SessionContextEdit || entries[i].TargetID != entries[i-1].ID || entries[i-1].Message.(ai.AssistantMessage).StopReason != ai.StopReasonError || len(m.BuildSessionContext()) != 5 || len(a.State().Messages) != 5 {
 		t.Fatal(entries)
 	}
 }
@@ -238,7 +238,7 @@ func TestSessionRetryLimits(t *testing.T) {
 			if mode == "quota" {
 				cause = errors.New("429 insufficient_quota")
 			}
-			cfg := agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			cfg := agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 				calls++
 				return failStream(cause)
 			}}
@@ -303,12 +303,12 @@ func TestSummaryRetries(t *testing.T) {
 					t.Error("summary invoked the assistant loop key lookup")
 					return "", nil
 				},
-				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 					calls++
 					if calls == 1 {
 						return failStream(io.ErrUnexpectedEOF)
 					}
-					return reply(ai.Stop, ai.TextContent{Text: "summary"})
+					return reply(ai.StopReasonStop, ai.TextContent{Text: "summary"})
 				},
 			}})
 			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
@@ -349,7 +349,7 @@ func TestRetryKeepsTurnRestrictions(t *testing.T) {
 			turn.Context.SystemPrompt = "limited"
 			return agent.TurnUpdate{Context: &turn.Context, Model: &ai.Model{ID: "routed"}}, nil
 		},
-		Stream: func(_ context.Context, model ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			if calls > 1 && (len(in.Tools) != 0 || in.SystemPrompt != "limited" || model.ID != "routed") {
 				t.Fatal("lost turn restrictions")
@@ -357,7 +357,7 @@ func TestRetryKeepsTurnRestrictions(t *testing.T) {
 			if calls == 2 {
 				return failStream(io.ErrUnexpectedEOF)
 			}
-			return reply(ai.Stop, ai.TextContent{Text: "ok"})
+			return reply(ai.StopReasonStop, ai.TextContent{Text: "ok"})
 		},
 	}})
 	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})

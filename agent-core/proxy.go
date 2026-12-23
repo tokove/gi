@@ -32,8 +32,8 @@ type ProxyStreamOptions struct {
 // StreamProxy streams a Pi proxy response from POST /api/stream. The request
 // starts on iteration. Cancel ctx or stop iterating to close the connection.
 // Treat the input and options as immutable until consumption finishes.
-func StreamProxy(ctx context.Context, model ai.Model, input ai.Context, opts ProxyStreamOptions) ai.AssistantMessageEventStream {
-	return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+func StreamProxy(ctx context.Context, model ai.Model, input ai.Context, opts ProxyStreamOptions) ai.EventStream {
+	return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 		state := proxyStream{message: ai.AssistantMessage{Model: model.ID, Provider: model.Provider, API: model.API, Timestamp: time.Now().UnixMilli()}}
 		if err := state.read(ctx, model, input, opts, yield); err != nil {
 			if ctx.Err() != nil {
@@ -55,7 +55,7 @@ type proxyBlock struct {
 	args ai.ToolCallArgumentsStream
 }
 
-func (s *proxyStream) read(ctx context.Context, model ai.Model, input ai.Context, opts ProxyStreamOptions, yield func(ai.AssistantMessageEvent) bool) error {
+func (s *proxyStream) read(ctx context.Context, model ai.Model, input ai.Context, opts ProxyStreamOptions, yield func(ai.StreamEvent) bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -122,8 +122,8 @@ type proxyEvent struct {
 
 var errProxySequence = errors.New("agent: invalid proxy event sequence")
 
-func (s *proxyStream) apply(p proxyEvent) (ai.AssistantMessageEvent, error) {
-	e := ai.AssistantMessageEvent{Type: p.Type}
+func (s *proxyStream) apply(p proxyEvent) (ai.StreamEvent, error) {
+	e := ai.StreamEvent{Type: p.Type}
 	m := &s.message
 	if !s.started && p.Type != ai.EventStart && p.Type != ai.EventError {
 		return e, errProxySequence
@@ -140,7 +140,7 @@ func (s *proxyStream) apply(p proxyEvent) (ai.AssistantMessageEvent, error) {
 		m.ProviderThinkingLevel = p.ProviderThinkingLevel
 		m.Usage = p.Usage
 		if p.Type == ai.EventError {
-			if p.Reason == ai.Aborted {
+			if p.Reason == ai.StopReasonAborted {
 				return ai.ErrorEvent(*m, context.Canceled), nil
 			}
 			if p.ErrorMessage == "" {
@@ -148,7 +148,7 @@ func (s *proxyStream) apply(p proxyEvent) (ai.AssistantMessageEvent, error) {
 			}
 			return ai.ErrorEvent(*m, errors.New(p.ErrorMessage)), nil
 		}
-		if (p.Reason != ai.Stop && p.Reason != ai.ToolUse && p.Reason != ai.Length) || len(s.open) != 0 {
+		if (p.Reason != ai.StopReasonStop && p.Reason != ai.StopReasonToolUse && p.Reason != ai.StopReasonLength) || len(s.open) != 0 {
 			return e, errProxySequence
 		}
 		m.StopReason = p.Reason
@@ -168,7 +168,7 @@ func (s *proxyStream) apply(p proxyEvent) (ai.AssistantMessageEvent, error) {
 	return e, nil
 }
 
-func (s *proxyStream) updateBlock(p proxyEvent, e *ai.AssistantMessageEvent) error {
+func (s *proxyStream) updateBlock(p proxyEvent, e *ai.StreamEvent) error {
 	i := e.ContentIndex
 	m := &s.message
 	if p.Type == ai.EventTextStart || p.Type == ai.EventThinkingStart || p.Type == ai.EventToolCallStart {

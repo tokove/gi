@@ -34,7 +34,7 @@ func TestTransformMessages(t *testing.T) {
 		ai.SystemMessage{Text: "next"},
 		ai.ToolResultMessage{ToolCallID: "b"},
 		ai.UserMessage{Content: []ai.Content{ai.ImageContent{}, ai.ImageContent{}}},
-		ai.AssistantMessage{StopReason: ai.Aborted},
+		ai.AssistantMessage{StopReason: ai.StopReasonAborted},
 	}
 	out := ai.TransformMessages(input, ai.Model{ID: "two"}, func(id string) string { return "_" + id })
 	if len(out) != 5 {

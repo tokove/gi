@@ -46,7 +46,7 @@ func estimateContextTokens(in ai.Context) int {
 			timestamp = m.Timestamp
 		case ai.AssistantMessage:
 			timestamp = m.Timestamp
-			if timestamp >= latest && m.StopReason != ai.Error && m.StopReason != ai.Aborted {
+			if timestamp >= latest && m.StopReason != ai.StopReasonError && m.StopReason != ai.StopReasonAborted {
 				u := m.Usage
 				n := u.TotalTokens
 				if n == 0 {
@@ -74,7 +74,7 @@ func estimateContextTokens(in ai.Context) int {
 		var blocks []ai.Content
 		switch m := message.(type) {
 		case ai.SystemMessage:
-			total += textTokens(utf16Len(ai.GetSystemMessageText(m)))
+			total += textTokens(utf16Len(ai.SystemMessageText(m)))
 		case ai.UserMessage:
 			blocks = m.Content
 		case ai.AssistantMessage:

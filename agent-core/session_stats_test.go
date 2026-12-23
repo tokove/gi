@@ -29,8 +29,8 @@ func TestSessionStats(t *testing.T) {
 	}
 	a := agent.New(agent.Options{InitialState: agent.Context{Tools: []agent.Tool{tool}},
 		LoopConfig: agent.LoopConfig{
-			Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-				return reply(ai.ToolUse, invoke("call"))
+			Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+				return reply(ai.StopReasonToolUse, invoke("call"))
 			},
 		}})
 	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: m})
@@ -70,7 +70,7 @@ func TestContextUsageAfterCompaction(t *testing.T) {
 	if _, err := m.AppendMessage(ai.User("old")); err != nil {
 		t.Fatal(err)
 	}
-	id, err := m.AppendMessage(ai.AssistantMessage{Usage: ai.Usage{Input: 50}, StopReason: ai.Stop})
+	id, err := m.AppendMessage(ai.AssistantMessage{Usage: ai.Usage{Input: 50}, StopReason: ai.StopReasonStop})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,9 +82,9 @@ func TestContextUsageAfterCompaction(t *testing.T) {
 		msg   ai.AssistantMessage
 		known bool
 	}{
-		{ai.AssistantMessage{StopReason: ai.Error, Usage: ai.Usage{Input: 55}}, false},
-		{ai.AssistantMessage{StopReason: ai.Stop}, false},
-		{ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{Input: 40}}, true},
+		{ai.AssistantMessage{StopReason: ai.StopReasonError, Usage: ai.Usage{Input: 55}}, false},
+		{ai.AssistantMessage{StopReason: ai.StopReasonStop}, false},
+		{ai.AssistantMessage{StopReason: ai.StopReasonStop, Usage: ai.Usage{Input: 40}}, true},
 	} {
 		if _, err := m.AppendMessage(test.msg); err != nil {
 			t.Fatal(err)

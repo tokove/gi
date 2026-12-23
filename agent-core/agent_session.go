@@ -55,11 +55,11 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 		m = &SessionManager{}
 	}
 	s := &AgentSession{agent: a, manager: m, settings: compaction.DefaultSettings(), summarize: cfg.Summarize}
-	s.retry = ai.RetryPolicy{Enabled: true, MaxRetries: 3, BaseDelay: 2 * time.Second, MaxAgentDelay: time.Minute}
+	s.retry = ai.RetryPolicy{Enabled: true, MaxRetries: 3, BaseDelay: 2 * time.Second, MaxDelay: time.Minute}
 	if cfg.Retry != nil {
 		s.retry = *cfg.Retry
 	}
-	if s.retry.MaxRetries < 0 || s.retry.BaseDelay < 0 || s.retry.MaxAgentDelay < 0 {
+	if s.retry.MaxRetries < 0 || s.retry.BaseDelay < 0 || s.retry.MaxDelay < 0 {
 		return nil, errors.New("agent: negative retry setting")
 	}
 	if cfg.Compaction != nil {
@@ -110,7 +110,7 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 	} else {
 		p := m.project(m.leafID)
 		if cfg.Models != nil && p.ModelID != "" {
-			model, err := cfg.Models.GetModel(p.Provider, p.ModelID)
+			model, err := cfg.Models.Model(p.Provider, p.ModelID)
 			if err != nil {
 				return nil, err
 			}

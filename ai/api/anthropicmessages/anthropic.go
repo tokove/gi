@@ -28,7 +28,7 @@ func API(baseURL string) ai.ProviderStreams {
 	endpoint := strings.TrimRight(baseURL, "/") + "/v1/messages"
 	return wire.API(func(out *wire.Output, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
 		h := http.Header{"Anthropic-Version": {"2023-06-01"}}
-		if out.Model.SupportsMidConvoEffort {
+		if out.Model.SupportsMidConversationEffort {
 			h.Set("Anthropic-Beta", "mid-conversation-output-config-2026-07-01,thinking-binding-controls-2026-08-01")
 		}
 		if o.APIKey != "" && o.Headers.Get("Authorization") == "" {
@@ -39,7 +39,7 @@ func API(baseURL string) ai.ProviderStreams {
 		return endpoint, h, body, d.accept, err
 	}, func(m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.StreamOptions {
 		e, b := wire.Reasoning(m, o)
-		adaptive := m.AdaptiveThinking || m.SupportsMidConvoEffort
+		adaptive := m.AdaptiveThinking || m.SupportsMidConversationEffort
 		if adaptive && e == "minimal" {
 			e = "low"
 		}
@@ -61,7 +61,7 @@ func API(baseURL string) ai.ProviderStreams {
 			}
 		}
 		native := Options{ThinkingBudgetTokens: b, Effort: e, ToolChoice: o.ToolChoice}
-		if m.SupportsMidConvoEffort {
+		if m.SupportsMidConversationEffort {
 			enabled := e != ""
 			native.ThinkingEnabled = &enabled
 		}
@@ -101,7 +101,7 @@ func encode(out *wire.Output, in ai.Context, o ai.StreamOptions) (object, error)
 	switch {
 	case m.Reasoning && opts.ThinkingEnabled != nil && !enabled && (!mapped || off != ""):
 		body["thinking"] = object{"type": "disabled"}
-	case m.SupportsMidConvoEffort:
+	case m.SupportsMidConversationEffort:
 		level := opts.Effort
 		if level == "" {
 			level = "high"
@@ -129,7 +129,7 @@ func encode(out *wire.Output, in ai.Context, o ai.StreamOptions) (object, error)
 	case o.Temperature != nil && !m.DisableTemperature:
 		body["temperature"] = *o.Temperature
 	}
-	in = ai.ResolveTranscript(in, m.SupportsMidConvoSystemMessages)
+	in = ai.ResolveTranscript(in, m.SupportsMidConversationSystemMessages)
 	var system, messages, tools []object
 	if in.SystemPrompt != "" {
 		system = append(system, object{"type": "text", "text": in.SystemPrompt})
@@ -332,11 +332,11 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 		e.Usage.apply(&o.Msg)
 		switch e.Delta.Stop {
 		case "end_turn", "stop_sequence", "pause_turn":
-			d.reason = ai.Stop
+			d.reason = ai.StopReasonStop
 		case "tool_use":
-			d.reason = ai.ToolUse
+			d.reason = ai.StopReasonToolUse
 		case "max_tokens":
-			d.reason = ai.Length
+			d.reason = ai.StopReasonLength
 		case "model_context_window_exceeded":
 			return ai.ErrContextOverflow
 		case "":

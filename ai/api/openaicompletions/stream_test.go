@@ -107,7 +107,7 @@ data: [DONE]
 	if early.Name != "look" || string(early.Arguments) != "{}" || late.Name != "lookup" || string(late.Arguments) != `{"id":9007199254740993}` {
 		t.Fatal(early, late)
 	}
-	if reply.ResponseID != "abc" || reply.ResponseModel != "actual" || reply.StopReason != ai.ToolUse || reply.Text() != "Hi!" {
+	if reply.ResponseID != "abc" || reply.ResponseModel != "actual" || reply.StopReason != ai.StopReasonToolUse || reply.Text() != "Hi!" {
 		t.Fatal(reply)
 	}
 	if reply.Usage != (ai.Usage{Input: 15, CacheRead: 5, Output: 6, Reasoning: 3, TotalTokens: 26}) {
@@ -162,12 +162,12 @@ func TestFailures(t *testing.T) {
 		stream := serve(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); io.WriteString(w, tc.data) })
 		msg, err := stream(context.Background(), testModel, ai.Context{}, ai.SimpleStreamOptions{}).Result()
 		if tc.status == 401 {
-			var responseErr *openaicompletions.HTTPError
+			var responseErr *ai.HTTPError
 			if !errors.As(err, &responseErr) || responseErr.StatusCode != 401 {
 				t.Fatal("missing HTTP status", err)
 			}
 		}
-		if err == nil || strings.Contains(err.Error(), "secret") || msg.StopReason != ai.Error || msg.Text() != tc.partial {
+		if err == nil || strings.Contains(err.Error(), "secret") || msg.StopReason != ai.StopReasonError || msg.Text() != tc.partial {
 			t.Fatal(msg, err)
 		}
 		for _, block := range msg.Content {
@@ -205,7 +205,7 @@ func TestStopReading(t *testing.T) {
 					cancel()
 				}
 				if e.Type == ai.EventError {
-					stopped = errors.Is(e.Err, context.Canceled) && e.Message.StopReason == ai.Aborted
+					stopped = errors.Is(e.Err, context.Canceled) && e.Message.StopReason == ai.StopReasonAborted
 				}
 			}
 			if stopped != tc.abort {
@@ -229,7 +229,7 @@ data: [DONE]
 `)
 	})
 	m, err := stream(context.Background(), testModel, ai.Context{}, ai.SimpleStreamOptions{}).Result()
-	if err != nil || m.StopReason != ai.ToolUse || len(m.Content) != 3 {
+	if err != nil || m.StopReason != ai.StopReasonToolUse || len(m.Content) != 3 {
 		t.Fatal(m, err)
 	}
 	for i, b := range m.Content {
@@ -386,7 +386,7 @@ func TestOverflowResponses(t *testing.T) {
 			t.Fatal("leaked provider data")
 		}
 		if tc.status != 200 {
-			var httpErr *openaicompletions.HTTPError
+			var httpErr *ai.HTTPError
 			if !errors.As(err, &httpErr) || httpErr.StatusCode != tc.status {
 				t.Errorf("lost status %d", tc.status)
 			}

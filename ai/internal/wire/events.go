@@ -21,7 +21,7 @@ import (
 type Output struct {
 	Model   ai.Model
 	Msg     ai.AssistantMessage
-	yield   func(ai.AssistantMessageEvent) bool
+	yield   func(ai.StreamEvent) bool
 	text    strings.Builder
 	args    ai.ToolCallArgumentsStream
 	active  ai.EventType
@@ -34,8 +34,8 @@ type Decode func(*Output, []byte) error
 type Encode func(*Output, ai.Context, ai.StreamOptions) (string, http.Header, any, Decode, error)
 
 func API(encode Encode, simple func(ai.Model, ai.Context, ai.SimpleStreamOptions) ai.StreamOptions) ai.ProviderStreams {
-	raw := func(ctx context.Context, m ai.Model, in ai.Context, opts ai.StreamOptions) ai.AssistantMessageEventStream {
-		return ai.NewEventStream(func(y func(ai.AssistantMessageEvent) bool) {
+	raw := func(ctx context.Context, m ai.Model, in ai.Context, opts ai.StreamOptions) ai.EventStream {
+		return ai.NewEventStream(func(y func(ai.StreamEvent) bool) {
 			o := &Output{
 				Model: m,
 				Msg: ai.AssistantMessage{
@@ -61,14 +61,14 @@ func API(encode Encode, simple func(ai.Model, ai.Context, ai.SimpleStreamOptions
 				y(ai.ErrorEvent(o.Msg, err))
 				return
 			}
-			y(ai.AssistantMessageEvent{Type: ai.EventDone, Message: o.Msg})
+			y(ai.StreamEvent{Type: ai.EventDone, Message: o.Msg})
 		})
 	}
-	streamSimple := func(ctx context.Context, m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+	streamSimple := func(ctx context.Context, m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 		switch opts.ToolChoice {
 		case "", ai.ToolChoiceAuto, ai.ToolChoiceNone:
 		default:
-			return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+			return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 				msg := ai.AssistantMessage{Model: m.ID, API: m.API, Provider: m.Provider}
 				yield(ai.ErrorEvent(msg, errors.New("ai: invalid portable tool choice")))
 			})
@@ -92,7 +92,7 @@ func (o *Output) run(ctx context.Context, in ai.Context, opts ai.StreamOptions, 
 		return err
 	}
 	defer r.Close()
-	if !o.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: o.Msg, Partial: o.Msg}) {
+	if !o.yield(ai.StreamEvent{Type: ai.EventStart, Message: o.Msg, Partial: o.Msg}) {
 		return ErrStopped
 	}
 	if err := ReadSSE(ctx, r, o.Model, opts, func(data []byte) error {
@@ -183,7 +183,7 @@ func (o *Output) emit(kind ai.EventType, delta string) error {
 func (o *Output) EmitAt(kind ai.EventType, i int, delta string) error {
 	p := o.Msg
 	p.Content = slices.Clone(o.Msg.Content)
-	if !o.yield(ai.AssistantMessageEvent{Type: kind, ContentIndex: i, Delta: delta, Block: p.Content[i], Partial: p}) {
+	if !o.yield(ai.StreamEvent{Type: kind, ContentIndex: i, Delta: delta, Block: p.Content[i], Partial: p}) {
 		return ErrStopped
 	}
 	return nil
@@ -272,10 +272,10 @@ func (o *Output) Finish(reason ai.StopReason) error {
 	if err := o.End(); err != nil {
 		return err
 	}
-	if reason == ai.Stop {
+	if reason == ai.StopReasonStop {
 		for _, v := range o.Msg.Content {
 			if _, ok := v.(ai.ToolCall); ok {
-				reason = ai.ToolUse
+				reason = ai.StopReasonToolUse
 				break
 			}
 		}

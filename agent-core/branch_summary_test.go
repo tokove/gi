@@ -35,14 +35,14 @@ func TestBranchSummaryTargetAndEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	var prompts []string
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Stream: func(_ context.Context, _ ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Stream: func(_ context.Context, _ ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 		if len(in.Tools) != 0 || o.ToolChoice != ai.ToolChoiceNone || len(in.Messages) != 1 {
 			t.Fatal("bad request")
 		}
 		prompts = append(prompts, in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text)
-		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-			yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
-				StopReason: ai.Stop, Content: []ai.Content{ai.TextContent{Text: "branch result"}}, Usage: ai.Usage{TotalTokens: 16},
+		return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
+			yield(ai.StreamEvent{Type: ai.EventDone, Message: ai.AssistantMessage{
+				StopReason: ai.StopReasonStop, Content: []ai.Content{ai.TextContent{Text: "branch result"}}, Usage: ai.Usage{TotalTokens: 16},
 			}})
 		})
 	}}})
@@ -99,13 +99,13 @@ func TestBranchSummaryBudget(t *testing.T) {
 	calls := 0
 	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
 		Model: ai.Model{ContextWindow: window},
-		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
 			if strings.Contains(prompt, "older request") || !strings.Contains(prompt, "[User]: last") {
 				t.Fatal(prompt)
 			}
-			return reply(ai.Stop, ai.TextContent{Text: "recent"})
+			return reply(ai.StopReasonStop, ai.TextContent{Text: "recent"})
 		},
 	}})
 	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m})
@@ -139,16 +139,16 @@ func TestBranchSummaryInterrupted(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Stream: func(ctx context.Context, _ ai.Model, _ ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Stream: func(ctx context.Context, _ ai.Model, _ ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 				close(started)
 				select {
 				case <-ctx.Done():
 				case <-release:
 				}
 				if mode == "truncated" {
-					return reply(ai.Length, ai.TextContent{Text: "partial"})
+					return reply(ai.StopReasonLength, ai.TextContent{Text: "partial"})
 				}
-				return reply(ai.Stop, ai.TextContent{Text: "later"})
+				return reply(ai.StopReasonStop, ai.TextContent{Text: "later"})
 			}}})
 			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m})
 			if err != nil {

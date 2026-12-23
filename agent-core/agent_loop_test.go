@@ -13,18 +13,18 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-func reply(reason ai.StopReason, blocks ...ai.Content) ai.AssistantMessageEventStream {
-	return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+func reply(reason ai.StopReason, blocks ...ai.Content) ai.EventStream {
+	return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 		m := ai.AssistantMessage{Model: "test"}
-		if !yield(ai.AssistantMessageEvent{Type: ai.EventStart, Partial: m}) {
+		if !yield(ai.StreamEvent{Type: ai.EventStart, Partial: m}) {
 			return
 		}
 		m.Content = blocks
-		if !yield(ai.AssistantMessageEvent{Type: ai.EventTextDelta, Partial: m, Delta: m.Text()}) {
+		if !yield(ai.StreamEvent{Type: ai.EventTextDelta, Partial: m, Delta: m.Text()}) {
 			return
 		}
 		m.StopReason = reason
-		yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: m})
+		yield(ai.StreamEvent{Type: ai.EventDone, Message: m})
 	})
 }
 
@@ -65,14 +65,14 @@ func TestLoop(t *testing.T) {
 			}
 			return m, nil
 		},
-		Stream: func(_ context.Context, m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, m ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 			stages = append(stages, "stream")
 			if m.ID != "test" || opts.Reasoning != ai.ThinkingHigh || in.SystemPrompt != "system" || len(in.Tools) != 1 {
 				t.Fatal("missing request fields")
 			}
 			calls++
 			if calls == 1 {
-				return reply(ai.ToolUse, invoke("one"))
+				return reply(ai.StopReasonToolUse, invoke("one"))
 			}
 			if calls != 2 || len(in.Messages) != 3 {
 				t.Fatal(in.Messages)
@@ -81,7 +81,7 @@ func TestLoop(t *testing.T) {
 			if result.IsError || result.ToolCallID != "one" || result.Details != "checked" {
 				t.Fatal(result)
 			}
-			return reply(ai.Stop, ai.TextContent{Text: "done"})
+			return reply(ai.StopReasonStop, ai.TextContent{Text: "done"})
 		},
 		BeforeToolCall: func(_ context.Context, c agent.ToolCallContext) (agent.BeforeToolCallResult, error) {
 			if c.Args["key"] != "value" || len(c.Context.Messages) != 3 {
@@ -137,13 +137,13 @@ func TestRequestAPIKey(t *testing.T) {
 			}
 			return "", nil
 		},
-		Stream: func(_ context.Context, _ ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, _ ai.Model, _ ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 			stages = append(stages, "stream")
 			calls++
 			if calls == 1 && opts.APIKey != "temporary" || calls == 2 && opts.APIKey != "fallback" {
 				t.Fatalf("wrong key on request %d", calls)
 			}
-			return reply(ai.Stop)
+			return reply(ai.StopReasonStop)
 		},
 		FinishTurn: func(context.Context, agent.TurnContext) (agent.TurnDecision, error) {
 			if calls == 1 {
@@ -170,13 +170,13 @@ func TestCancelAPIKeyLookup(t *testing.T) {
 			}
 			return "late", nil
 		},
-		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 			t.Fatal("model called after cancellation")
 			return nil
 		},
 	}
 	msgs, err := agent.RunAgentLoop(ctx, []ai.Message{ai.User("start")}, agent.Context{}, cfg, nil)
-	if !errors.Is(err, context.Canceled) || len(msgs) != 2 || msgs[1].(ai.AssistantMessage).StopReason != ai.Aborted {
+	if !errors.Is(err, context.Canceled) || len(msgs) != 2 || msgs[1].(ai.AssistantMessage).StopReason != ai.StopReasonAborted {
 		t.Fatal(err, msgs)
 	}
 }
@@ -194,10 +194,10 @@ func TestToolPolicy(t *testing.T) {
 				return agent.ToolResult{}, errors.New("secret")
 			}
 			call := invoke("id")
-			reason := ai.ToolUse
+			reason := ai.StopReasonToolUse
 			switch name {
 			case "truncated":
-				reason = ai.Length
+				reason = ai.StopReasonLength
 			case "invalid":
 				call.Arguments = []byte(`{"other":true}`)
 			case "unknown":
@@ -210,7 +210,7 @@ func TestToolPolicy(t *testing.T) {
 					}
 					return agent.BeforeToolCallResult{Block: name == "denied"}, nil
 				},
-				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 					if name == "duplicate" {
 						return reply(reason, call, call)
 					}
@@ -259,12 +259,12 @@ func TestToolOrdering(t *testing.T) {
 				return agent.ToolResult{Terminate: true}, nil
 			}
 			runs := 0
-			cfg := agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+			cfg := agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 				runs++
 				if runs != 1 {
 					t.Fatal("unexpected retry")
 				}
-				return reply(ai.ToolUse, invoke("a"), invoke("b"))
+				return reply(ai.StopReasonToolUse, invoke("a"), invoke("b"))
 			}}
 			var finished, recorded []string
 			input := agent.Context{Tools: []agent.Tool{tool}}
@@ -299,8 +299,8 @@ func TestCancelBeforeExecution(t *testing.T) {
 		return agent.ToolResult{}, nil
 	}
 	cfg := agent.LoopConfig{
-		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-			return reply(ai.ToolUse, invoke("first"), invoke("second"))
+		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+			return reply(ai.StopReasonToolUse, invoke("first"), invoke("second"))
 		},
 		BeforeToolCall: func(context.Context, agent.ToolCallContext) (agent.BeforeToolCallResult, error) {
 			cancel()
@@ -320,15 +320,15 @@ func TestCancelBeforeExecution(t *testing.T) {
 
 func TestModelFailure(t *testing.T) {
 	cause := errors.New("connection lost")
-	cfg := agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+	cfg := agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+		return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 			yield(ai.ErrorEvent(ai.AssistantMessage{}, cause))
 		})
 	}}
 	var events []agent.EventType
 	input := agent.Context{Messages: []ai.Message{ai.User("continue")}}
 	messages, err := agent.RunAgentLoopContinue(context.Background(), input, cfg, func(e agent.Event) { events = append(events, e.Type) })
-	if !errors.Is(err, cause) || len(messages) != 1 || messages[0].(ai.AssistantMessage).StopReason != ai.Error {
+	if !errors.Is(err, cause) || len(messages) != 1 || messages[0].(ai.AssistantMessage).StopReason != ai.StopReasonError {
 		t.Fatal(messages, err)
 	}
 	want := []agent.EventType{agent.AgentStart, agent.TurnStart, agent.MessageStart, agent.MessageEnd, agent.TurnEnd, agent.AgentEnd}
@@ -378,7 +378,7 @@ func TestTurnAndRequestUpdates(t *testing.T) {
 			}
 			return agent.EndTurn, nil
 		},
-		Stream: func(_ context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, model ai.Model, in ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 			requests++
 			order = append(order, "stream")
 			if opts.Thinking != nil {
@@ -401,7 +401,7 @@ func TestTurnAndRequestUpdates(t *testing.T) {
 			default:
 				t.Fatal("extra request")
 			}
-			return reply(ai.Stop, ai.TextContent{Text: "answer"})
+			return reply(ai.StopReasonStop, ai.TextContent{Text: "answer"})
 		},
 	}
 	a = agent.New(agent.Options{LoopConfig: cfg})
@@ -448,12 +448,12 @@ func TestPreparationStopsBeforeNextRequest(t *testing.T) {
 					return agent.TurnUpdate{}, cause
 				},
 				FinishTurn: func(context.Context, agent.TurnContext) (agent.TurnDecision, error) { return agent.ContinueTurn, nil },
-				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+				Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 					calls++
 					if calls > 1 {
 						t.Fatal("extra request")
 					}
-					return reply(ai.Stop)
+					return reply(ai.StopReasonStop)
 				},
 			}
 			want := cause

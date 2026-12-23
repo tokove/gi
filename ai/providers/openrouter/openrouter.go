@@ -28,10 +28,10 @@ func New() ai.Provider {
 		},
 		OAuth: auth.OAuthProvider{
 			Login: func(ctx context.Context, in auth.Interaction) (auth.Credential, error) {
-				return Login(ctx, in.HTTPClient, in.CallbackBase, in.Authorize)
+				return Login(ctx, in.HTTPClient, in.CallbackBaseURL, in.Authorize)
 			},
-			ToAuth: func(ctx context.Context, c auth.Credential) (auth.ModelAuth, error) {
-				return auth.ModelAuth{APIKey: c.Access}, ctx.Err()
+			ToAuth: func(ctx context.Context, c auth.Credential) (auth.RequestCredentials, error) {
+				return auth.RequestCredentials{APIKey: c.Access}, ctx.Err()
 			},
 		},
 		APIKey: func(context.Context) (string, error) {

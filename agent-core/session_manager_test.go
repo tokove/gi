@@ -21,14 +21,14 @@ func TestSystemSectionsSurviveCompactionAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	msgs := m.BuildSessionContext()
-	if ai.GetSystemMessageText(ai.GetCurrentSystemMessage(msgs)) != "new" || len(msgs[0].(ai.SystemMessage).Sections) != 2 {
+	if ai.SystemMessageText(ai.CurrentSystemMessage(msgs)) != "new" || len(msgs[0].(ai.SystemMessage).Sections) != 2 {
 		t.Fatal(msgs)
 	}
 	a := agent.New(agent.Options{InitialState: agent.Context{Messages: msgs}})
 	if err := a.Reset(); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.State().Messages; len(got) != 1 || compaction.EstimateContextTokens(got) != 1 || ai.GetSystemMessageText(got[0].(ai.SystemMessage)) != "new" {
+	if got := a.State().Messages; len(got) != 1 || compaction.EstimateContextTokens(got) != 1 || ai.SystemMessageText(got[0].(ai.SystemMessage)) != "new" {
 		t.Fatal(got)
 	}
 }
@@ -149,20 +149,20 @@ func TestCompactionRetainsSystemInstructions(t *testing.T) {
 	}
 	calls := 0
 	a := agent.New(agent.Options{InitialState: agent.Context{SystemPrompt: "host"}, LoopConfig: agent.LoopConfig{
-		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			if calls == 1 {
 				prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
 				if !strings.Contains(prompt, "checkpoint") || !strings.Contains(prompt, "middle") || strings.Contains(prompt, "recent") {
 					t.Fatal(prompt)
 				}
-				return reply(ai.Stop, ai.TextContent{Text: "updated"})
+				return reply(ai.StopReasonStop, ai.TextContent{Text: "updated"})
 			}
 			if in.SystemPrompt != "host" || len(in.Tools) != 0 || len(in.Messages) != 3 ||
 				in.Messages[0].(ai.SystemMessage).Text != "base\n\nextra\n\nrecent" {
 				t.Fatal(in)
 			}
-			return reply(ai.Stop)
+			return reply(ai.StopReasonStop)
 		},
 	}})
 	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
@@ -280,14 +280,14 @@ func TestContextEditProtectsToolPairs(t *testing.T) {
 func TestContextEditInvalidatesUsage(t *testing.T) {
 	var m agent.SessionManager
 	first := appendMessage(t, &m, ai.User("old"))
-	appendMessage(t, &m, ai.AssistantMessage{StopReason: ai.Stop, Usage: ai.Usage{TotalTokens: 99}})
+	appendMessage(t, &m, ai.AssistantMessage{StopReason: ai.StopReasonStop, Usage: ai.Usage{TotalTokens: 99}})
 	if _, err := m.AppendContextEdit(first, []ai.Content{ai.TextContent{Text: "new"}}); err != nil {
 		t.Fatal(err)
 	}
 	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
 		Model: ai.Model{ContextWindow: 100},
-		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
-			return reply(ai.Stop)
+		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+			return reply(ai.StopReasonStop)
 		},
 	}})
 	session, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m,

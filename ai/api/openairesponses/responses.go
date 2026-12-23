@@ -45,7 +45,7 @@ func effortUpdate(level string) obj {
 
 func encode(out *wire.Output, in ai.Context, o ai.StreamOptions, chatGPT bool) (obj, error) {
 	m := out.Model
-	in = ai.ResolveTranscript(in, m.SupportsMidConvoSystemMessages)
+	in = ai.ResolveTranscript(in, m.SupportsMidConversationSystemMessages)
 	opts, ok := o.ProtocolOptions.(Options)
 	if !ok && o.ProtocolOptions != nil {
 		return nil, errors.New("responses: expected openairesponses.Options")
@@ -57,7 +57,7 @@ func encode(out *wire.Output, in ai.Context, o ai.StreamOptions, chatGPT bool) (
 		if mapped := m.ThinkingLevelMap[ai.ThinkingLevel(effort)]; mapped != "" {
 			effort = mapped
 		}
-		if m.SupportsMidConvoEffort && !chatGPT {
+		if m.SupportsMidConversationEffort && !chatGPT {
 			out.Msg.ProviderThinkingLevel = effort
 			// Keep the cached request prefix stable across effort changes.
 			effort = "medium"
@@ -400,7 +400,7 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 			if r.Details.Reason != "max_output_tokens" {
 				return o.Failure(data)
 			}
-			return o.Finish(ai.Length)
+			return o.Finish(ai.StopReasonLength)
 		}
 		if r.Status != "" && r.Status != "completed" {
 			return o.Failure(data)
@@ -410,7 +410,7 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 				return errors.New("responses: stream completed with an unfinished tool call")
 			}
 		}
-		return o.Finish(ai.Stop)
+		return o.Finish(ai.StopReasonStop)
 	}
 	return nil
 }

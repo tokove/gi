@@ -25,7 +25,7 @@ type Provider struct {
 	Defaults StreamOptions
 	// FetchModels optionally discovers additional models. It must honor ctx
 	// and may run concurrently with other calls, including another refresh.
-	FetchModels func(context.Context, RefreshModelsContext) ([]Model, error)
+	FetchModels func(context.Context, FetchModelsOptions) ([]Model, error)
 }
 
 // Models is an application-owned registry. Its zero value is ready for use.
@@ -35,9 +35,9 @@ type Models struct {
 	// NewModels installs an independent in-memory store. Do not replace it
 	// while the registry is in use.
 	Credentials auth.CredentialStore
-	// ModelsStore holds dynamic catalogs by provider. Configure it before
+	// CatalogStore holds dynamic catalogs by provider. Configure it before
 	// first use. A nil store disables caching.
-	ModelsStore ModelsStore
+	CatalogStore CatalogStore
 
 	mu        sync.RWMutex
 	providers map[string]Provider
@@ -49,8 +49,8 @@ type Models struct {
 // NewModels returns a registry with independent in-memory credential and catalog stores.
 func NewModels() *Models {
 	return &Models{
-		Credentials: &auth.InMemoryCredentialStore{},
-		ModelsStore: &InMemoryModelsStore{},
+		Credentials:  &auth.MemoryCredentialStore{},
+		CatalogStore: &MemoryCatalogStore{},
 	}
 }
 
@@ -138,10 +138,10 @@ func cloneProvider(p Provider) Provider {
 	return p
 }
 
-// GetProvider returns a copy of the provider, or an error for an unknown ID.
+// Provider returns a copy of the provider, or an error for an unknown ID.
 // Clients, functions and opaque protocol options remain shared and must be
 // treated as read-only. Provider defaults may include credentials.
-func (ms *Models) GetProvider(providerID string) (Provider, error) {
+func (ms *Models) Provider(providerID string) (Provider, error) {
 	p, err := ms.lookupProvider(providerID)
 	if err != nil {
 		return Provider{}, err
@@ -149,9 +149,9 @@ func (ms *Models) GetProvider(providerID string) (Provider, error) {
 	return cloneProvider(p), nil
 }
 
-// GetProviders returns provider snapshots in registration order. Replacing a
+// Providers returns provider snapshots in registration order. Replacing a
 // provider retains its position. Treat credentials as confidential.
-func (ms *Models) GetProviders() []Provider {
+func (ms *Models) Providers() []Provider {
 	ms.mu.RLock()
 	defer ms.mu.RUnlock()
 	out := make([]Provider, 0, len(ms.order))
@@ -195,9 +195,9 @@ func (ms *Models) lookupProvider(providerID string) (Provider, error) {
 	return p, nil
 }
 
-// GetModels returns a caller-owned snapshot of one catalog, or of all
+// ListModels returns a caller-owned snapshot of one catalog, or of all
 // catalogs in registration order if the provider ID is omitted.
-func (ms *Models) GetModels(providerID ...string) ([]Model, error) {
+func (ms *Models) ListModels(providerID ...string) ([]Model, error) {
 	if len(providerID) > 1 {
 		return nil, errors.New("ai: expected at most one provider ID")
 	}
@@ -220,8 +220,8 @@ func (ms *Models) GetModels(providerID ...string) ([]Model, error) {
 	return models, nil
 }
 
-// GetModel returns a detached model description.
-func (ms *Models) GetModel(providerID, modelID string) (Model, error) {
+// Model returns a detached model description.
+func (ms *Models) Model(providerID, modelID string) (Model, error) {
 	p, err := ms.lookupProvider(providerID)
 	if err != nil {
 		return Model{}, err
@@ -281,19 +281,19 @@ func (ms *Models) options(ctx context.Context, p Provider, model Model, opts Str
 }
 
 // ErrorEvent records a failed or canceled call without discarding partial output.
-func ErrorEvent(msg AssistantMessage, err error) AssistantMessageEvent {
-	msg.StopReason = Error
+func ErrorEvent(msg AssistantMessage, err error) StreamEvent {
+	msg.StopReason = StopReasonError
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		msg.StopReason = Aborted
+		msg.StopReason = StopReasonAborted
 	} else if err != nil && (errors.Is(err, ErrContextOverflow) || overflowText(msg.Provider, err.Error())) {
 		msg.ErrorMessage = ErrContextOverflow.Error()
 	}
-	return AssistantMessageEvent{Type: EventError, Message: msg, Err: err}
+	return StreamEvent{Type: EventError, Message: msg, Err: err}
 }
 
 // Stream returns a lazy stream. The provider is resolved on first iteration.
-func (ms *Models) Stream(ctx context.Context, model Model, input Context, opts StreamOptions) AssistantMessageEventStream {
-	return ms.dispatch(ctx, model, opts, func(binding ProviderStreams, resolved StreamOptions) AssistantMessageEventStream {
+func (ms *Models) Stream(ctx context.Context, model Model, input Context, opts StreamOptions) EventStream {
+	return ms.dispatch(ctx, model, opts, func(binding ProviderStreams, resolved StreamOptions) EventStream {
 		return binding.Stream(ctx, model, input, resolved)
 	})
 }
@@ -305,16 +305,16 @@ func (ms *Models) Complete(ctx context.Context, model Model, input Context, opts
 
 // StreamSimple is suitable for use as a StreamFunc. It releases the registry
 // lock before resolving credentials or invoking application code.
-func (ms *Models) StreamSimple(ctx context.Context, model Model, input Context, opts SimpleStreamOptions) AssistantMessageEventStream {
-	return ms.dispatch(ctx, model, opts.StreamOptions, func(binding ProviderStreams, resolved StreamOptions) AssistantMessageEventStream {
+func (ms *Models) StreamSimple(ctx context.Context, model Model, input Context, opts SimpleStreamOptions) EventStream {
+	return ms.dispatch(ctx, model, opts.StreamOptions, func(binding ProviderStreams, resolved StreamOptions) EventStream {
 		simple := opts
 		simple.StreamOptions = resolved
 		return binding.StreamSimple(ctx, model, input, simple)
 	})
 }
 
-func (ms *Models) dispatch(ctx context.Context, model Model, opts StreamOptions, invoke func(ProviderStreams, StreamOptions) AssistantMessageEventStream) AssistantMessageEventStream {
-	return NewEventStream(func(yield func(AssistantMessageEvent) bool) {
+func (ms *Models) dispatch(ctx context.Context, model Model, opts StreamOptions, invoke func(ProviderStreams, StreamOptions) EventStream) EventStream {
+	return NewEventStream(func(yield func(StreamEvent) bool) {
 		fail := func(err error) {
 			yield(ErrorEvent(AssistantMessage{Model: model.ID, Provider: model.Provider, API: model.API}, err))
 		}
@@ -366,10 +366,10 @@ func ResolveSamplingParams(m Model, level ThinkingLevel, request SamplingParams)
 	return out
 }
 
-// GetSupportedThinkingLevels returns levels in increasing effort order.
+// SupportedThinkingLevels returns levels in increasing effort order.
 // A present but empty mapping disables a level. The two highest levels
 // require an explicit mapping.
-func GetSupportedThinkingLevels(model Model) []ThinkingLevel {
+func SupportedThinkingLevels(model Model) []ThinkingLevel {
 	if !model.Reasoning {
 		return []ThinkingLevel{ThinkingOff}
 	}
@@ -397,7 +397,7 @@ func thinkingLevels() []ThinkingLevel {
 // ClampThinkingLevel selects the next supported effort, falling back to
 // the highest available level if the request exceeds the model's range.
 func ClampThinkingLevel(model Model, level ThinkingLevel) ThinkingLevel {
-	supported := GetSupportedThinkingLevels(model)
+	supported := SupportedThinkingLevels(model)
 	if len(supported) == 0 {
 		return ThinkingOff
 	}

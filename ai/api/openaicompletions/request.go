@@ -14,10 +14,6 @@ import (
 	"github.com/tokove/gi/ai/internal/wire"
 )
 
-// HTTPError allows callers to distinguish a rate limit from an auth failure
-// without exposing the service's response body.
-type HTTPError = wire.HTTPError
-
 // Options are protocol-specific settings for ai.StreamOptions.ProtocolOptions.
 type Options struct {
 	ReasoningEffort string
@@ -45,8 +41,8 @@ func API(baseURL string) ai.ProviderStreams { return Compat{}.API(baseURL) }
 // API binds the configured protocol. Returned functions are concurrency-safe.
 func (compat Compat) API(baseURL string) ai.ProviderStreams {
 	endpoint := strings.TrimRight(baseURL, "/") + "/chat/completions"
-	raw := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.StreamOptions) ai.AssistantMessageEventStream {
-		return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+	raw := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.StreamOptions) ai.EventStream {
+		return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 			s := responseStream{model: model, yield: yield, msg: ai.AssistantMessage{
 				Model: model.ID, Provider: model.Provider, API: model.API,
 			}}
@@ -67,7 +63,7 @@ func (compat Compat) API(baseURL string) ai.ProviderStreams {
 			}
 		})
 	}
-	simple := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ai.AssistantMessageEventStream {
+	simple := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.SimpleStreamOptions) ai.EventStream {
 		resolved := wire.BaseOptions(model, input, opts)
 		effort, _ := wire.Reasoning(model, opts)
 		if effort == "" && model.Reasoning {
@@ -76,7 +72,7 @@ func (compat Compat) API(baseURL string) ai.ProviderStreams {
 		switch opts.ToolChoice {
 		case "", ai.ToolChoiceAuto, ai.ToolChoiceNone:
 		default:
-			return ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+			return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 				msg := ai.AssistantMessage{Model: model.ID, Provider: model.Provider, API: model.API}
 				yield(ai.ErrorEvent(msg, errors.New("chat completions: invalid portable tool choice")))
 			})
@@ -97,14 +93,14 @@ func (s *responseStream) request(ctx context.Context, endpoint string, model ai.
 		return err
 	}
 	defer response.Close()
-	if !s.yield(ai.AssistantMessageEvent{Type: ai.EventStart, Message: s.msg, Partial: s.msg}) {
+	if !s.yield(ai.StreamEvent{Type: ai.EventStart, Message: s.msg, Partial: s.msg}) {
 		return wire.ErrStopped
 	}
 	return s.read(ctx, response, opts)
 }
 
 func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Compat) ([]byte, error) {
-	input = ai.ResolveTranscript(input, model.SupportsMidConvoSystemMessages)
+	input = ai.ResolveTranscript(input, model.SupportsMidConversationSystemMessages)
 	messages := make([]map[string]any, 0, len(input.Messages)+1)
 	if input.SystemPrompt != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": input.SystemPrompt})

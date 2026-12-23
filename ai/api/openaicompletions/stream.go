@@ -85,7 +85,7 @@ type pendingCall struct {
 // content index on first sight, then finalize calls in that same order.
 type responseStream struct {
 	model  ai.Model
-	yield  func(ai.AssistantMessageEvent) bool
+	yield  func(ai.StreamEvent) bool
 	msg    ai.AssistantMessage
 	active ai.EventType
 	text   strings.Builder
@@ -165,13 +165,13 @@ func (s *responseStream) accept(c chunk) error {
 		switch choice.Finish {
 		case "":
 		case "stop":
-			s.msg.StopReason = ai.Stop
+			s.msg.StopReason = ai.StopReasonStop
 		case "length":
-			s.msg.StopReason = ai.Length
+			s.msg.StopReason = ai.StopReasonLength
 		case "model_context_window_exceeded", "context_length_exceeded":
 			return ai.ErrContextOverflow
 		case "tool_calls":
-			s.msg.StopReason = ai.ToolUse
+			s.msg.StopReason = ai.StopReasonToolUse
 		default:
 			return errors.New("chat completions: unsupported finish reason")
 		}
@@ -191,7 +191,7 @@ func (s *responseStream) emit(kind ai.EventType, index int, delta string, block 
 	case ai.EventThinkingDelta:
 		partial.Content = append(partial.Content, ai.ThinkingContent{Thinking: s.text.String()})
 	}
-	if !s.yield(ai.AssistantMessageEvent{Type: kind, ContentIndex: index, Delta: delta, Block: block, Partial: partial}) {
+	if !s.yield(ai.StreamEvent{Type: kind, ContentIndex: index, Delta: delta, Block: block, Partial: partial}) {
 		return wire.ErrStopped
 	}
 	return nil
@@ -272,7 +272,7 @@ func (s *responseStream) finish() error {
 	if err := s.endText(); err != nil {
 		return err
 	}
-	if s.msg.StopReason == ai.ToolUse && len(s.order) == 0 {
+	if s.msg.StopReason == ai.StopReasonToolUse && len(s.order) == 0 {
 		return errors.New("chat completions: missing tool call")
 	}
 	for _, c := range s.order {
@@ -285,6 +285,6 @@ func (s *responseStream) finish() error {
 			return err
 		}
 	}
-	s.yield(ai.AssistantMessageEvent{Type: ai.EventDone, Message: s.msg})
+	s.yield(ai.StreamEvent{Type: ai.EventDone, Message: s.msg})
 	return nil
 }

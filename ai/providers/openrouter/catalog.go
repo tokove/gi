@@ -78,7 +78,7 @@ func (e modelEntry) apply(m ai.Model) ai.Model {
 // PersonalizeCatalog filters an OpenRouter snapshot and applies per-key
 // limits and prices. Treat both input and output as read-only. Missing keys
 // and unsupported user-list endpoints leave the snapshot unchanged.
-func PersonalizeCatalog(ctx context.Context, models []ai.Model, opts ai.RefreshModelsContext) ([]ai.Model, error) {
+func PersonalizeCatalog(ctx context.Context, models []ai.Model, opts ai.FetchModelsOptions) ([]ai.Model, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

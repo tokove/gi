@@ -100,20 +100,20 @@ func (ms *Models) Logout(ctx context.Context, providerID string) error {
 	return ms.Credentials.Delete(ctx, providerID)
 }
 
-// GetAuth resolves a provider's default request credentials. A successful
+// ResolveAuth resolves a provider's default request credentials. A successful
 // call may refresh an expiring token. Never log the returned values.
-func (ms *Models) GetAuth(ctx context.Context, providerID string) (auth.ModelAuth, error) {
+func (ms *Models) ResolveAuth(ctx context.Context, providerID string) (auth.RequestCredentials, error) {
 	p, err := ms.lookupProvider(providerID)
 	if err != nil {
-		return auth.ModelAuth{}, err
+		return auth.RequestCredentials{}, err
 	}
 	return ms.resolveProviderAuth(ctx, p, Model{}, StreamOptions{}, nil)
 }
 
-// GetAvailable returns a detached catalog in registration order. It checks
+// AvailableModels returns a detached catalog in registration order. It checks
 // credential configuration without refreshing OAuth tokens or probing a
 // service. Anonymous providers are included. Callbacks run outside the lock.
-func (ms *Models) GetAvailable(ctx context.Context, providerID ...string) ([]Model, error) {
+func (ms *Models) AvailableModels(ctx context.Context, providerID ...string) ([]Model, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -122,13 +122,13 @@ func (ms *Models) GetAvailable(ctx context.Context, providerID ...string) ([]Mod
 	}
 	var entries []Provider
 	if len(providerID) == 1 {
-		p, err := ms.GetProvider(providerID[0])
+		p, err := ms.Provider(providerID[0])
 		if err != nil {
 			return nil, err
 		}
 		entries = []Provider{p}
 	} else {
-		entries = ms.GetProviders()
+		entries = ms.Providers()
 	}
 	var available []Model
 	for _, p := range entries {
@@ -157,9 +157,9 @@ func hasCredential(h http.Header) bool {
 	return h.Get("Authorization") != "" || h.Get("X-Api-Key") != "" || h.Get("X-Goog-Api-Key") != ""
 }
 
-func (ms *Models) resolveProviderAuth(ctx context.Context, p Provider, m Model, opts StreamOptions, check *auth.Check) (auth.ModelAuth, error) {
+func (ms *Models) resolveProviderAuth(ctx context.Context, p Provider, m Model, opts StreamOptions, check *auth.Check) (auth.RequestCredentials, error) {
 	if err := ctx.Err(); err != nil {
-		return auth.ModelAuth{}, err
+		return auth.RequestCredentials{}, err
 	}
 	request := make(http.Header)
 	mergeHeaders(request, opts.Headers)
@@ -173,11 +173,11 @@ func (ms *Models) resolveProviderAuth(ctx context.Context, p Provider, m Model, 
 		h.Del("X-Api-Key")
 		h.Del("X-Goog-Api-Key")
 		mergeHeaders(h, request)
-		return auth.ModelAuth{APIKey: opts.APIKey, Headers: h}, nil
+		return auth.RequestCredentials{APIKey: opts.APIKey, Headers: h}, nil
 	}
 	if hasCredential(h) || p.Defaults.APIKey != "" {
 		mergeHeaders(h, request)
-		return auth.ModelAuth{APIKey: p.Defaults.APIKey, Headers: h}, nil
+		return auth.RequestCredentials{APIKey: p.Defaults.APIKey, Headers: h}, nil
 	}
 
 	var stored auth.Credential
@@ -185,16 +185,16 @@ func (ms *Models) resolveProviderAuth(ctx context.Context, p Provider, m Model, 
 	if ms.Credentials != nil {
 		stored, err = ms.Credentials.Read(ctx, p.ID)
 		if err != nil {
-			return auth.ModelAuth{}, fmt.Errorf("ai: reading credentials for %q: %w", p.ID, err)
+			return auth.RequestCredentials{}, fmt.Errorf("ai: reading credentials for %q: %w", p.ID, err)
 		}
 	}
-	var resolved auth.ModelAuth
+	var resolved auth.RequestCredentials
 	switch stored.Type {
 	case auth.OAuth:
 		if p.OAuth.ToAuth != nil && stored.Access != "" {
 			if check != nil {
 				*check = auth.Check{Type: auth.OAuth, Source: "OAuth"}
-				return auth.ModelAuth{}, ctx.Err()
+				return auth.RequestCredentials{}, ctx.Err()
 			}
 			resolved, err = ms.resolveOAuth(ctx, p, stored)
 		}
@@ -211,28 +211,28 @@ func (ms *Models) resolveProviderAuth(ctx context.Context, p Provider, m Model, 
 				*check = auth.Check{Source: "anonymous"}
 			}
 			mergeHeaders(h, request)
-			return auth.ModelAuth{Headers: h}, nil
+			return auth.RequestCredentials{Headers: h}, nil
 		}
 	}
 	if ctx.Err() != nil {
-		return auth.ModelAuth{}, ctx.Err()
+		return auth.RequestCredentials{}, ctx.Err()
 	}
 	if err != nil {
-		return auth.ModelAuth{}, fmt.Errorf("ai: resolving credentials for %q: %w", p.ID, err)
+		return auth.RequestCredentials{}, fmt.Errorf("ai: resolving credentials for %q: %w", p.ID, err)
 	}
 	if resolved.APIKey == "" && len(resolved.Headers) == 0 {
-		return auth.ModelAuth{}, fmt.Errorf("%w for %q", ErrMissingCredentials, p.ID)
+		return auth.RequestCredentials{}, fmt.Errorf("%w for %q", ErrMissingCredentials, p.ID)
 	}
 	mergeHeaders(h, resolved.Headers)
 	mergeHeaders(h, request)
-	return auth.ModelAuth{APIKey: resolved.APIKey, Headers: h}, nil
+	return auth.RequestCredentials{APIKey: resolved.APIKey, Headers: h}, nil
 }
 
 func expiresSoon(c auth.Credential) bool {
 	return !c.Expires.IsZero() && !c.Expires.After(time.Now().Add(5*time.Minute))
 }
 
-func (ms *Models) resolveOAuth(ctx context.Context, p Provider, c auth.Credential) (auth.ModelAuth, error) {
+func (ms *Models) resolveOAuth(ctx context.Context, p Provider, c auth.Credential) (auth.RequestCredentials, error) {
 	if expiresSoon(c) && p.OAuth.Refresh != nil {
 		var err error
 		c, err = ms.Credentials.Modify(ctx, p.ID, func(current auth.Credential) (auth.Credential, error) {
@@ -259,14 +259,14 @@ func (ms *Models) resolveOAuth(ctx context.Context, p Provider, c auth.Credentia
 			return next, nil
 		})
 		if err != nil {
-			return auth.ModelAuth{}, err
+			return auth.RequestCredentials{}, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return auth.ModelAuth{}, err
+		return auth.RequestCredentials{}, err
 	}
 	if expired(c) {
-		return auth.ModelAuth{}, ErrMissingCredentials
+		return auth.RequestCredentials{}, ErrMissingCredentials
 	}
 	return p.OAuth.ToAuth(ctx, c)
 }

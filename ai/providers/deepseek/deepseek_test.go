@@ -23,7 +23,7 @@ func TestProviderStream(t *testing.T) {
 	if err := ms.SetProvider(deepseek.New()); err != nil {
 		t.Fatal(err)
 	}
-	m, err := ms.GetModel("deepseek", "deepseek-flash")
+	m, err := ms.Model("deepseek", "deepseek-flash")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestLive(t *testing.T) {
 	if err := ms.SetProvider(deepseek.New()); err != nil {
 		t.Fatal(err)
 	}
-	m, err := ms.GetModel("deepseek", "deepseek-flash")
+	m, err := ms.Model("deepseek", "deepseek-flash")
 	if err != nil {
 		t.Fatal(err)
 	}

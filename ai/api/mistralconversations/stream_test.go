@@ -68,7 +68,7 @@ func TestStream(t *testing.T) {
 		}
 	}
 	msg, err := stream.Result()
-	if err != nil || len(msg.Content) != 4 || msg.Text() != "answer" || msg.StopReason != ai.ToolUse || ends != 2 {
+	if err != nil || len(msg.Content) != 4 || msg.Text() != "answer" || msg.StopReason != ai.StopReasonToolUse || ends != 2 {
 		t.Fatal(msg, err)
 	}
 	if msg.Content[0].(ai.ThinkingContent).Thinking != "why" {
@@ -99,7 +99,7 @@ func TestEffortAndLength(t *testing.T) {
 	m := ai.Model{ID: "m", Reasoning: true, ThinkingLevelMap: map[ai.ThinkingLevel]string{ai.ThinkingHigh: "high"}}
 	opts := ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh, StreamOptions: ai.StreamOptions{SessionID: "skip", CacheRetention: ai.CacheNone}}
 	msg, err := mistralconversations.API(server.URL).StreamSimple(context.Background(), m, ai.Context{}, opts).Result()
-	if err != nil || msg.StopReason != ai.Length || msg.Text() != "partial" {
+	if err != nil || msg.StopReason != ai.StopReasonLength || msg.Text() != "partial" {
 		t.Fatal(msg, err)
 	}
 }

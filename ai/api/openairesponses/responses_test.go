@@ -11,7 +11,7 @@ import (
 	"github.com/tokove/gi/ai/api/openairesponses"
 )
 
-func response(t *testing.T, events ...string) ai.AssistantMessageEventStream {
+func response(t *testing.T, events ...string) ai.EventStream {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		for _, event := range events {
@@ -38,7 +38,7 @@ func TestRejectUnfinishedCalls(t *testing.T) {
 		{first, delta, `{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"another"}}`},
 	} {
 		m, err := response(t, events...).Result()
-		if err == nil || m.StopReason != ai.Error || len(m.Content) != 0 {
+		if err == nil || m.StopReason != ai.StopReasonError || len(m.Content) != 0 {
 			t.Errorf("exposed unfinished or mismatched call: %v, %v", m, err)
 		}
 	}

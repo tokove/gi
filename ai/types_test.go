@@ -39,11 +39,11 @@ func TestStreamResult(t *testing.T) {
 		{ai.EventDone, nil},
 		{ai.EventError, cause},
 	} {
-		stream := ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
-			if !yield(ai.AssistantMessageEvent{Type: ai.EventStart}) {
+		stream := ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
+			if !yield(ai.StreamEvent{Type: ai.EventStart}) {
 				return
 			}
-			if yield(ai.AssistantMessageEvent{Type: tc.event, Message: ai.AssistantMessage{Model: "test"}, Err: tc.err}) {
+			if yield(ai.StreamEvent{Type: tc.event, Message: ai.AssistantMessage{Model: "test"}, Err: tc.err}) {
 				t.Fatal("consumer continued after a terminal event")
 			}
 		})
@@ -52,7 +52,7 @@ func TestStreamResult(t *testing.T) {
 			t.Fatalf("result: %v, %v", got, err)
 		}
 	}
-	truncated := ai.NewEventStream(func(func(ai.AssistantMessageEvent) bool) {})
+	truncated := ai.NewEventStream(func(func(ai.StreamEvent) bool) {})
 	if _, err := truncated.Result(); err == nil {
 		t.Fatal("accepted truncated response")
 	}
@@ -60,9 +60,9 @@ func TestStreamResult(t *testing.T) {
 
 func TestStreamEarlyBreak(t *testing.T) {
 	calls := 0
-	s := ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+	s := ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 		calls++
-		if yield(ai.AssistantMessageEvent{Type: ai.EventStart}) {
+		if yield(ai.StreamEvent{Type: ai.EventStart}) {
 			t.Fatal("producer kept running")
 		}
 	})
@@ -77,7 +77,7 @@ func TestStreamEarlyBreak(t *testing.T) {
 func TestStreamConcurrentResult(t *testing.T) {
 	ready, release := make(chan struct{}), make(chan struct{})
 	cause := errors.New("disconnected")
-	s := ai.NewEventStream(func(yield func(ai.AssistantMessageEvent) bool) {
+	s := ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 		close(ready)
 		<-release
 		yield(ai.ErrorEvent(ai.AssistantMessage{Model: "m"}, cause))
