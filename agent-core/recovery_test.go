@@ -51,7 +51,7 @@ func TestOverflowRecovery(t *testing.T) {
 				ai.User("old"), ai.AssistantMessage{StopReason: ai.StopReasonStop, Content: []ai.Content{ai.TextContent{Text: "kept"}}},
 			}}, Loop: cfg})
 			s, err := agent.NewSession(agent.SessionConfig{
-				Agent: a, Compaction: &compaction.Settings{Enabled: mode != "disabled", KeepRecentTokens: 2},
+				Agent: a, Compaction: &compaction.Config{Enabled: mode != "disabled", KeepRecentTokens: 2},
 				Retry: &ai.RetryPolicy{},
 				Summarize: func(_ context.Context, prefix []ai.Message) (string, error) {
 					summaries++
@@ -152,7 +152,7 @@ func TestOverflowSummaryRejectionStopsRecovery(t *testing.T) {
 		},
 	}
 	a := agent.New(agent.Config{Loop: cfg})
-	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Settings{Enabled: true, KeepRecentTokens: 100}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Config{Enabled: true, KeepRecentTokens: 100}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 					return reply(ai.StopReasonStop, ai.TextContent{Text: "done"})
 				},
 			}
-			settings := compaction.Settings{Enabled: mode != "disabled", KeepRecentTokens: 10}
+			settings := compaction.Config{Enabled: mode != "disabled", KeepRecentTokens: 10}
 			if mode == "below retention" {
 				cfg.Model.ContextWindow = 100
 				settings.KeepRecentTokens = 20000
@@ -290,7 +290,7 @@ func TestCompactionReasons(t *testing.T) {
 					return reply(ai.StopReasonStop)
 				},
 			}})
-			s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Settings{Enabled: true, ReserveTokens: 9, KeepRecentTokens: 1},
+			s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Config{Enabled: true, ReserveTokens: 9, KeepRecentTokens: 1},
 				Summarize: func(context.Context, []ai.Message) (string, error) { return "summary", nil },
 			})
 			if err != nil {
@@ -346,7 +346,7 @@ func TestPostRunQueueAndSettlement(t *testing.T) {
 				a.Steer(ai.User("second"))
 			}
 			s, err := agent.NewSession(agent.SessionConfig{
-				Agent: a, Compaction: &compaction.Settings{Enabled: true, KeepRecentTokens: 1, ReserveTokens: 20},
+				Agent: a, Compaction: &compaction.Config{Enabled: true, KeepRecentTokens: 1, ReserveTokens: 20},
 				Summarize: func(context.Context, []ai.Message) (string, error) {
 					switch mode {
 					case "compaction":

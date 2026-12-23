@@ -12,15 +12,15 @@ import (
 )
 
 func TestThreshold(t *testing.T) {
-	settings := compaction.DefaultSettings()
-	if compaction.ShouldCompact(10, 0, settings) || compaction.ShouldCompact(100, settings.ReserveTokens+100, settings) {
+	cfg := compaction.DefaultConfig()
+	if compaction.ShouldCompact(10, 0, cfg) || compaction.ShouldCompact(100, cfg.ReserveTokens+100, cfg) {
 		t.Fatal("early compaction")
 	}
-	if !compaction.ShouldCompact(101, settings.ReserveTokens+100, settings) {
+	if !compaction.ShouldCompact(101, cfg.ReserveTokens+100, cfg) {
 		t.Fatal("missing compaction")
 	}
-	settings.Enabled = false
-	if compaction.ShouldCompact(500, 10, settings) {
+	cfg.Enabled = false
+	if compaction.ShouldCompact(500, 10, cfg) {
 		t.Fatal("disabled compaction")
 	}
 }
@@ -44,7 +44,7 @@ func TestSummaryUsesModelOutputLimit(t *testing.T) {
 	if _, err := compaction.Compact(context.Background(), p, model, stream, ai.SimpleStreamOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := compaction.GenerateBranchSummary(context.Background(), msgs, compaction.Details{}, model, stream, ai.SimpleStreamOptions{}, compaction.BranchSummaryOptions{}); err != nil {
+	if _, err := compaction.SummarizeBranch(context.Background(), msgs, compaction.Details{}, model, stream, ai.SimpleStreamOptions{}, compaction.BranchSummaryOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 3 {
@@ -161,7 +161,7 @@ func TestSplitCheckpoint(t *testing.T) {
 	if cut != 7 {
 		t.Fatal(cut)
 	}
-	p := compaction.PrepareCompaction(messages, cut)
+	p := compaction.Prepare(messages, cut)
 	p.PreviousSummary = "checkpoint"
 	p.PreviousDetails = compaction.Details{ReadFiles: []string{"a", "b"}, ModifiedFiles: []string{"c"}}
 	p.CustomInstructions = "check deadlines"

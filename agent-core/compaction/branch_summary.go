@@ -16,11 +16,11 @@ type BranchSummaryOptions struct {
 	ReplaceInstructions bool
 }
 
-// GenerateBranchSummary summarizes a chronological, budgeted branch suffix.
+// SummarizeBranch summarizes a chronological, budgeted branch suffix.
 // NavigateTreeWithSummary applies ReserveTokens before calling this function.
 // The function uses the supplied stream and never executes tools. The caller
 // owns messages and prior file lists and must keep them immutable during use.
-func GenerateBranchSummary(ctx context.Context, messages []ai.Message, previous Details, model ai.Model, stream ai.StreamFunc, streamOpts ai.SimpleStreamOptions, opts BranchSummaryOptions) (Result, error) {
+func SummarizeBranch(ctx context.Context, messages []ai.Message, previous Details, model ai.Model, stream ai.StreamFunc, streamOpts ai.SimpleStreamOptions, opts BranchSummaryOptions) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}

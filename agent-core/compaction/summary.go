@@ -53,10 +53,10 @@ type Preparation struct {
 	CustomInstructions   string
 }
 
-// PrepareCompaction partitions messages before cut. Exclude the synthetic
+// Prepare partitions messages before cut. Exclude the synthetic
 // checkpoint before calling. A cut at len(messages) summarizes the entire
 // visible input for overflow recovery. Returned slices share the caller's data.
-func PrepareCompaction(messages []ai.Message, cut int) Preparation {
+func Prepare(messages []ai.Message, cut int) Preparation {
 	if cut <= 0 || cut > len(messages) {
 		return Preparation{}
 	}

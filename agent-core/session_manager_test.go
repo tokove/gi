@@ -165,7 +165,7 @@ func TestCompactionRetainsSystemInstructions(t *testing.T) {
 			return reply(ai.StopReasonStop)
 		},
 	}})
-	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Config{KeepRecentTokens: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestContextEditInvalidatesUsage(t *testing.T) {
 		},
 	}})
 	session, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m,
-		Compaction: &compaction.Settings{Enabled: true, ReserveTokens: 20, KeepRecentTokens: 1},
+		Compaction: &compaction.Config{Enabled: true, ReserveTokens: 20, KeepRecentTokens: 1},
 		Summarize:  func(context.Context, []ai.Message) (string, error) { t.Fatal("used stale total"); return "", nil },
 	})
 	if err != nil {

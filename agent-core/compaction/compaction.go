@@ -19,25 +19,25 @@ type ModelOverride struct {
 	KeepRecentTokens *int
 }
 
-// Settings uses estimated tokens. A zero context window disables automatic
+// Config uses estimated tokens. A zero context window disables automatic
 // compaction. KeepRecentTokens is a target, not a hard truncation limit.
-type Settings struct {
+type Config struct {
 	Enabled          bool
 	ReserveTokens    int
 	KeepRecentTokens int
-	// ModelOverrides uses exact "provider/model" keys. AgentSession copies
+	// ModelOverrides uses exact "provider/model" keys. Session copies
 	// the budgets at construction, before concurrent use.
 	ModelOverrides map[string]ModelOverride
 }
 
-// DefaultSettings returns Pi's default compaction thresholds.
-func DefaultSettings() Settings {
-	return Settings{Enabled: true, ReserveTokens: 16384, KeepRecentTokens: 20000}
+// DefaultConfig returns Pi's default compaction thresholds.
+func DefaultConfig() Config {
+	return Config{Enabled: true, ReserveTokens: 16384, KeepRecentTokens: 20000}
 }
 
 // ShouldCompact reports whether estimated context usage exceeds the active budget.
-func ShouldCompact(tokens, contextWindow int, settings Settings) bool {
-	return settings.Enabled && contextWindow > 0 && tokens > contextWindow-settings.ReserveTokens
+func ShouldCompact(tokens, contextWindow int, cfg Config) bool {
+	return cfg.Enabled && contextWindow > 0 && tokens > contextWindow-cfg.ReserveTokens
 }
 
 // utf16Len counts UTF-16 code units, matching JavaScript string length in Pi.

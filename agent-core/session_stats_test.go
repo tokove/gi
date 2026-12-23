@@ -107,7 +107,7 @@ func TestContextUsageAfterCompaction(t *testing.T) {
 func TestContextUsageIncludesHostPrompt(t *testing.T) {
 	a := agent.New(agent.Config{InitialContext: agent.Context{SystemPrompt: "base", Messages: []ai.Message{ai.User("abcd")}},
 		Loop: agent.LoopConfig{Model: ai.Model{ContextWindow: 100}}})
-	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Settings{}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Config{}})
 	if err != nil {
 		t.Fatal(err)
 	}

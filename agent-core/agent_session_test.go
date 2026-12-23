@@ -88,7 +88,7 @@ func TestCompactionCountsHostInstructionsAndTools(t *testing.T) {
 		Messages: []ai.Message{ai.User("old"), ai.SystemMessage{Text: "more"}, ai.User("new")},
 	}})
 	s, err := agent.NewSession(agent.SessionConfig{Agent: a,
-		Compaction: &compaction.Settings{KeepRecentTokens: 1},
+		Compaction: &compaction.Config{KeepRecentTokens: 1},
 		Summarize:  func(context.Context, []ai.Message) (string, error) { return "summary", nil },
 	})
 	if err != nil {
@@ -108,7 +108,7 @@ func TestCompactionCountsHostInstructionsAndTools(t *testing.T) {
 
 func TestModelCompactionBudgets(t *testing.T) {
 	zero, reserve, negative := 0, 20, -1
-	settings := compaction.Settings{
+	settings := compaction.Config{
 		Enabled: true, ReserveTokens: 10, KeepRecentTokens: 1,
 		ModelOverrides: map[string]compaction.ModelOverride{
 			"local/tiny": {ReserveTokens: &reserve},
@@ -199,7 +199,7 @@ func TestSessionAutoCompaction(t *testing.T) {
 	})
 	s, err := agent.NewSession(agent.SessionConfig{
 		Agent: a, SessionManager: m,
-		Compaction: &compaction.Settings{Enabled: true, KeepRecentTokens: 1, ReserveTokens: 20},
+		Compaction: &compaction.Config{Enabled: true, KeepRecentTokens: 1, ReserveTokens: 20},
 		Summarize: func(ctx context.Context, prefix []ai.Message) (string, error) {
 			summaries++
 			if len(prefix) != 2 {
@@ -252,7 +252,7 @@ func TestCompactPreservesToolBatch(t *testing.T) {
 	}
 	a := agent.New(agent.Config{InitialContext: agent.Context{Messages: messages}})
 	cfg := agent.SessionConfig{
-		Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1},
+		Agent: a, Compaction: &compaction.Config{KeepRecentTokens: 1},
 		Summarize: func(ctx context.Context, old []ai.Message) (string, error) {
 			if len(old) != 1 {
 				t.Fatal("split a tool batch", old)
@@ -291,7 +291,7 @@ func TestCancelCompaction(t *testing.T) {
 	a := agent.New(agent.Config{InitialContext: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}}})
 	entered := make(chan struct{})
 	s, err := agent.NewSession(agent.SessionConfig{
-		Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1},
+		Agent: a, Compaction: &compaction.Config{KeepRecentTokens: 1},
 		Summarize: func(ctx context.Context, old []ai.Message) (string, error) {
 			close(entered)
 			<-ctx.Done()
@@ -330,7 +330,7 @@ func TestFailedSummaryKeepsHistory(t *testing.T) {
 		InitialContext: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}},
 	})
 	s, err := agent.NewSession(agent.SessionConfig{
-		Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1},
+		Agent: a, Compaction: &compaction.Config{KeepRecentTokens: 1},
 		Summarize: func(context.Context, []ai.Message) (string, error) { return "", cause },
 	})
 	if err != nil {
@@ -377,7 +377,7 @@ func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
 	calls := 0
 	session, err := agent.NewSession(agent.SessionConfig{
 		Agent: a, SessionManager: m,
-		Compaction: &compaction.Settings{Enabled: true, ReserveTokens: 20, KeepRecentTokens: 1},
+		Compaction: &compaction.Config{Enabled: true, ReserveTokens: 20, KeepRecentTokens: 1},
 		Summarize: func(context.Context, []ai.Message) (string, error) {
 			if requests != 1 {
 				t.Fatal("stale usage triggered compaction", requests)
@@ -639,7 +639,7 @@ func TestSummaryContextTransforms(t *testing.T) {
 				},
 			}
 			opts := agent.SessionConfig{Agent: agent.New(agent.Config{Loop: cfg}), SessionManager: &m,
-				Compaction: &compaction.Settings{KeepRecentTokens: 1}}
+				Compaction: &compaction.Config{KeepRecentTokens: 1}}
 			if mode == "custom" {
 				opts.Summarize = func(_ context.Context, msgs []ai.Message) (string, error) {
 					calls++
@@ -710,7 +710,7 @@ func TestFilteredCheckpointUsesOneSummaryRequest(t *testing.T) {
 	}
 	s, err := agent.NewSession(agent.SessionConfig{
 		Agent: agent.New(agent.Config{Loop: cfg}), SessionManager: &m,
-		Compaction: &compaction.Settings{KeepRecentTokens: 1},
+		Compaction: &compaction.Config{KeepRecentTokens: 1},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -744,7 +744,7 @@ func TestIncrementalCompaction(t *testing.T) {
 			return reply(ai.StopReasonStop, ai.TextContent{Text: "updated"})
 		},
 	}})
-	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Config{KeepRecentTokens: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -773,7 +773,7 @@ func TestSplitCompactionFailureIsAtomic(t *testing.T) {
 			return reply(ai.StopReasonLength, ai.TextContent{Text: "partial"})
 		}},
 	})
-	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Config{KeepRecentTokens: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

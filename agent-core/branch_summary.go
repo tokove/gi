@@ -86,7 +86,7 @@ func (s *Session) navigateTree(ctx context.Context, id string, opts *compaction.
 		// Historical file paths may have been removed by the host.
 		files = compaction.Details{}
 	}
-	result, err := compaction.GenerateBranchSummary(ctx, messages, files, cfg.Model, s.summaryStream(cfg.Stream, "branchSummary", ""), cfg.StreamOptions, *opts)
+	result, err := compaction.SummarizeBranch(ctx, messages, files, cfg.Model, s.summaryStream(cfg.Stream, "branchSummary", ""), cfg.StreamOptions, *opts)
 	if err != nil {
 		return "", err
 	}
@@ -136,7 +136,7 @@ func (m *SessionManager) branchMessages(ctx context.Context, target string, wind
 		window = 128000
 	}
 	if reserve == 0 {
-		reserve = compaction.DefaultSettings().ReserveTokens
+		reserve = compaction.DefaultConfig().ReserveTokens
 	}
 	if reserve < 0 || reserve >= window {
 		return nil, files, errors.New("agent: invalid branch summary token budget")

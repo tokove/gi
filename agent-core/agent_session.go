@@ -21,7 +21,7 @@ type SessionConfig struct {
 	// Models opts into restoring the recorded model from a host catalog.
 	// With nil Models the agent's configured model takes precedence.
 	Models     *ai.Models
-	Compaction *compaction.Settings
+	Compaction *compaction.Config
 	Summarize  compaction.SummarizeFunc
 	// Retry applies to session turns and built-in summaries. Nil uses Pi defaults.
 	// Supply an empty policy to disable transient retries.
@@ -35,8 +35,8 @@ type Session struct {
 	mu            sync.Mutex
 	agent         *Agent
 	manager       *SessionManager
-	settings      compaction.Settings
-	modelSettings map[string]compaction.Settings
+	settings      compaction.Config
+	modelSettings map[string]compaction.Config
 	retry         ai.RetryPolicy
 	summarize     compaction.SummarizeFunc
 	listener      *subscription
@@ -54,7 +54,7 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 	if m == nil {
 		m = &SessionManager{}
 	}
-	s := &Session{agent: a, manager: m, settings: compaction.DefaultSettings(), summarize: cfg.Summarize}
+	s := &Session{agent: a, manager: m, settings: compaction.DefaultConfig(), summarize: cfg.Summarize}
 	s.retry = ai.RetryPolicy{Enabled: true, MaxRetries: 3, BaseDelay: 2 * time.Second, MaxDelay: time.Minute}
 	if cfg.Retry != nil {
 		s.retry = *cfg.Retry
@@ -70,7 +70,7 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 		return nil, errors.New("agent: negative compaction budget")
 	}
 	if cfg.Compaction != nil && len(cfg.Compaction.ModelOverrides) > 0 {
-		s.modelSettings = make(map[string]compaction.Settings, len(cfg.Compaction.ModelOverrides))
+		s.modelSettings = make(map[string]compaction.Config, len(cfg.Compaction.ModelOverrides))
 		for key, override := range cfg.Compaction.ModelOverrides {
 			settings := s.settings
 			if override.ReserveTokens != nil {
@@ -344,7 +344,7 @@ func (s *Session) compact(ctx context.Context, req *PrepareRequestContext, reaso
 		}
 		result.Summary, err = s.summarize(ctx, prefix)
 	} else {
-		p := compaction.PrepareCompaction(messages[start:], cut-start)
+		p := compaction.Prepare(messages[start:], cut-start)
 		if cfg.TransformContext != nil || cfg.ConvertToLLM != nil {
 			// Include the projected checkpoint in the filtered history. Passing
 			// its raw text or file lists separately would bypass the hooks.

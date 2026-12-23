@@ -311,7 +311,7 @@ func TestSummaryRetries(t *testing.T) {
 					return reply(ai.StopReasonStop, ai.TextContent{Text: "summary"})
 				},
 			}})
-			s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+			s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}, Compaction: &compaction.Config{KeepRecentTokens: 1}})
 			if err != nil {
 				t.Fatal(err)
 			}
