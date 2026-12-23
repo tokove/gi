@@ -28,7 +28,7 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 
 ## 模型与供应商
 
-使用 `models.SetProvider(openai.New())` 注册供应商，再通过 `models.GetModel("openai", "gpt-4.1-mini")` 查找模型。先检查两次调用返回的错误，再发起请求。
+使用 `models.SetProvider(openai.New())` 注册供应商，再通过 `models.Model("openai", "gpt-4.1-mini")` 查找模型。先检查两次调用返回的错误，再发起请求。
 
 | `ai/providers` 下的包 | 默认凭证环境变量 | 协议 |
 | --- | --- | --- |
@@ -50,8 +50,8 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 
 除 DeepSeek 外，以上聊天模型目录均取自 [Pi AI 的快照](../ai/THIRD_PARTY_NOTICES.md)。模型可用性和价格可能变化。离线测试验证请求构造与模拟响应，实际访问权限由供应商决定。
 
-- `GetProvider(id)` 和 `GetProviders()` 用于查看已注册的供应商。
-- `GetModels()` 按注册顺序列出所有供应商的模型，`GetModels(id)` 只列出指定供应商的模型。
+- `Provider(id)` 和 `Providers()` 用于查看已注册的供应商。
+- `ListModels()` 按注册顺序列出所有供应商的模型，`ListModels(id)` 只列出指定供应商的模型。
 - `SetProvider`、`DeleteProvider` 和 `ClearProviders` 的变更从下一次查找供应商时生效。
 
 ### 协议与请求选项
@@ -69,7 +69,7 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 - **跨协议调用**使用 `models.StreamSimple` 或 `models.CompleteSimple`，例如传入 `ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh}`。
 - **使用协议原生选项**时调用 `models.Stream` 或 `models.Complete`，例如传入 `ai.StreamOptions{ProtocolOptions: openaicompletions.Options{ReasoningEffort: "high"}}`。
 
-`ai.GetSupportedThinkingLevels` 列出模型支持的推理等级。`ai.ClampThinkingLevel` 为跨协议请求选择模型支持的等级。
+`ai.SupportedThinkingLevels` 列出模型支持的推理等级。`ai.ClampThinkingLevel` 为跨协议请求选择模型支持的等级。
 
 ### 流式消息与工具调用
 
@@ -83,7 +83,7 @@ OpenAI Responses 会分别跟踪交错到达的输出项。如果响应结束时
 
 ### 系统指令与请求钩子
 
-`ai.SystemMessage.Sections` 按顺序保存系统指令，支持按名称更新。`ai.SystemSection{Name: "rules", Text: "Use Go"}` 会原位更新指令，`ai.SystemSection{Name: "rules", Remove: true}` 会将其删除。内置协议默认在请求前合并系统指令。若服务端允许在对话中更新指令，可启用 `Model.SupportsMidConvoSystemMessages`。Gemini 始终合并系统指令。
+`ai.SystemMessage.Sections` 按顺序保存系统指令，支持按名称更新。`ai.SystemSection{Name: "rules", Text: "Use Go"}` 会原位更新指令，`ai.SystemSection{Name: "rules", Remove: true}` 会将其删除。内置协议默认在请求前合并系统指令。若服务端允许在对话中更新指令，可启用 `Model.SupportsMidConversationSystemMessages`。Gemini 始终合并系统指令。
 
 | 钩子 | 调用时机与用途 |
 | --- | --- |
@@ -103,15 +103,15 @@ Chat Completions 和 Responses 按模型、当前生效的推理等级、请求�
 - **Gemini** 默认使用各模型对应的推理预算，调用方可以覆盖。
 - **Responses** 显式设置的输出上限至少为 16 个 Token。使用 ChatGPT 登录时不发送该上限。
 
-仅在服务端支持逐条消息切换推理等级时启用 `Model.SupportsMidConvoEffort`。启用后，Anthropic Messages 和 OpenAI Responses 会在 `AssistantMessage.ProviderThinkingLevel` 中记录原生推理等级，并在回放兼容的历史消息时使用。ChatGPT 登录会跳过这些更新。智能体的 `ThinkingLevel` 仍记录跨协议使用的推理等级。
+仅在服务端支持逐条消息切换推理等级时启用 `Model.SupportsMidConversationEffort`。启用后，Anthropic Messages 和 OpenAI Responses 会在 `AssistantMessage.ProviderThinkingLevel` 中记录原生推理等级，并在回放兼容的历史消息时使用。ChatGPT 登录会跳过这些更新。智能体的 `ThinkingLevel` 仍记录跨协议使用的推理等级。
 
 ### 刷新模型目录
 
-`models.Refresh(ctx, ai.ModelsRefreshOptions{})` 只调用实现了 `FetchModels` 的供应商。回调接收已解析的供应商凭证和 HTTP 客户端。每次有效响应都按模型 ID 合并到该供应商的初始目录中。刷新失败时保留最近一次成功的快照。可通过返回值中的 `Errors` 查看各供应商的错误，通过 `Aborted` 判断调用方是否取消了操作。
+`models.Refresh(ctx, ai.RefreshOptions{})` 只调用实现了 `FetchModels` 的供应商。回调接收已解析的供应商凭证和 HTTP 客户端。每次有效响应都按模型 ID 合并到该供应商的初始目录中。刷新失败时保留最近一次成功的快照。可通过返回值中的 `Errors` 查看各供应商的错误，通过 `Aborted` 判断调用方是否取消了操作。
 
-每次调用 `ai.NewModels()` 都会创建独立的 `ai.InMemoryModelsStore`。要在应用重启后复用目录，请在首次使用前将 `models.ModelsStore` 设为宿主管理的 `ai.ModelsStore`。
+每次调用 `ai.NewModels()` 都会创建独立的 `ai.MemoryCatalogStore`。要在应用重启后复用目录，请在首次使用前将 `models.CatalogStore` 设为宿主管理的 `ai.CatalogStore`。
 
-如需文件存储，可导入 `github.com/tokove/gi/agent-core`，并设置 `models.ModelsStore = agent.NewFileModelsStore(dir)`。每个账号使用独立目录，每个供应商对应一个 JSON 文件。刷新时先恢复动态目录快照，再查找凭证。传入 `ai.ModelsRefreshOptions{Offline: true}` 可跳过认证和网络请求。快照不包含模型请求头。新目录只有在写入成功后才会生效。
+如需文件存储，可导入 `github.com/tokove/gi/agent-core`，并设置 `models.CatalogStore = agent.NewFileCatalogStore(dir)`。每个账号使用独立目录，每个供应商对应一个 JSON 文件。刷新时先恢复动态目录快照，再查找凭证。传入 `ai.RefreshOptions{Offline: true}` 可跳过认证和网络请求。快照不包含模型请求头。新目录只有在写入成功后才会生效。
 
 要按密钥的访问权限筛选 OpenRouter 模型，先单独保存原始目录，再以空目录注册动态供应商。注册后和切换账号后都要调用 `Refresh`。
 
@@ -119,7 +119,7 @@ Chat Completions 和 Responses 按模型、当前生效的推理等级、请求�
 p := openrouter.New()
 catalog := p.Models
 p.Models = nil
-p.FetchModels = func(ctx context.Context, opts ai.RefreshModelsContext) ([]ai.Model, error) {
+p.FetchModels = func(ctx context.Context, opts ai.FetchModelsOptions) ([]ai.Model, error) {
 	return openrouter.PersonalizeCatalog(ctx, catalog, opts)
 }
 ```
@@ -131,14 +131,14 @@ p.FetchModels = func(ctx context.Context, opts ai.RefreshModelsContext) ([]ai.Mo
 | 操作 | 行为 |
 | --- | --- |
 | `models.CheckAuth(ctx, id)` | 检查认证配置，跳过 OAuth 令牌交换和刷新。返回 `nil` 且无错误表示缺少凭证。无需认证的供应商会返回来源 `anonymous`。 |
-| `models.GetAvailable(ctx)` | 根据当前凭证列出可用模型，不刷新 OAuth 令牌，也不查询远端权限。 |
-| `models.GetAuth(ctx, id)` | 解析本次请求的凭证。请求中显式提供的凭证优先于默认值、已保存的凭证和环境变量。 |
+| `models.AvailableModels(ctx)` | 根据当前凭证列出可用模型，不刷新 OAuth 令牌，也不查询远端权限。 |
+| `models.ResolveAuth(ctx, id)` | 解析本次请求的凭证。请求中显式提供的凭证优先于默认值、已保存的凭证和环境变量。 |
 | `models.Login(ctx, id, auth.APIKey, auth.Interaction{Prompt: prompt})` | 提示用户输入密钥，登录成功后保存凭证。 |
 | `models.Logout(ctx, id)` | 删除本地凭证。环境变量中的密钥和供应商默认值仍可生效。 |
 
-每个 `ai.NewModels()` 实例都有独立的内存凭证存储。如需自定义存储，请在共享注册表之前通过 `models.Credentials` 提供 `auth.CredentialStore`。使用 `Modify` 保存凭证，使用 `Delete` 删除凭证。不要将凭证写入日志。
+每个 `ai.NewModels()` 实例都有独立的 `auth.MemoryCredentialStore` 内存凭证存储。如需自定义存储，请在共享注册表之前通过 `models.Credentials` 提供 `auth.CredentialStore`。使用 `Modify` 保存凭证，使用 `Delete` 删除凭证。不要将凭证写入日志。
 
-使用 `auth.OAuth` 时，宿主负责用户交互。设备码流程需要提供 `Notify`，OpenRouter 需要提供 `CallbackBase` 和 `Authorize`。供应商可以实现 `OAuth.ToAuth` 和 `OAuth.Refresh`。同一供应商的刷新操作串行执行。取消请求会终止等待中的操作。令牌轮换一旦开始，就使用独立的 15 秒超时，以便在返回取消错误前保存已成功更换的凭证。
+使用 `auth.OAuth` 时，宿主负责用户交互。设备码流程需要提供 `Notify`，OpenRouter 需要提供 `CallbackBaseURL` 和 `Authorize`。供应商可以实现 `OAuth.ToAuth` 和 `OAuth.Refresh`。同一供应商的刷新操作串行执行。取消请求会终止等待中的操作。令牌轮换一旦开始，就使用独立的 15 秒超时，以便在返回取消错误前保存已成功更换的凭证。
 
 ### OpenRouter 登录
 
@@ -158,7 +158,7 @@ p.FetchModels = func(ctx context.Context, opts ai.RefreshModelsContext) ([]ai.Mo
 
 使用 `ai.IsContextOverflow(message, model.ContextWindow)` 检查显式溢出错误和静默截断。窗口大小为零时跳过基于 Token 数量的检查。Chat Completions 还可通过 `errors.Is(err, ai.ErrContextOverflow)` 识别显式溢出。调用方决定是否压缩历史。
 
-使用 `errors.As` 和 `*openaicompletions.HTTPError` 获取 HTTP 状态码。错误信息会省略响应体。只有在 `MaxRetries` 大于零、尚未收到流数据且 HTTP 状态码表明故障是暂时的情况下，SDK 才会重试。`MaxRetryDelay` 限制等待时间。HTTP 层会跳过已识别的配额错误，也不会重放中断的流。
+使用 `errors.As` 和 `*ai.HTTPError` 可在全部五个内置协议适配器中获取 HTTP 状态码。错误信息会省略响应体。只有在 `MaxRetries` 大于零、尚未收到流数据且 HTTP 状态码表明故障是暂时的情况下，SDK 才会重试。`MaxRetryDelay` 限制等待时间。HTTP 层会跳过已识别的配额错误，也不会重放中断的流。
 
 如需自行控制模型调用的重试，可使用 `ai.RetryAssistantCall` 和独立的 `ai.RetryPolicy`。它支持可取消的指数退避。只传入能够安全重复执行的函数。
 
@@ -171,13 +171,13 @@ p.FetchModels = func(ctx context.Context, opts ai.RefreshModelsContext) ([]ai.Mo
 如果只需要完整回答，用首页的 `a.Prompt` 和 `a.State()` 即可。要在生成过程中逐段显示文本，可在调用 `a.Prompt` 前用 `a.Subscribe` 注册回调。它返回的 `unsubscribe` 函数用于移除该回调。示例用 `defer` 在当前函数返回时取消订阅。
 
 ```go
-a := agent.New(agent.Options{
-	InitialState: agent.Context{SystemPrompt: "请简明回答。"},
-	LoopConfig:   agent.LoopConfig{Model: model, Stream: models.StreamSimple},
+a := agent.New(agent.Config{
+	InitialContext: agent.Context{SystemPrompt: "请简明回答。"},
+	Loop:           agent.LoopConfig{Model: model, Stream: models.StreamSimple},
 })
 unsubscribe := a.Subscribe(func(e agent.Event) {
-	if e.Type == agent.MessageUpdate && e.AssistantMessageEvent.Type == ai.EventTextDelta {
-		fmt.Print(e.AssistantMessageEvent.Delta)
+	if e.Type == agent.EventMessageUpdate && e.StreamEvent.Type == ai.EventTextDelta {
+		fmt.Print(e.StreamEvent.Delta)
 	}
 })
 defer unsubscribe()
@@ -198,7 +198,7 @@ if err := a.Prompt(ctx, "请解释 Go 的接口。"); err != nil {
 
 ### 直接运行循环
 
-调用 `agent.RunAgentLoop` 时，传入 `agent.Context`、提示消息切片和 `agent.LoopConfig{Model: model, Stream: models.StreamSimple}`。返回值只包含新增消息。恢复用户消息或工具结果后，可用 `agent.RunAgentLoopContinue` 继续执行。同步事件回调可观察智能体和每轮执行的起止、消息、模型更新及工具进度。
+调用 `agent.RunLoop` 时，传入 `agent.Context`、提示消息切片和 `agent.LoopConfig{Model: model, Stream: models.StreamSimple}`。返回值只包含新增消息。恢复用户消息或工具结果后，可用 `agent.ContinueLoop` 继续执行。同步事件回调可观察智能体和每轮执行的起止、消息、模型更新及工具进度。
 
 ### 调整下一轮与当前请求
 
@@ -226,7 +226,7 @@ if err := a.Prompt(ctx, "请解释 Go 的接口。"); err != nil {
 
 只向模型开放可信工具。执行前，循环先按工具定义校验参数，再通过 `BeforeToolCall` 请求宿主授权。
 
-- 工具会收到支持取消的上下文。默认并行执行，结果按调用顺序记录。在循环或批次中的任一工具上设置 `agent.Sequential`，即可让整批工具串行执行。
+- 工具会收到支持取消的上下文。默认并行执行，结果按调用顺序记录。在循环或批次中的任一工具上设置 `agent.ToolSequential`，即可让整批工具串行执行。
 - 需要让模型根据错误调整操作时，返回可安全展示给模型的 `ToolResult` 并设置 `IsError`。未预期的错误和 panic 会转换为通用失败信息。循环不会自行重试工具。
 - 单次调用或嵌套调用可使用 `agent.RunToolCall(ctx, call, opts)`，通过 `agent.RunToolCallOptions` 指定允许的工具和相同的授权钩子。该函数返回 `ToolCallOutcome`，不写入历史。
 - `PrepareArguments` 可在校验前调整独立的 JSON 对象副本。钩子可以读取已校验的参数和原始调用。内置编辑工具接受旧版替换格式、单个对象和编码后的编辑数组。
@@ -241,11 +241,11 @@ if err := a.Prompt(ctx, "请解释 Go 的接口。"); err != nil {
 
 使用可信的 Pi 兼容代理时，提供一个调用 `agent.StreamProxy(ctx, model, input, agent.ProxyStreamOptions{SimpleStreamOptions: opts, ProxyURL: baseURL, AuthToken: token})` 的流函数。
 
-代理服务接收发往 `/api/stream` 的 POST 请求，根据模型标识解析上游地址和凭证。显式设置的请求头和元数据会发送到代理，请勿在这些字段中放入敏感信息。`APIKey` 中的供应商密钥、模型请求头和工具详情只保留在本地。取消上下文即可中断响应流。
+代理服务接收发往 `/api/stream` 的 POST 请求，根据模型标识解析上游地址和凭证。`ProxyStreamOptions.SamplingOverrides` 按键覆盖 `StreamOptions.SamplingParams`，且不修改传入的 map。显式设置的请求头和元数据会发送到代理，请勿在这些字段中放入敏感信息。`APIKey` 中的供应商密钥、模型请求头和工具详情只保留在本地。取消上下文即可中断响应流。
 
 ## 会话与上下文
 
-会话管理可按需启用。通过 `agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: history})` 将空闲的智能体与内存中的 `*agent.SessionManager` 关联。传入 `nil` 管理器会创建新的历史记录。
+会话管理可按需启用。通过 `agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: history})` 将空闲的智能体与内存中的 `*agent.SessionManager` 关联。传入 `nil` 管理器会创建新的历史记录。
 
 使用 `session.Prompt` 或 `session.Continue` 运行会话。历史会记录已完成的消息、模型选择和推理等级变化。要将管理器交给另一个智能体，先调用 `session.Close()` 解除关联。宿主负责持久化对话。
 
@@ -253,8 +253,8 @@ if err := a.Prompt(ctx, "请解释 Go 的接口。"); err != nil {
 
 | 方法 | 统计范围 |
 | --- | --- |
-| `session.GetContextUsage()` | 当前分支的上下文用量。未配置上下文窗口时返回 `nil`。压缩后，在收到新的助手用量报告前，`Known == false`。 |
-| `session.GetSessionStats()` | 所有分支的历史总量。Token 和费用统计涵盖模型调用、工具费用、摘要，以及管理器解除关联后通过 `AppendUsage` 添加的独立用量记录。 |
+| `session.ContextUsage()` | 当前分支的上下文用量。未配置上下文窗口时返回 `nil`。压缩后，在收到新的助手用量报告前，`Known == false`。 |
+| `session.Stats()` | 所有分支的历史总量。Token 和费用统计涵盖模型调用、工具费用、摘要，以及管理器解除关联后通过 `AppendUsage` 添加的独立用量记录。 |
 
 工具用量和执行时长属于宿主元数据，不计入上下文估算。
 
@@ -264,18 +264,18 @@ if err := a.Prompt(ctx, "请解释 Go 的接口。"); err != nil {
 
 失败的助手消息仍保留在历史中，会话通过上下文编辑将其从后续模型输入中排除。关联会话后，`PrepareRequest` 对消息的修改只对本次请求有效。遇到暂时性错误时，重试会复用 `PrepareNextTurn` 选定的消息，包括排队输入和已完成的工具结果，然后重新执行 `PrepareRequest`。原始历史保持不变。
 
-会话在发起请求前和收到最终回复后检查上下文用量。如果回复后的摘要生成失败，`CompactionEnd` 会报告错误，已完成的回复会保留。会话会在同步发出最终事件 `AgentSettled` 前，处理 `AgentEnd` 期间或回复后压缩期间排队的输入。请等 `Prompt` 或 `Continue` 返回后再启动下一次运行。
+会话在发起请求前和收到最终回复后检查上下文用量。如果回复后的摘要生成失败，`EventCompactionEnd` 会报告错误，已完成的回复会保留。会话会在同步发出最终事件 `EventAgentSettled` 前，处理 `EventAgentEnd` 期间或回复后压缩期间排队的输入。请等 `Prompt` 或 `Continue` 返回后再启动下一次运行。
 
-通过 `a.Subscribe` 订阅 `AutoRetryStart`、`AutoRetryEnd` 和 `SummarizationRetry` 系列事件。`AgentEnd.WillRetry` 表示会话已计划重试。取消上下文或调用 `a.Abort()` 可中断等待。事件中的错误仅供内部排查使用。
+通过 `a.Subscribe` 订阅 `EventAutoRetryStart`、`EventAutoRetryEnd` 和 `EventSummarizationRetry*` 系列事件。`EventAgentEnd` 的 `WillRetry` 表示会话已计划重试。取消上下文或调用 `a.Abort()` 可中断等待。事件中的错误仅供内部排查使用。
 
 ### 上下文压缩
 
-默认设置会预留 16,384 个 Token，并尽量保留最近 20,000 个 Token 的消息。用 `settings := compaction.DefaultSettings()` 获取默认设置。
+默认设置会预留 16,384 个 Token，并尽量保留最近 20,000 个 Token 的消息。用 `cfg := compaction.DefaultConfig()` 获取默认设置。
 
 | 需求 | 设置或操作 |
 | --- | --- |
-| 按模型调整预算 | 将 `settings.ModelOverrides` 设为 `map[string]compaction.ModelOverride`，使用完整的 `provider/model` ID 作为键。 |
-| 禁用自动压缩 | 传入 `Compaction: &compaction.Settings{Enabled: false}`。 |
+| 按模型调整预算 | 将 `cfg.ModelOverrides` 设为 `map[string]compaction.ModelOverride`，使用完整的 `provider/model` ID 作为键。 |
+| 禁用自动压缩 | 传入 `Compaction: &compaction.Config{Enabled: false}`。 |
 | 自定义摘要 | 设置宿主的 `Summarize` 回调。它一次接收整个待压缩前缀，包括上一次的检查点。 |
 | 手动压缩 | 调用 `session.Compact(ctx)`。 |
 | 读取原始历史 | 调用 `history.Entries()`。 |
@@ -294,7 +294,7 @@ if err := a.Prompt(ctx, "请解释 Go 的接口。"); err != nil {
 
 启用自动压缩后，明确的上下文溢出或提前因长度限制而中断，都可能触发恢复。每个被中断的轮次最多压缩并重试一次。仅达到请求指定的输出上限不会触发恢复。完整回复超出上下文窗口时，会话可以只压缩而不重新请求。
 
-`CompactionStart` 和 `CompactionEnd` 会报告触发原因，取值为 `manual`、`threshold` 或 `overflow`。`CompactionEnd.WillRetry` 表示恢复成功后是否会继续本轮执行。找不到安全的切分位置时保留原有结果。
+`EventCompactionStart` 和 `EventCompactionEnd` 会报告触发原因，取值为 `manual`、`threshold` 或 `overflow`。`EventCompactionEnd` 的 `WillRetry` 表示恢复成功后是否会继续本轮执行。找不到安全的切分位置时保留原有结果。
 
 恢复前，会话从模型输入中排除被中断的回复，即使摘要失败也会在历史中保留原文。如果最后一条纯文本请求本身就达到了保留预算，被排除的条目可作为首个保留条目。会话不会用纯文本摘要替换图片输入或整批工具调用。
 
@@ -302,7 +302,7 @@ if err := a.Prompt(ctx, "请解释 Go 的接口。"); err != nil {
 
 ### 分支与历史恢复
 
-- `history.GetBranch("")` 返回当前路径，`history.Tree()` 返回所有根节点。
+- `history.BranchEntries("")` 返回当前路径，`history.Tree()` 返回所有根节点。
 - 在已解除关联的管理器上，`history.Branch(id)` 将指定条目设为下一条新增记录的父节点。`history.ResetLeaf()` 开启独立的根节点。旧分支仍可按 ID 访问，每条路径只使用自己的压缩记录。
 - 智能体空闲且没有排队输入时，可调用 `session.NavigateTree(id)`。选中用户消息会返回可供编辑的文本，并将当前位置移到其父节点。选中其他条目时，该条目成为新的叶节点。导航会保留当前模型、推理等级、系统提示词及允许使用的工具。
 
@@ -310,9 +310,9 @@ if err := a.Prompt(ctx, "请解释 Go 的接口。"); err != nil {
 
 将 `ReserveTokens` 设为小于模型上下文窗口的值来控制输入预算，默认预留 16,384 个 Token。`CustomInstructions` 指定摘要重点，`ReplaceInstructions` 可替换摘要格式。若最新一条普通消息已超出输入预算，导航会在调用模型前失败。取消操作、摘要生成失败或出现新的排队输入时，仍停留在当前分支。
 
-重新打开会话时会恢复已记录的推理等级。在 `AgentSessionConfig` 中传入 `Models: models`，即可从可信的 `*ai.Models` 目录解析最后记录的模型 ID。未提供目录时，智能体沿用当前配置的模型。如果目录中找不到目标模型，或切换供应商时请求已显式设置凭证或请求头，会话会在关联前返回错误。模型选择记录只保存供应商和模型 ID。智能体空闲时，可用 `a.SetModel` 和 `a.SetThinkingLevel` 记录变更。
+重新打开会话时会恢复已记录的推理等级。在 `SessionConfig` 中传入 `Models: models`，即可从可信的 `*ai.Models` 目录解析最后记录的模型 ID。未提供目录时，智能体沿用当前配置的模型。如果目录中找不到目标模型，或切换供应商时请求已显式设置凭证或请求头，会话会在关联前返回错误。模型选择记录只保存供应商和模型 ID。智能体空闲时，可用 `a.SetModel` 和 `a.SetThinkingLevel` 记录变更。
 
-通过 `history.BuildSessionProjection()` 可查看当前路径上各条目向模型提供的消息。管理器解除关联后，可调用 `AppendContextEdit(id, content)` 替换模型看到的内容，原消息保持不变。传入 `nil` 切片可隐藏消息。编辑时保持工具调用和结果配对。编辑会使旧的 Token 统计失效。`BranchWithSummary(parentID, summary)` 使用宿主提供的摘要创建分支。
+通过 `history.Projection()` 可查看当前路径上各条目向模型提供的消息，或通过 `history.ContextMessages()` 获取展平后的当前对话消息。管理器解除关联后，可调用 `AppendContextEdit(id, content)` 替换模型看到的内容，原消息保持不变。传入 `nil` 切片可隐藏消息。编辑时保持工具调用和结果配对。编辑会使旧的 Token 统计失效。`BranchWithSummary(parentID, summary)` 使用宿主提供的摘要创建分支。
 
 ## 本地工具
 

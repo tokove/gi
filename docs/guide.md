@@ -15,7 +15,7 @@ Use `models.Complete` for a single response or iterate over `models.Stream` for 
 
 ### Provider bindings
 
-Register a provider using `models.SetProvider(openai.New())` and resolve a model using `models.GetModel("openai", "gpt-4.1-mini")`. Check both errors before starting a request.
+Register a provider using `models.SetProvider(openai.New())` and resolve a model using `models.Model("openai", "gpt-4.1-mini")`. Check both errors before starting a request.
 
 | Package under `ai/providers` | Default credential | Protocol |
 | --- | --- | --- |
@@ -37,9 +37,9 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 
 Except for DeepSeek, these chat catalogs are [snapshots from Pi AI](../ai/THIRD_PARTY_NOTICES.md). Availability and prices can change. The offline tests check request construction and simulated responses. They do not establish access to a particular hosted model.
 
-Use `GetProvider(id)` or `GetProviders()` to inspect registrations. `GetModels()` lists all catalogs in registration order. `GetModels(id)` lists just one. Changes via `SetProvider`, `DeleteProvider` and `ClearProviders` take effect at the next provider lookup.
+Use `Provider(id)` or `Providers()` to inspect registrations. `ListModels()` lists all catalogs in registration order. `ListModels(id)` lists just one. Changes via `SetProvider`, `DeleteProvider` and `ClearProviders` take effect at the next provider lookup.
 
-The streaming adapters under `ai/api/` accept a trusted base URL. Use `openaicompletions.API` and `openairesponses.API` with the versioned root, `anthropicmessages.API` and `mistralconversations.API` with the host root, and `googlegenerative.API` with the versioned Gemini root. Each adapter normalizes text, reasoning, tool calls and token usage. `ai.GetSupportedThinkingLevels` reports the model's allowed efforts and `ai.ClampThinkingLevel` selects a supported level for portable calls.
+The streaming adapters under `ai/api/` accept a trusted base URL. Use `openaicompletions.API` and `openairesponses.API` with the versioned root, `anthropicmessages.API` and `mistralconversations.API` with the host root, and `googlegenerative.API` with the versioned Gemini root. Each adapter normalizes text, reasoning, tool calls and token usage. `ai.SupportedThinkingLevels` reports the model's allowed efforts and `ai.ClampThinkingLevel` selects a supported level for portable calls.
 
 Custom providers bind both functions in `ai.ProviderStreams` for each API. Use `models.Stream` or `models.Complete` with native protocol options, such as `ai.StreamOptions{ProtocolOptions: openaicompletions.Options{ReasoningEffort: "high"}}`. For a portable request use `models.StreamSimple` or `models.CompleteSimple` with `ai.SimpleStreamOptions{Reasoning: ai.ThinkingHigh}`.
 
@@ -51,7 +51,7 @@ Set `SimpleStreamOptions.ToolChoice` to `ai.ToolChoiceAuto` or `ai.ToolChoiceNon
 
 ### System instructions and request hooks
 
-Use ordered `ai.SystemMessage.Sections` to replace instructions by name. For example, `ai.SystemSection{Name: "rules", Text: "Use Go"}` updates the section in place and `ai.SystemSection{Name: "rules", Remove: true}` deletes it. By default the bundled protocols consolidate system instructions before sending a request. Set `Model.SupportsMidConvoSystemMessages` for endpoints that accept updates in the transcript. Gemini always consolidates them.
+Use ordered `ai.SystemMessage.Sections` to replace instructions by name. For example, `ai.SystemSection{Name: "rules", Text: "Use Go"}` updates the section in place and `ai.SystemSection{Name: "rules", Remove: true}` deletes it. By default the bundled protocols consolidate system instructions before sending a request. Set `Model.SupportsMidConversationSystemMessages` for endpoints that accept updates in the transcript. Gemini always consolidates them.
 
 Use `StreamOptions.OnPayload` to edit or replace the JSON object before the first HTTP attempt. `OnResponse` receives a private status and header snapshot for each attempt. `OnProviderStreamEvent` receives a detached JSON object before each streamed event is normalized. All three callbacks receive the request context and model. A hook error stops the request. Keep payloads, headers and events private.
 
@@ -59,13 +59,13 @@ Chat Completions and Responses merge `SamplingParams` by key from the model, the
 
 The bundled `StreamSimple` adapters estimate input size and fit the output budget to the remaining model window, independently of session compaction. This also applies to summaries sent through `StreamSimple`. For budget-based Anthropic models the adapter adds thinking tokens to an explicit answer target within the model limits, reserves 1,024 tokens for the answer and skips thinking when its minimum budget cannot fit. Gemini uses model-specific thinking budgets unless overridden. Native `Stream` skips window estimation. Responses enforces a minimum explicit output limit of 16 tokens and omits the limit for ChatGPT sign-in.
 
-Set `Model.SupportsMidConvoEffort` only for endpoints that accept per-message effort changes. Anthropic Messages and OpenAI Responses then record the native effort in `AssistantMessage.ProviderThinkingLevel` and replay it with compatible history. ChatGPT sign-in skips these updates. The agent's `ThinkingLevel` still records the portable level.
+Set `Model.SupportsMidConversationEffort` only for endpoints that accept per-message effort changes. Anthropic Messages and OpenAI Responses then record the native effort in `AssistantMessage.ProviderThinkingLevel` and replay it with compatible history. ChatGPT sign-in skips these updates. The agent's `ThinkingLevel` still records the portable level.
 
 ### Catalog refresh
 
-`models.Refresh(ctx, ai.ModelsRefreshOptions{})` calls only providers with a `FetchModels` function. The callback gets the provider's resolved credentials and HTTP client. Each valid response overlays that provider's original catalog by model ID. A failed refresh keeps the last good snapshot. Inspect the returned `Errors` by provider and `Aborted` for caller cancellation.
+`models.Refresh(ctx, ai.RefreshOptions{})` calls only providers with a `FetchModels` function. The callback gets the provider's resolved credentials and HTTP client. Each valid response overlays that provider's original catalog by model ID. A failed refresh keeps the last good snapshot. Inspect the returned `Errors` by provider and `Aborted` for caller cancellation.
 
-Each `ai.NewModels()` starts with an independent `ai.InMemoryModelsStore`. Set `models.ModelsStore` to a host-owned `ai.ModelsStore` before use to reuse catalogs across restarts. For file storage in a host application, use `models.ModelsStore = agent.NewFileModelsStore(dir)` from `github.com/tokove/gi/agent-core`. Scope the directory to one account. Each provider gets a separate JSON file. Refresh restores the cached dynamic snapshot before credential lookup. Pass `ai.ModelsRefreshOptions{Offline: true}` to skip authentication and network access. Model headers are excluded from these snapshots. A store write must succeed before the new catalog becomes visible.
+Each `ai.NewModels()` starts with an independent `ai.MemoryCatalogStore`. Set `models.CatalogStore` to a host-owned `ai.CatalogStore` before use to reuse catalogs across restarts. For file storage in a host application, use `models.CatalogStore = agent.NewFileCatalogStore(dir)` from `github.com/tokove/gi/agent-core`. Scope the directory to one account. Each provider gets a separate JSON file. Refresh restores the cached dynamic snapshot before credential lookup. Pass `ai.RefreshOptions{Offline: true}` to skip authentication and network access. Model headers are excluded from these snapshots. A store write must succeed before the new catalog becomes visible.
 
 To restrict OpenRouter to the models allowed for a key, keep a separate copy of its original catalog and start the dynamic provider with an empty baseline. Call `Refresh` after registration and after account changes.
 
@@ -73,7 +73,7 @@ To restrict OpenRouter to the models allowed for a key, keep a separate copy of 
 p := openrouter.New()
 catalog := p.Models
 p.Models = nil
-p.FetchModels = func(ctx context.Context, opts ai.RefreshModelsContext) ([]ai.Model, error) {
+p.FetchModels = func(ctx context.Context, opts ai.FetchModelsOptions) ([]ai.Model, error) {
 	return openrouter.PersonalizeCatalog(ctx, catalog, opts)
 }
 ```
@@ -84,11 +84,11 @@ The OpenRouter helper retains the original list for HTTP 401, 403 and 404, match
 
 Use `models.CheckAuth(ctx, id)` to inspect configured access without exchanging or refreshing OAuth tokens. A nil check with no error means credentials are missing. A provider that requires no authentication has source `anonymous`.
 
-Use `models.Login(ctx, id, auth.APIKey, auth.Interaction{Prompt: prompt})` to prompt for and save a key. For `auth.OAuth`, supply `Notify` for device codes or `CallbackBase` and `Authorize` for OpenRouter. The host owns all interaction. Login saves the credential on success. `models.Logout(ctx, id)` removes the local credential. Environment keys and provider defaults remain available.
+Use `models.Login(ctx, id, auth.APIKey, auth.Interaction{Prompt: prompt})` to prompt for and save a key. For `auth.OAuth`, supply `Notify` for device codes or `CallbackBaseURL` and `Authorize` for OpenRouter. The host owns all interaction. Login saves the credential on success. `models.Logout(ctx, id)` removes the local credential. Environment keys and provider defaults remain available.
 
-`ai.NewModels()` gives each registry an independent in-memory credential store. Supply your own `auth.CredentialStore` through `models.Credentials` before sharing the registry. Use `Modify` to save a credential and `Delete` to sign out. An environment key may still be available after deletion.
+`ai.NewModels()` gives each registry an independent `auth.MemoryCredentialStore`. Supply your own `auth.CredentialStore` through `models.Credentials` before sharing the registry. Use `Modify` to save a credential and `Delete` to sign out. An environment key may still be available after deletion.
 
-`models.GetAvailable(ctx)` checks configured credentials without refreshing OAuth or querying remote access. `models.GetAuth(ctx, id)` resolves credentials for a request. Explicit request credentials take precedence over defaults, stored credentials and environment keys. Keep these values out of logs.
+`models.AvailableModels(ctx)` checks configured credentials without refreshing OAuth or querying remote access. `models.ResolveAuth(ctx, id)` resolves credentials for a request. Explicit request credentials take precedence over defaults, stored credentials and environment keys. Keep these values out of logs.
 
 A provider may implement `OAuth.ToAuth` and `OAuth.Refresh`. Refresh is serialized per provider. Cancellation stops waiting for another writer. Once rotation starts, it has an independent 15-second timeout so a successful replacement can be saved before returning cancellation.
 
@@ -102,7 +102,7 @@ For device login, configure `p.OAuth = xai.OAuth(clientID, httpClient)` or `p.OA
 
 Use `ai.IsContextOverflow(message, model.ContextWindow)` to check for explicit errors and silent truncation. A zero window disables token-based checks. Chat Completions also exposes explicit overflow through `errors.Is(err, ai.ErrContextOverflow)`. The caller decides whether to compact history.
 
-Use `errors.As` with `*openaicompletions.HTTPError` for HTTP status codes. The SDK omits the response body from errors and retries only when `MaxRetries` is positive, on transient HTTP status codes before any stream data. `MaxRetryDelay` limits the wait. The HTTP layer skips recognized quota failures and does not replay interrupted streams. For a caller-controlled assistant request, `ai.RetryAssistantCall` applies an independent `ai.RetryPolicy` with cancellable exponential backoff. Pass only a function that can safely be repeated.
+Use `errors.As` with `*ai.HTTPError` for HTTP status codes across all bundled protocol adapters. The SDK omits the response body from errors and retries only when `MaxRetries` is positive, on transient HTTP status codes before any stream data. `MaxRetryDelay` limits the wait. The HTTP layer skips recognized quota failures and does not replay interrupted streams. For a caller-controlled assistant request, `ai.RetryAssistantCall` applies an independent `ai.RetryPolicy` with cancellable exponential backoff. Pass only a function that can safely be repeated.
 
 ## Agent loop
 
@@ -115,13 +115,13 @@ Use `agent.New` from `github.com/tokove/gi/agent-core` for a stateful conversati
 For a complete reply, use `a.Prompt` and `a.State()` as shown in the README. To display text as it arrives, register a callback with `a.Subscribe` before calling `a.Prompt`. The returned `unsubscribe` function removes that callback. Here `defer` removes it when the enclosing function returns.
 
 ```go
-a := agent.New(agent.Options{
-	InitialState: agent.Context{SystemPrompt: "Answer concisely."},
-	LoopConfig:   agent.LoopConfig{Model: model, Stream: models.StreamSimple},
+a := agent.New(agent.Config{
+	InitialContext: agent.Context{SystemPrompt: "Answer concisely."},
+	Loop:           agent.LoopConfig{Model: model, Stream: models.StreamSimple},
 })
 unsubscribe := a.Subscribe(func(e agent.Event) {
-	if e.Type == agent.MessageUpdate && e.AssistantMessageEvent.Type == ai.EventTextDelta {
-		fmt.Print(e.AssistantMessageEvent.Delta)
+	if e.Type == agent.EventMessageUpdate && e.StreamEvent.Type == ai.EventTextDelta {
+		fmt.Print(e.StreamEvent.Delta)
 	}
 })
 defer unsubscribe()
@@ -134,7 +134,7 @@ if err := a.Prompt(ctx, "Explain Go interfaces."); err != nil {
 
 If next-turn preparation fails or is canceled, the agent restores undelivered `Steer` and `FollowUp` messages ahead of later arrivals in their original queue. Clearing a queue during preparation prevents restoration. Hosts manage recovery for input supplied through `GetSteeringMessages` or `GetFollowUpMessages`.
 
-Use `agent.RunAgentLoop` with `agent.Context`, a slice of prompt messages and `agent.LoopConfig{Model: model, Stream: models.StreamSimple}`. The return value contains new messages only. Use `agent.RunAgentLoopContinue` after restoring a user or tool message. A synchronous event sink observes agent and turn boundaries, messages, model updates and tool progress.
+Use `agent.RunLoop` with `agent.Context`, a slice of prompt messages and `agent.LoopConfig{Model: model, Stream: models.StreamSimple}`. The return value contains new messages only. Use `agent.ContinueLoop` after restoring a user or tool message. A synchronous event sink observes agent and turn boundaries, messages, model updates and tool progress.
 
 Use `LoopConfig.PrepareNextTurn` to update the next turn after `turn_end` when execution continues. Its messages precede steering or follow-up input and are recorded normally. `PrepareRequest` now takes `agent.PrepareRequestContext` and returns `(agent.RequestUpdate, error)`. Migrate an existing context replacement by reading `req.Context` and returning `agent.RequestUpdate{Context: &replacement}`. Both hooks can change the model or thinking level for the rest of the run. Zero updates preserve the current values. Use `ai.ThinkingOff` to disable reasoning.
 
@@ -146,7 +146,7 @@ For short-lived keys, set `LoopConfig.GetAPIKey` to a function with signature `f
 
 Tool declarations appear in agent history as `agent.ToolStateChanges` system messages. A new agent with tools starts with their declarations. Changes record removals and additions before the next model call. A definition change records both. Model requests receive current schemas through `ai.Context.Tools` and any accompanying system text as an ordinary system message. Restoring history never grants permission to execute a tool.
 
-Expose only trusted tools. Arguments are validated against the tool schema before `BeforeToolCall` authorizes each operation. Tools receive a cancellation context. They run in parallel by default, with results recorded in call order. Use `agent.Sequential` on the loop or any tool in a batch to serialize the batch. Return a model-safe `ToolResult` with `IsError` for actionable feedback. Unexpected tool errors and panics become generic failures. The loop does not retry a tool on its own.
+Expose only trusted tools. Arguments are validated against the tool schema before `BeforeToolCall` authorizes each operation. Tools receive a cancellation context. They run in parallel by default, with results recorded in call order. Use `agent.ToolSequential` on the loop or any tool in a batch to serialize the batch. Return a model-safe `ToolResult` with `IsError` for actionable feedback. Unexpected tool errors and panics become generic failures. The loop does not retry a tool on its own.
 
 Use `agent.RunToolCall(ctx, call, opts)` for individual or nested calls. Supply the allowed tools and the same authorization hooks through `agent.RunToolCallOptions`. The function returns `ToolCallOutcome` without adding history. `PrepareArguments` adapts a detached JSON object before validation. The hooks see the validated arguments and the original call. The built-in edit tool accepts legacy replacements, single objects and encoded edit arrays.
 
@@ -158,47 +158,47 @@ OpenAI Responses tracks interleaved output items separately. Use the final tool 
 
 ### Proxy streaming
 
-To use a trusted Pi-compatible proxy, supply a stream function that calls `agent.StreamProxy(ctx, model, input, agent.ProxyStreamOptions{SimpleStreamOptions: opts, ProxyURL: baseURL, AuthToken: token})`. The server receives a POST to `/api/stream` and resolves the upstream endpoint and credentials from the model identity. The proxy receives explicit request headers and metadata. Keep secrets out of those fields. Provider API keys in `APIKey`, model headers and tool details stay local. Cancel the context to interrupt the stream.
+To use a trusted Pi-compatible proxy, supply a stream function that calls `agent.StreamProxy(ctx, model, input, agent.ProxyStreamOptions{SimpleStreamOptions: opts, ProxyURL: baseURL, AuthToken: token})`. The server receives a POST to `/api/stream` and resolves the upstream endpoint and credentials from the model identity. `ProxyStreamOptions.SamplingOverrides` merges onto `StreamOptions.SamplingParams` by key without mutating either map. The proxy receives explicit request headers and metadata. Keep secrets out of those fields. Provider API keys in `APIKey`, model headers and tool details stay local. Cancel the context to interrupt the stream.
 
 ### Optional session history
 
-Use `session.GetContextUsage()` for the active branch. It returns nil without a context window and reports `Known == false` after compaction until fresh assistant usage arrives. `session.GetSessionStats()` counts the entire history, including other branches. Token and cost totals include assistant calls, tool charges, summaries and standalone usage added with `AppendUsage` on a detached manager. Tool usage and duration are host metadata and do not increase the context estimate.
+Use `session.ContextUsage()` for the active branch. It returns nil without a context window and reports `Known == false` after compaction until fresh assistant usage arrives. `session.Stats()` counts the entire history, including other branches. Token and cost totals include assistant calls, tool charges, summaries and standalone usage added with `AppendUsage` on a detached manager. Tool usage and duration are host metadata and do not increase the context estimate.
 
-`agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: history})` attaches one idle agent to an in-memory `*agent.SessionManager`. A nil manager starts a new history. Use `session.Prompt` or `session.Continue`. The history records completed messages and changes to the selected model and thinking level. Call `session.Close()` before attaching the manager to another agent. The host owns durable conversation storage.
+`agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: history})` attaches one idle agent to an in-memory `*agent.SessionManager`. A nil manager starts a new history. Use `session.Prompt` or `session.Continue`. The history records completed messages and changes to the selected model and thinking level. Call `session.Close()` before attaching the manager to another agent. The host owns durable conversation storage.
 
 Session prompts, continuations and built-in summaries retry transient model failures up to three times by default. Backoff starts at two seconds and doubles up to one minute. Set `Retry: &ai.RetryPolicy{}` to disable this independently of HTTP retries. A retry can incur additional model charges. The failed assistant message stays in history and a context edit omits it from subsequent model input. In an attached session, message changes from `PrepareRequest` apply to one request. A transient retry reuses the messages selected by `PrepareNextTurn`, including queued input and completed tool results, then runs `PrepareRequest` again. The session retains the original history. Direct `a.Prompt` and `a.Continue` calls skip session retries.
 
-A session checks context usage before a request and again after the final reply. A failed post-reply summary reports an error through `CompactionEnd` and preserves the completed reply. Input queued during `AgentEnd` or post-reply compaction is processed before `AgentSettled`. This final session event is synchronous. Wait for `Prompt` or `Continue` to return before starting another run.
+A session checks context usage before a request and again after the final reply. A failed post-reply summary reports an error through `EventCompactionEnd` and preserves the completed reply. Input queued during `EventAgentEnd` or post-reply compaction is processed before `EventAgentSettled`. This final session event is synchronous. Wait for `Prompt` or `Continue` to return before starting another run.
 
 Session summaries apply `TransformContext` and then `ConvertToLLM` to the selected messages before serialization or a custom `Summarize` call. Split summaries transform each part separately. With either hook installed, the prior checkpoint goes through the same filtering as history. File lists are derived from the converted messages so removed paths cannot return through unfiltered metadata. A hook error stops summarization before any session changes.
 
-Observe `AutoRetryStart`, `AutoRetryEnd` and the `SummarizationRetry` events via `a.Subscribe`. `AgentEnd.WillRetry` signals a planned transient retry. Cancel the context or call `a.Abort()` to interrupt backoff. Treat event errors as private diagnostics.
+Observe `EventAutoRetryStart`, `EventAutoRetryEnd` and the `EventSummarizationRetry*` events via `a.Subscribe`. `EventAgentEnd` sets `WillRetry` to signal a planned transient retry. Cancel the context or call `a.Abort()` to interrupt backoff. Treat event errors as private diagnostics.
 
 ### Compaction and recovery
 
-With automatic compaction enabled, an explicit context overflow or an early length stop can trigger one compact-and-retry per interrupted turn. Reaching the requested output cap alone does not trigger recovery. A complete response over the context window can trigger compaction without replay. `CompactionStart` and `CompactionEnd` report `manual`, `threshold` or `overflow`. `CompactionEnd.WillRetry` indicates whether a successful recovery will resume the turn. If no safe cut exists, the original outcome is preserved.
+With automatic compaction enabled, an explicit context overflow or an early length stop can trigger one compact-and-retry per interrupted turn. Reaching the requested output cap alone does not trigger recovery. A complete response over the context window can trigger compaction without replay. `EventCompactionStart` and `EventCompactionEnd` report `manual`, `threshold` or `overflow`. `EventCompactionEnd` sets `WillRetry` to indicate whether a successful recovery will resume the turn. If no safe cut exists, the original outcome is preserved.
 
 Before overflow recovery, the session omits the interrupted response from model input and keeps the original in history, even if summarization fails. When the last text request alone reaches the retention budget, the omitted entry can serve as the first retained entry. The session avoids replacing image input or tool batches with a text-only checkpoint. Each built-in summary request uses the model's output limit. The provider can reject a transcript that exceeds its context window. In that case the session reports the failure and stops recovery. It never splits a single text message into extra requests.
 
 The token estimate starts with the last valid model usage and adds newer messages. After a compaction or context edit, earlier usage is stale. Until the next valid report, the estimate includes the host prompt, combined system instructions and current tool schemas once. Text uses roughly four UTF-16 code units per token and each image counts as 1,200 tokens.
 
-Start with `settings := compaction.DefaultSettings()` to use the defaults. Set `settings.ModelOverrides` to a `map[string]compaction.ModelOverride` keyed by the exact `provider/model` ID. Each non-nil `ReserveTokens` or `KeepRecentTokens` pointer overrides that field, including zero. The session copies these settings on creation and selects the matching budget when the model changes.
+Start with `cfg := compaction.DefaultConfig()` to use the defaults. Set `cfg.ModelOverrides` to a `map[string]compaction.ModelOverride` keyed by the exact `provider/model` ID. Each non-nil `ReserveTokens` or `KeepRecentTokens` pointer overrides that field, including zero. The session copies these settings on creation and selects the matching budget when the model changes.
 
 Each compaction checkpoint preserves system text from the summarized prefix, including instructions attached to tool changes. The session restores it before the summary and leaves later instructions in place. The host supplies the live system prompt and executable tools.
 
 ### Branches and restoration
 
-Use `history.GetBranch("")` for the active path and `history.Tree()` for all roots. With the manager detached, `history.Branch(id)` makes that entry the parent of the next append. `history.ResetLeaf()` starts an independent root. The previous branches remain accessible by ID. Each path uses only its own compactions.
+Use `history.BranchEntries("")` for the active path and `history.Tree()` for all roots. With the manager detached, `history.Branch(id)` makes that entry the parent of the next append. `history.ResetLeaf()` starts an independent root. The previous branches remain accessible by ID. Each path uses only its own compactions.
 
 Use `session.NavigateTree(id)` when the agent is idle and has no queued input. Selecting a user message returns its text for editing and moves to its parent. Other targets become the new leaf. Navigation preserves the live model, reasoning level, system prompt and allowed tools.
 
 Use `session.NavigateTreeWithSummary(ctx, id, compaction.BranchSummaryOptions{})` to carry a summary of the branch you are leaving into the destination. This opts into a separate model request. It considers recent messages after the common ancestor, honors context edits, and skips tool results. Set `ReserveTokens` below the model context window to control the input budget (default 16,384 reserved). Use `CustomInstructions` to focus the summary or `ReplaceInstructions` to supply your own format. If the newest ordinary message exceeds the input budget, navigation fails before calling the model. Cancellation, failed generation or newly queued input leaves the current branch selected.
 
-On reopening, the session restores the recorded thinking level. Pass `Models: models` in `AgentSessionConfig` to resolve the latest model ID from a trusted `*ai.Models` catalog. Without a catalog the agent keeps its configured model. A missing catalog entry or a provider change with explicit request credentials or headers fails before attachment. History records provider and model IDs only. Use `a.SetModel` and `a.SetThinkingLevel` while idle to record changes.
+On reopening, the session restores the recorded thinking level. Pass `Models: models` in `SessionConfig` to resolve the latest model ID from a trusted `*ai.Models` catalog. Without a catalog the agent keeps its configured model. A missing catalog entry or a provider change with explicit request credentials or headers fails before attachment. History records provider and model IDs only. Use `a.SetModel` and `a.SetThinkingLevel` while idle to record changes.
 
-Use `history.BuildSessionProjection()` to inspect the messages contributed by each active entry. On a detached manager, `AppendContextEdit(id, content)` replaces model-facing content without rewriting the original message. A nil slice hides a message. Keep tool calls paired with their results. Edits invalidate prior token totals. `BranchWithSummary(parentID, summary)` starts a branch with a summary supplied by the host.
+Use `history.Projection()` to inspect the messages contributed by each active entry, or `history.ContextMessages()` for the flattened active transcript. On a detached manager, `AppendContextEdit(id, content)` replaces model-facing content without rewriting the original message. A nil slice hides a message. Keep tool calls paired with their results. Edits invalidate prior token totals. `BranchWithSummary(parentID, summary)` starts a branch with a summary supplied by the host.
 
-Automatic compaction normally issues one summary request, or two when the retention boundary splits a turn. The built-in summarizer sends a text transcript, omits thinking and images, limits each tool result to 2,000 characters and updates the previous checkpoint with newly compacted messages. Summary entries record request usage and cumulative paths from `read`, `write` and `edit` calls. A custom `Summarize` callback receives the whole prefix including the previous checkpoint once. The defaults reserve 16,384 tokens and aim to retain the most recent 20,000 tokens. Supply `Compaction: &compaction.Settings{Enabled: false}` to disable automatic summaries, or set `Summarize` to a host callback. `session.Compact(ctx)` explicitly requests compaction. Original entries remain available through `history.Entries()`. The active transcript uses the newest summary and retained messages with tool calls and results kept together. After compaction the session estimates this transcript until the model reports fresh usage. The original usage remains available in history.
+Automatic compaction normally issues one summary request, or two when the retention boundary splits a turn. The built-in summarizer sends a text transcript, omits thinking and images, limits each tool result to 2,000 characters and updates the previous checkpoint with newly compacted messages. Summary entries record request usage and cumulative paths from `read`, `write` and `edit` calls. A custom `Summarize` callback receives the whole prefix including the previous checkpoint once. The defaults reserve 16,384 tokens and aim to retain the most recent 20,000 tokens. Supply `Compaction: &compaction.Config{Enabled: false}` to disable automatic summaries, or set `Summarize` to a host callback. `session.Compact(ctx)` explicitly requests compaction. Original entries remain available through `history.Entries()`. The active transcript uses the newest summary and retained messages with tool calls and results kept together. After compaction the session estimates this transcript until the model reports fresh usage. The original usage remains available in history.
 
 ### Local tools
 

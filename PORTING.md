@@ -25,10 +25,10 @@ The evidence comes from offline Go test runs. The Pi links identify source and t
 | [Chat protocols][types] and [provider bindings](ai/providers/) | Partial | The [catalog tests](ai/providers/providers_test.go) cover 14 providers and [DeepSeek](ai/providers/deepseek/deepseek_test.go) has separate tests. The five adapters cover Chat Completions, Responses, Anthropic Messages, Gemini GenerateContent and Mistral Conversations. See the [binding table](docs/guide.md#provider-bindings). |
 | [Additional chat protocols][types] | Missing | Azure OpenAI Responses, OpenAI Codex Responses, Bedrock Converse Stream, Google Vertex, Google Interactions and Pi Messages have no dedicated adapters. |
 | [Model families and deferred requests][models] | Missing | Image generation, classification, model lookup by type and deferred stream, fetch and cancel operations. Chat image input is supported separately. |
-| [Stream events and request hooks][types] | Test-verified | [Protocol tests](ai/api/protocols_test.go) check native event callbacks across all five adapters. Selected streams also exercise block order, usage, callback failures and cancellation. [Pi stream scenarios][stream-tests] include live calls outside this evidence. |
+| [Stream events and request hooks][types] | Test-verified | [Protocol tests](ai/api/protocols_test.go) check native event callbacks and `ai.HTTPError` status preservation across all five adapters. Selected streams also exercise block order, usage, callback failures and cancellation. [Pi stream scenarios][stream-tests] include live calls outside this evidence. |
 | [Responses tool calls][responses] | Test-verified | [Regression tests](ai/api/openairesponses/responses_test.go) cover interleaved output indices, final argument replacement and unfinished calls. gi rejects the entire batch when a call lacks its final item. |
 | Transcript conversion and tool arguments | Test-verified | [Transcript](ai/transform_test.go), [argument](ai/arguments_test.go) and [schema](ai/validation_test.go) tests cover system sections, cross-model conversion, partial JSON previews and validation before execution. |
-| [Portable output limits][budget] and native effort | Test-verified | [Budget](ai/internal/wire/budget_test.go) and [protocol](ai/api/protocols_test.go) tests cover window estimates, [Anthropic][anthropic] answer space, [Gemini][google] budgets and per-message effort replay on compatible [Responses][openai] and Anthropic models. The bundled catalogs do not enable `SupportsMidConvoEffort`. |
+| [Portable output limits][budget] and native effort | Test-verified | [Budget](ai/internal/wire/budget_test.go) and [protocol](ai/api/protocols_test.go) tests cover window estimates, [Anthropic][anthropic] answer space, [Gemini][google] budgets and per-message effort replay on compatible [Responses][openai] and Anthropic models. The bundled catalogs do not enable `SupportsMidConversationEffort`. |
 | Overflow and retries | Test-verified | [Overflow](ai/overflow_test.go), [HTTP](ai/internal/wire/http_test.go) and [assistant retry](ai/retry_test.go) tests cover detection, quota errors and cancellable backoff. HTTP retries stop once streaming begins. |
 
 ## Agent Core
@@ -39,7 +39,7 @@ The evidence comes from offline Go test runs. The Pi links identify source and t
 | [Loop][loop] and [turn preparation][loop-tests] | Test-verified | [Loop tests](agent-core/agent_loop_test.go) cover event order, request updates, tool ordering and model failures. [Tool change tests](agent-core/tool_changes_test.go) cover declaration changes between requests. |
 | [Tool execution][loop] | Test-verified | [Standalone calls](agent-core/tool_call_test.go) and the [round trip](agent-core/examples/tools/main_test.go) cover validation, rejection, result patches and returning tool results to a model. |
 | [Per-request key lookup][loop] | Test-verified | [Loop tests](agent-core/agent_loop_test.go) cover lookup after conversion, a one-request override, fallback and cancellation. [Session tests](agent-core/retry_test.go) cover fresh lookup on retry, provider changes and separate [summary credentials][session]. Go's `LoopConfig.GetAPIKey` accepts a context and returns an error to stop a request. |
-| [Proxy streaming][proxy] | Test-verified | [Proxy tests](agent-core/proxy_test.go) cover reconstruction, failures and cancellation using a local server. Compatibility with a deployed Pi proxy remains unverified. |
+| [Proxy streaming][proxy] | Test-verified | [Proxy tests](agent-core/proxy_test.go) cover reconstruction, `SamplingOverrides` merging, failures and cancellation using a local server. Compatibility with a deployed Pi proxy remains unverified. |
 
 ## Selected session and tool features
 
@@ -56,7 +56,7 @@ The evidence comes from offline Go test runs. The Pi links identify source and t
 ## Design decisions and distribution limits
 
 - gi passes `context.Context` through model calls and tools. The [loop](agent-core/agent_loop.go) takes an injected stream function and a synchronous event sink. There is no process-wide default stream registration.
-- `Agent` runs independently of optional integrations. `AgentSession` coordinates compaction. The host owns durable conversation storage, tool authorization, UI, CLI and RPC.
+- `Agent` runs independently of optional integrations. `Session` (Pi's `AgentSession`) coordinates compaction. The host owns durable conversation storage, tool authorization, UI, CLI and RPC.
 - [Agent Core](agent-core/go.mod) depends on `ai v0.1.0`. The [installation example](README.md#installation) uses the published modules. Local development uses `go.work` to resolve both modules from this repository.
 
 [models]: https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/models.ts

@@ -47,13 +47,13 @@ func main() {
 	if err := models.SetProvider(deepseek.New()); err != nil {
 		log.Fatal(err)
 	}
-	model, err := models.GetModel("deepseek", "deepseek-flash")
+	model, err := models.Model("deepseek", "deepseek-flash")
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	a := agent.New(agent.Options{
-		LoopConfig: agent.LoopConfig{Model: model, Stream: models.StreamSimple},
+	a := agent.New(agent.Config{
+		Loop: agent.LoopConfig{Model: model, Stream: models.StreamSimple},
 	})
 
 	if err := a.Prompt(context.Background(), "用一句话解释什么是 goroutine。"); err != nil {
@@ -86,8 +86,8 @@ go run .
 
 ```go
 a.Subscribe(func(e agent.Event) {
-	if e.Type == agent.MessageUpdate && e.AssistantMessageEvent.Type == ai.EventTextDelta {
-		fmt.Print(e.AssistantMessageEvent.Delta)
+	if e.Type == agent.EventMessageUpdate && e.StreamEvent.Type == ai.EventTextDelta {
+		fmt.Print(e.StreamEvent.Delta)
 	}
 })
 

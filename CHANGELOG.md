@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- Hoisted `*ai.HTTPError` to the `ai` root package so `errors.As` reports HTTP status codes uniformly across all five protocol adapters, including wrapped overflow and quota errors.
+
+### Changed
+
+- **Breaking (`ai`)**: Renamed `Models` read methods (`GetModel` -> `Model`, `GetModels` -> `ListModels`, `GetProvider` -> `Provider`, `GetProviders` -> `Providers`, `GetAuth` -> `ResolveAuth`, `GetAvailable` -> `AvailableModels`) and package helpers (`GetSupportedThinkingLevels` -> `SupportedThinkingLevels`, `GetCurrentSystemMessage` -> `CurrentSystemMessage`, `GetSystemMessageText` -> `SystemMessageText`).
+- **Breaking (`ai`)**: Renamed `AssistantMessageEvent` -> `StreamEvent`, `AssistantMessageEventStream` -> `EventStream`, `ModelsRefreshOptions` -> `RefreshOptions`, `ModelsRefreshResult` -> `RefreshResult`, `RefreshModelsContext` -> `FetchModelsOptions`, `ModelsStore` -> `CatalogStore`, `ModelsStoreEntry` -> `CatalogEntry`, `InMemoryModelsStore` -> `MemoryCatalogStore`, `Models.ModelsStore` -> `Models.CatalogStore`, `RetryPolicy.MaxAgentDelay` -> `RetryPolicy.MaxDelay`, `ProviderResponse.Status` -> `ProviderResponse.StatusCode`, `Model.SupportsMidConvoEffort` -> `Model.SupportsMidConversationEffort`, `Model.SupportsMidConvoSystemMessages` -> `Model.SupportsMidConversationSystemMessages` (retaining existing disk-cache JSON field names), and prefixed `StopReason` constants with `StopReason*`.
+- **Breaking (`ai/auth`)**: Renamed `auth.ModelAuth` -> `auth.RequestCredentials`, `auth.InMemoryCredentialStore` -> `auth.MemoryCredentialStore`, and `Interaction.CallbackBase` -> `Interaction.CallbackBaseURL`.
+- **Breaking (`agent-core`)**: Renamed `agent.Options` -> `agent.Config` (`InitialState` -> `InitialContext`, `LoopConfig` -> `Loop`), `AgentSession` -> `Session`, `AgentSessionConfig` -> `SessionConfig`, `NewAgentSession` -> `NewSession`, `FileModelsStore` -> `FileCatalogStore`, `NewFileModelsStore` -> `NewFileCatalogStore`, `Event.AssistantMessageEvent` -> `Event.StreamEvent`, `RunAgentLoop` -> `RunLoop`, `RunAgentLoopContinue` -> `ContinueLoop`, `(*Session).GetSessionStats` -> `Stats`, `(*Session).GetContextUsage` -> `ContextUsage`, `(*SessionManager).GetBranch` -> `BranchEntries`, `(*SessionManager).BuildSessionContext` -> `ContextMessages`, and `(*SessionManager).BuildSessionProjection` -> `Projection`.
+- **Breaking (`agent-core`)**: Prefixed `QueueMode` constants with `Queue*`, `ToolExecutionMode` constants with `Tool*`, all 18 `EventType` constants with `Event*`, and `SessionEntryType` constants with `Entry*` while keeping all wire and event string values unchanged.
+- **Breaking (`agent-core`)**: Renamed `ProxyStreamOptions.SamplingParams` to `SamplingOverrides` (`ai.SamplingParams`), preserving per-key overrides on top of `StreamOptions.SamplingParams` and the wire `samplingParams` JSON field.
+- **Breaking (`agent-core/compaction`)**: Renamed `Settings` -> `Config`, `DefaultSettings` -> `DefaultConfig`, `PrepareCompaction` -> `Prepare`, and `GenerateBranchSummary` -> `SummarizeBranch`.
+
+### Removed
+
+- **Breaking (`ai/api/openaicompletions`)**: Removed the `openaicompletions.HTTPError` alias in favor of `ai.HTTPError`.
+
 ## [0.1.0] - 2026-12-22
 
 This release includes `ai/v0.1.0` and `agent-core/v0.1.0`.
