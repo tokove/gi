@@ -27,33 +27,33 @@ func TestSessionStats(t *testing.T) {
 	tool.Execute = func(context.Context, string, map[string]any, func(agent.ToolResult)) (agent.ToolResult, error) {
 		return agent.ToolResult{Usage: &u, Terminate: true}, nil
 	}
-	a := agent.New(agent.Options{InitialState: agent.Context{Tools: []agent.Tool{tool}},
-		LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{InitialContext: agent.Context{Tools: []agent.Tool{tool}},
+		Loop: agent.LoopConfig{
 			Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 				return reply(ai.StopReasonToolUse, invoke("call"))
 			},
 		}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: m})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: m})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if s.GetContextUsage() != nil {
+	if s.ContextUsage() != nil {
 		t.Fatal("missing window")
 	}
 	var duration time.Duration
 	a.Subscribe(func(e agent.Event) {
-		if e.Type == agent.ToolExecutionEnd {
+		if e.Type == agent.EventToolExecutionEnd {
 			duration = e.Duration
 		}
-		if e.Type == agent.TurnEnd && s.GetSessionStats().ToolResults != 1 {
+		if e.Type == agent.EventTurnEnd && s.Stats().ToolResults != 1 {
 			t.Error("missing result in listener")
 		}
 	})
 	if err := s.Prompt(context.Background(), "hello"); err != nil {
 		t.Fatal(err)
 	}
-	stats := s.GetSessionStats()
+	stats := s.Stats()
 	if stats.TotalMessages != 5 || stats.ToolResults != 1 || stats.ToolCalls != 1 || stats.UserMessages != 1 || stats.AssistantMessages != 2 ||
 		stats.Tokens.Total != 30 || stats.Tokens.CacheWrite != 3 || stats.Cost != 0.75 {
 		t.Fatal(stats)
@@ -89,12 +89,12 @@ func TestContextUsageAfterCompaction(t *testing.T) {
 		if _, err := m.AppendMessage(test.msg); err != nil {
 			t.Fatal(err)
 		}
-		a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Model: model}})
-		s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: m})
+		a := agent.New(agent.Config{Loop: agent.LoopConfig{Model: model}})
+		s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: m})
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := s.GetContextUsage()
+		got := s.ContextUsage()
 		if got == nil || got.ContextWindow != 200 || got.Known != test.known || got.Known && (got.Tokens != 40 || got.Percent != 20) {
 			t.Fatal(got)
 		}
@@ -105,14 +105,14 @@ func TestContextUsageAfterCompaction(t *testing.T) {
 }
 
 func TestContextUsageIncludesHostPrompt(t *testing.T) {
-	a := agent.New(agent.Options{InitialState: agent.Context{SystemPrompt: "base", Messages: []ai.Message{ai.User("abcd")}},
-		LoopConfig: agent.LoopConfig{Model: ai.Model{ContextWindow: 100}}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Compaction: &compaction.Settings{}})
+	a := agent.New(agent.Config{InitialContext: agent.Context{SystemPrompt: "base", Messages: []ai.Message{ai.User("abcd")}},
+		Loop: agent.LoopConfig{Model: ai.Model{ContextWindow: 100}}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Settings{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if u := s.GetSessionStats().ContextUsage; u == nil || !u.Known || u.Tokens != 2 || u.Percent != 2 {
+	if u := s.Stats().ContextUsage; u == nil || !u.Known || u.Tokens != 2 || u.Percent != 2 {
 		t.Fatal(u)
 	}
 }

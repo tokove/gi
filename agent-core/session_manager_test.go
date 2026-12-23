@@ -20,11 +20,11 @@ func TestSystemSectionsSurviveCompactionAndReset(t *testing.T) {
 	if _, err := m.AppendCompaction("summary", id, 10); err != nil {
 		t.Fatal(err)
 	}
-	msgs := m.BuildSessionContext()
+	msgs := m.ContextMessages()
 	if ai.SystemMessageText(ai.CurrentSystemMessage(msgs)) != "new" || len(msgs[0].(ai.SystemMessage).Sections) != 2 {
 		t.Fatal(msgs)
 	}
-	a := agent.New(agent.Options{InitialState: agent.Context{Messages: msgs}})
+	a := agent.New(agent.Config{InitialContext: agent.Context{Messages: msgs}})
 	if err := a.Reset(); err != nil {
 		t.Fatal(err)
 	}
@@ -56,10 +56,10 @@ func TestSessionBranches(t *testing.T) {
 	if e, ok := m.Entry(right); !ok || e.ParentID != root {
 		t.Fatal(e)
 	}
-	if p := m.GetBranch(""); len(p) != 2 || p[0].ID != root || p[1].ID != right {
+	if p := m.BranchEntries(""); len(p) != 2 || p[0].ID != root || p[1].ID != right {
 		t.Fatal(p)
 	}
-	if p := m.GetBranch(left); len(p) != 2 || p[1].ID != left {
+	if p := m.BranchEntries(left); len(p) != 2 || p[1].ID != left {
 		t.Fatal(p)
 	}
 	if children := m.Children(root); len(children) != 2 || children[0].ID != left || children[1].ID != right {
@@ -68,7 +68,7 @@ func TestSessionBranches(t *testing.T) {
 	if err := m.ResetLeaf(); err != nil {
 		t.Fatal(err)
 	}
-	if m.LeafID() != "" || len(m.BuildSessionContext()) != 0 {
+	if m.LeafID() != "" || len(m.ContextMessages()) != 0 {
 		t.Fatal("expected empty root")
 	}
 	another := appendMessage(t, &m, ai.User("another"))
@@ -80,7 +80,7 @@ func TestSessionBranches(t *testing.T) {
 	if len(m.Tree()[0].Children) != 2 {
 		t.Fatal("tree aliases manager")
 	}
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: agent.New(agent.Options{}), SessionManager: &m})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: agent.New(agent.Config{}), SessionManager: &m})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestBranchLocalCompaction(t *testing.T) {
 	if _, err := m.AppendCompaction("wrong", a, 0); err == nil {
 		t.Fatal("accepted sibling retention point")
 	}
-	if active := m.BuildSessionContext(); len(active) != 2 || active[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "root" {
+	if active := m.ContextMessages(); len(active) != 2 || active[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "root" {
 		t.Fatal(active)
 	}
 	if _, err := m.AppendCompaction("right", b, 30); err != nil {
@@ -114,14 +114,14 @@ func TestBranchLocalCompaction(t *testing.T) {
 	if err := m.Branch(summary); err != nil {
 		t.Fatal(err)
 	}
-	active := m.BuildSessionContext()
+	active := m.ContextMessages()
 	if len(active) != 2 || active[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "Summary of earlier conversation:\nleft" || active[1].(ai.UserMessage).Content[0].(ai.TextContent).Text != "a" {
 		t.Fatal(active)
 	}
 	if err := m.Branch(a); err != nil {
 		t.Fatal(err)
 	}
-	if m.BuildSessionContext()[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "root" {
+	if m.ContextMessages()[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "root" {
 		t.Fatal("summary leaked backward")
 	}
 }
@@ -139,7 +139,7 @@ func TestCompactionRetainsSystemInstructions(t *testing.T) {
 	if _, err := m.AppendCompaction("checkpoint", first, 100); err != nil {
 		t.Fatal(err)
 	}
-	p := m.BuildSessionProjection()
+	p := m.Projection()
 	if len(p.Entries[0].Messages) != 2 || len(p.Messages) != 5 ||
 		p.Messages[0].(ai.SystemMessage).Text != "base\n\nextra" || p.Messages[3].(ai.SystemMessage).Text != "recent" {
 		t.Fatal("wrong system snapshot or duplicated retained text", p.Messages)
@@ -148,7 +148,7 @@ func TestCompactionRetainsSystemInstructions(t *testing.T) {
 		t.Fatal("accepted a cut after only synthetic messages")
 	}
 	calls := 0
-	a := agent.New(agent.Options{InitialState: agent.Context{SystemPrompt: "host"}, LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{InitialContext: agent.Context{SystemPrompt: "host"}, Loop: agent.LoopConfig{
 		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			if calls == 1 {
@@ -165,7 +165,7 @@ func TestCompactionRetainsSystemInstructions(t *testing.T) {
 			return reply(ai.StopReasonStop)
 		},
 	}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestSessionProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := m.BuildSessionProjection()
+	p := m.Projection()
 	if len(p.Entries) != 3 || len(p.Entries[0].Messages) != 0 || len(p.Messages) != 1 || p.Messages[0].Role() != "assistant" {
 		t.Fatal(p)
 	}
@@ -201,7 +201,7 @@ func TestSessionProjection(t *testing.T) {
 	if _, err := m.AppendContextEdit(answer, []ai.Content{}); err != nil {
 		t.Fatal(err)
 	}
-	p = m.BuildSessionProjection()
+	p = m.Projection()
 	if len(p.Messages) != 2 || p.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "edited" ||
 		len(p.Messages[1].(ai.AssistantMessage).Content) != 0 || p.Messages[1].(ai.AssistantMessage).Model != "m" {
 		t.Fatal(p)
@@ -209,7 +209,7 @@ func TestSessionProjection(t *testing.T) {
 	if p.Entries[0].SourceEntry.Message.(ai.UserMessage).Content[0].(ai.TextContent).Text != "original" {
 		t.Fatal("history changed")
 	}
-	if err := m.Branch(hidden); err != nil || len(m.BuildSessionContext()) != 1 {
+	if err := m.Branch(hidden); err != nil || len(m.ContextMessages()) != 1 {
 		t.Fatal(err)
 	}
 	if err := m.Branch(root); err != nil {
@@ -218,7 +218,7 @@ func TestSessionProjection(t *testing.T) {
 	if _, err := m.AppendContextEdit(answer, nil); err == nil {
 		t.Fatal("edited another branch")
 	}
-	if got := m.BuildSessionContext()[0].(ai.UserMessage).Content[0].(ai.TextContent).Text; got != "original" {
+	if got := m.ContextMessages()[0].(ai.UserMessage).Content[0].(ai.TextContent).Text; got != "original" {
 		t.Fatal(got)
 	}
 }
@@ -242,8 +242,8 @@ func TestBranchSummaryAndRetainedEdits(t *testing.T) {
 	if _, err := m.AppendCompaction("summary", branch, 40); err != nil {
 		t.Fatal(err)
 	}
-	p := m.BuildSessionProjection()
-	if len(p.Messages) != 3 || p.Entries[0].SourceEntry.Type != agent.SessionCompaction {
+	p := m.Projection()
+	if len(p.Messages) != 3 || p.Entries[0].SourceEntry.Type != agent.EntryCompaction {
 		t.Fatal(p)
 	}
 	for i, part := range []string{"summary", "progress", "after"} {
@@ -254,7 +254,7 @@ func TestBranchSummaryAndRetainedEdits(t *testing.T) {
 	if _, err := m.AppendCompaction("updated", kept, 15); err != nil {
 		t.Fatal(err)
 	}
-	if messages := m.BuildSessionContext(); len(messages) != 2 || messages[1].(ai.UserMessage).Content[0].(ai.TextContent).Text != "after" {
+	if messages := m.ContextMessages(); len(messages) != 2 || messages[1].(ai.UserMessage).Content[0].(ai.TextContent).Text != "after" {
 		t.Fatal(messages)
 	}
 }
@@ -272,7 +272,7 @@ func TestContextEditProtectsToolPairs(t *testing.T) {
 	if _, err := m.AppendContextEdit(result, []ai.Content{ai.TextContent{Text: "redacted"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.BuildSessionContext()[2].(ai.ToolResultMessage); got.ToolCallID != "id" || len(got.Content) != 1 {
+	if got := m.ContextMessages()[2].(ai.ToolResultMessage); got.ToolCallID != "id" || len(got.Content) != 1 {
 		t.Fatal(got)
 	}
 }
@@ -284,13 +284,13 @@ func TestContextEditInvalidatesUsage(t *testing.T) {
 	if _, err := m.AppendContextEdit(first, []ai.Content{ai.TextContent{Text: "new"}}); err != nil {
 		t.Fatal(err)
 	}
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{
 		Model: ai.Model{ContextWindow: 100},
 		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 			return reply(ai.StopReasonStop)
 		},
 	}})
-	session, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m,
+	session, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m,
 		Compaction: &compaction.Settings{Enabled: true, ReserveTokens: 20, KeepRecentTokens: 1},
 		Summarize:  func(context.Context, []ai.Message) (string, error) { t.Fatal("used stale total"); return "", nil },
 	})

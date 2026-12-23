@@ -11,11 +11,11 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-// AgentSessionConfig binds an idle agent to an optional existing history.
+// SessionConfig binds an idle agent to an optional existing history.
 // Nil Compaction uses Pi's defaults. Pass disabled settings to opt out of
 // automatic summaries. Nil Summarize uses the active model, which can incur
 // extra model charges, especially for split turns.
-type AgentSessionConfig struct {
+type SessionConfig struct {
 	Agent          *Agent
 	SessionManager *SessionManager
 	// Models opts into restoring the recorded model from a host catalog.
@@ -28,10 +28,10 @@ type AgentSessionConfig struct {
 	Retry *ai.RetryPolicy
 }
 
-// AgentSession coordinates history and compaction around a single Agent.
+// Session coordinates history and compaction around a single Agent.
 // A session does not own a second execution loop. Use independent pairs
 // for simultaneous conversations. Call Close to detach the agent.
-type AgentSession struct {
+type Session struct {
 	mu            sync.Mutex
 	agent         *Agent
 	manager       *SessionManager
@@ -44,9 +44,9 @@ type AgentSession struct {
 	pendingLevel  bool // guarded by agent.mu
 }
 
-// NewAgentSession restores an existing transcript or seeds an empty manager
+// NewSession restores an existing transcript or seeds an empty manager
 // with the agent's current messages. Active instructions and tools are kept.
-func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
+func NewSession(cfg SessionConfig) (*Session, error) {
 	if cfg.Agent == nil {
 		return nil, errors.New("agent: missing session agent")
 	}
@@ -54,7 +54,7 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 	if m == nil {
 		m = &SessionManager{}
 	}
-	s := &AgentSession{agent: a, manager: m, settings: compaction.DefaultSettings(), summarize: cfg.Summarize}
+	s := &Session{agent: a, manager: m, settings: compaction.DefaultSettings(), summarize: cfg.Summarize}
 	s.retry = ai.RetryPolicy{Enabled: true, MaxRetries: 3, BaseDelay: 2 * time.Second, MaxDelay: time.Minute}
 	if cfg.Retry != nil {
 		s.retry = *cfg.Retry
@@ -132,9 +132,9 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 	m.attached = true
 	s.listener = &subscription{fn: func(e Event) {
 		switch e.Type {
-		case AgentStart:
+		case EventAgentStart:
 			s.recordBranchLevel()
-		case MessageEnd:
+		case EventMessageEnd:
 			m.mu.Lock()
 			m.append(SessionEntry{Message: e.Message})
 			m.mu.Unlock()
@@ -146,7 +146,7 @@ func NewAgentSession(cfg AgentSessionConfig) (*AgentSession, error) {
 }
 
 // recordSelection runs with the idle agent locked. Always lock agent before manager.
-func (s *AgentSession) recordSelection(model ai.Model, level ai.ThinkingLevel) {
+func (s *Session) recordSelection(model ai.Model, level ai.ThinkingLevel) {
 	a, m := s.agent, s.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -162,7 +162,7 @@ func (s *AgentSession) recordSelection(model ai.Model, level ai.ThinkingLevel) {
 
 // Navigation keeps the live selection. Record a different level only when
 // the host actually starts a run on the selected branch.
-func (s *AgentSession) recordBranchLevel() {
+func (s *Session) recordBranchLevel() {
 	a, m := s.agent, s.manager
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -175,12 +175,12 @@ func (s *AgentSession) recordBranchLevel() {
 }
 
 // SessionManager returns the history, including entries no longer in context.
-func (s *AgentSession) SessionManager() *SessionManager { return s.manager }
+func (s *Session) SessionManager() *SessionManager { return s.manager }
 
 var ErrSessionClosed = errors.New("agent: session closed")
 
 // Close detaches an idle session without discarding the agent's context.
-func (s *AgentSession) Close() error {
+func (s *Session) Close() error {
 	if !s.mu.TryLock() {
 		return ErrBusy
 	}
@@ -205,7 +205,7 @@ func (s *AgentSession) Close() error {
 }
 
 // Prompt submits a user message through the attached agent.
-func (s *AgentSession) Prompt(ctx context.Context, text string, images ...ai.ImageContent) error {
+func (s *Session) Prompt(ctx context.Context, text string, images ...ai.ImageContent) error {
 	if !s.mu.TryLock() {
 		return ErrBusy
 	}
@@ -217,7 +217,7 @@ func (s *AgentSession) Prompt(ctx context.Context, text string, images ...ai.Ima
 }
 
 // Continue resumes the active transcript without replaying previous events.
-func (s *AgentSession) Continue(ctx context.Context) error {
+func (s *Session) Continue(ctx context.Context) error {
 	if !s.mu.TryLock() {
 		return ErrBusy
 	}
@@ -228,7 +228,7 @@ func (s *AgentSession) Continue(ctx context.Context) error {
 	return s.agent.run(ctx, nil, s.run)
 }
 
-func (s *AgentSession) prepare(ctx context.Context, current *Context, cfg LoopConfig) (RequestUpdate, error) {
+func (s *Session) prepare(ctx context.Context, current *Context, cfg LoopConfig) (RequestUpdate, error) {
 	var changed bool
 	if s.settings.Enabled {
 		req := PrepareRequestContext{Context: *current, Model: cfg.Model, ThinkingLevel: thinkingLevel(cfg.StreamOptions)}
@@ -238,7 +238,7 @@ func (s *AgentSession) prepare(ctx context.Context, current *Context, cfg LoopCo
 			return RequestUpdate{}, err
 		}
 		if changed {
-			current.Messages = s.manager.BuildSessionContext()
+			current.Messages = s.manager.ContextMessages()
 		}
 	}
 	update, err := cfg.prepareRequest(ctx, *current)
@@ -252,7 +252,7 @@ func (s *AgentSession) prepare(ctx context.Context, current *Context, cfg LoopCo
 // Compact explicitly summarizes an older prefix. It returns false without
 // a model call when the retention budget leaves nothing to summarize.
 // Abort or cancellation interrupts a context-aware summarizer.
-func (s *AgentSession) Compact(ctx context.Context) (changed bool, err error) {
+func (s *Session) Compact(ctx context.Context) (changed bool, err error) {
 	if !s.mu.TryLock() {
 		return false, ErrBusy
 	}
@@ -272,7 +272,7 @@ func (s *AgentSession) Compact(ctx context.Context) (changed bool, err error) {
 	return s.compact(ctx, nil, CompactionManual, false)
 }
 
-func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, reason CompactionReason, retry bool) (changed bool, err error) {
+func (s *Session) compact(ctx context.Context, req *PrepareRequestContext, reason CompactionReason, retry bool) (changed bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -297,7 +297,7 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 		}
 	}
 	m.mu.RLock()
-	if i := m.index(m.leafID); i >= 0 && m.entries[i].Type == SessionCompaction {
+	if i := m.index(m.leafID); i >= 0 && m.entries[i].Type == EntryCompaction {
 		m.mu.RUnlock()
 		return false, nil
 	}
@@ -325,9 +325,9 @@ func (s *AgentSession) compact(ctx context.Context, req *PrepareRequestContext, 
 	cut += start
 	var result compaction.Result
 	var entry *SessionEntry
-	a.process(Event{Type: CompactionStart, Reason: reason})
+	a.process(Event{Type: EventCompactionStart, Reason: reason})
 	defer func() {
-		a.process(Event{Type: CompactionEnd, Reason: reason, Compaction: entry, Success: changed, Err: err,
+		a.process(Event{Type: EventCompactionEnd, Reason: reason, Compaction: entry, Success: changed, Err: err,
 			Aborted: errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded), WillRetry: changed && retry && ctx.Err() == nil})
 	}()
 	if err := ctx.Err(); err != nil {

@@ -14,18 +14,18 @@ import (
 type QueueMode string
 
 const (
-	OneAtATime QueueMode = "one-at-a-time"
-	All        QueueMode = "all"
+	QueueOneAtATime QueueMode = "one-at-a-time"
+	QueueAll        QueueMode = "all"
 )
 
-// Options configures one independent agent. Queue modes default to
-// OneAtATime. InitialState and LoopConfig are copied on construction.
+// Config configures one independent agent. Queue modes default to
+// QueueOneAtATime. InitialContext and Loop are copied on construction.
 // Treat nested message, model, schema and option data as immutable.
-type Options struct {
-	InitialState Context
-	LoopConfig   LoopConfig
-	SteeringMode QueueMode
-	FollowUpMode QueueMode
+type Config struct {
+	InitialContext Context
+	Loop           LoopConfig
+	SteeringMode   QueueMode
+	FollowUpMode   QueueMode
 }
 
 // State is a snapshot of an agent. Slices are copied. Treat their elements
@@ -52,7 +52,7 @@ func (q *queue) drain() []ai.Message {
 	if len(q.messages) == 0 {
 		return nil
 	}
-	if q.mode == All || len(q.messages) == 1 {
+	if q.mode == QueueAll || len(q.messages) == 1 {
 		q.pending = q.messages
 		q.messages = nil
 	} else {
@@ -90,25 +90,25 @@ type Agent struct {
 	prepare     sessionPrepare
 }
 
-// New constructs an idle agent. Supply a Stream in opts.LoopConfig before
+// New constructs an idle agent. Supply a Stream in cfg.Loop before
 // first use, typically the StreamSimple method of an ai.Models instance.
-func New(opts Options) *Agent {
-	if opts.SteeringMode == "" {
-		opts.SteeringMode = OneAtATime
+func New(cfg Config) *Agent {
+	if cfg.SteeringMode == "" {
+		cfg.SteeringMode = QueueOneAtATime
 	}
-	if opts.FollowUpMode == "" {
-		opts.FollowUpMode = OneAtATime
+	if cfg.FollowUpMode == "" {
+		cfg.FollowUpMode = QueueOneAtATime
 	}
-	level := thinkingLevel(opts.LoopConfig.StreamOptions)
-	initial := snapshot(opts.InitialState)
+	level := thinkingLevel(cfg.Loop.StreamOptions)
+	initial := snapshot(cfg.InitialContext)
 	if len(initial.Messages) == 0 {
 		initial.Messages = declareToolChanges(initial, nil)
 	}
 	return &Agent{
-		state:    State{Context: initial, Model: opts.LoopConfig.Model, ThinkingLevel: level},
-		cfg:      opts.LoopConfig,
-		steering: queue{mode: opts.SteeringMode},
-		followUp: queue{mode: opts.FollowUpMode},
+		state:    State{Context: initial, Model: cfg.Loop.Model, ThinkingLevel: level},
+		cfg:      cfg.Loop,
+		steering: queue{mode: cfg.SteeringMode},
+		followUp: queue{mode: cfg.FollowUpMode},
 	}
 }
 
@@ -142,29 +142,29 @@ func (a *Agent) Subscribe(fn EventSink) func() {
 func (a *Agent) process(e Event) {
 	a.mu.Lock()
 	switch e.Type {
-	case MessageStart:
+	case EventMessageStart:
 		// Once delivery starts, the loop records the whole input batch
 		// before running another hook or checking cancellation.
 		a.steering.pending = nil
 		a.followUp.pending = nil
 		a.state.StreamingMessage = e.Message
-	case MessageUpdate:
+	case EventMessageUpdate:
 		a.state.StreamingMessage = e.Message
-	case MessageEnd:
+	case EventMessageEnd:
 		a.state.StreamingMessage = nil
 		a.state.Messages = append(a.state.Messages, e.Message)
-	case ToolExecutionStart:
+	case EventToolExecutionStart:
 		a.state.PendingToolCalls = append(a.state.PendingToolCalls, e.ToolCall.ID)
-	case ToolExecutionEnd:
+	case EventToolExecutionEnd:
 		if i := slices.Index(a.state.PendingToolCalls, e.ToolCall.ID); i >= 0 {
 			a.state.PendingToolCalls = slices.Delete(a.state.PendingToolCalls, i, i+1)
 		}
-	case AgentEnd:
+	case EventAgentEnd:
 		// Preparation can fail after polling but before the next turn starts.
 		a.steering.restorePending()
 		a.followUp.restorePending()
 		a.state.Err = e.Err
-	case TurnEnd:
+	case EventTurnEnd:
 		a.state.Err = e.Err
 	}
 	listeners := slices.Clone(a.listeners)
@@ -469,7 +469,7 @@ func (a *Agent) begin(ctx context.Context) context.Context {
 func (a *Agent) finish(err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	// Continue can take a batch and be canceled before AgentStart.
+	// Continue can take a batch and be canceled before EventAgentStart.
 	a.steering.restorePending()
 	a.followUp.restorePending()
 	a.cancel()

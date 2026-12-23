@@ -24,9 +24,9 @@ type SessionProjection struct {
 	hasLevel        bool
 }
 
-// BuildSessionProjection applies compaction and the latest edit for each
+// Projection applies compaction and the latest edit for each
 // message on the current branch. It never changes stored history.
-func (m *SessionManager) BuildSessionProjection() SessionProjection {
+func (m *SessionManager) Projection() SessionProjection {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.project(m.leafID)
@@ -42,19 +42,19 @@ func (m *SessionManager) project(leaf string) SessionProjection {
 	for _, i := range path {
 		e := m.entries[i]
 		switch e.Type {
-		case SessionModelChange:
+		case EntryModelChange:
 			p.Provider, p.ModelID = e.Provider, e.ModelID
-		case SessionMessage:
+		case EntryMessage:
 			if msg, ok := e.Message.(ai.AssistantMessage); ok && msg.Provider != "" && msg.Model != "" {
 				p.Provider, p.ModelID = msg.Provider, msg.Model
 			}
-		case SessionThinkingLevelChange:
+		case EntryThinkingLevelChange:
 			p.ThinkingLevel = e.ThinkingLevel
 			p.hasLevel = true
-		case SessionCompaction:
+		case EntryCompaction:
 			latest = i
 			invalidated = i
-		case SessionContextEdit:
+		case EntryContextEdit:
 			edits[e.TargetID] = e.Replacement
 			invalidated = i
 		}
@@ -73,7 +73,7 @@ func (m *SessionManager) project(leaf string) SessionProjection {
 			continue
 		}
 		e := m.entries[i]
-		if e.Type == SessionCompaction {
+		if e.Type == EntryCompaction {
 			p.add(e, nil, i)
 			continue
 		}
@@ -91,7 +91,7 @@ func (m *SessionManager) project(leaf string) SessionProjection {
 }
 
 func (p SessionProjection) checkpointLen() int {
-	if len(p.Entries) > 0 && p.Entries[0].SourceEntry.Type == SessionCompaction {
+	if len(p.Entries) > 0 && p.Entries[0].SourceEntry.Type == EntryCompaction {
 		return len(p.Entries[0].Messages)
 	}
 	return 0
@@ -116,9 +116,9 @@ func (p *SessionProjection) add(e SessionEntry, message ai.Message, index int) {
 // checkpoints on the discarded path are relevant in chronological order.
 func projectMessage(e SessionEntry, edits map[string][]ai.Content) ai.Message {
 	switch e.Type {
-	case SessionBranchSummary:
+	case EntryBranchSummary:
 		return summaryMessage(e, "Summary of previous branch:\n")
-	case SessionCompaction:
+	case EntryCompaction:
 		return summaryMessage(e, "Summary of earlier conversation:\n")
 	}
 	if replacement, ok := edits[e.ID]; ok {

@@ -70,7 +70,7 @@ func shell(cwd, name string) agent.Tool {
 			}
 			return result(text), nil
 		})
-	tool.ExecutionMode = agent.Sequential
+	tool.ExecutionMode = agent.ToolSequential
 	return tool
 }
 

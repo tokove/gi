@@ -123,7 +123,7 @@ func Write(cwd string) agent.Tool {
 			}
 			return result(fmt.Sprintf("Successfully wrote %d bytes.", len(data))), nil
 		})
-	tool.ExecutionMode = agent.Sequential
+	tool.ExecutionMode = agent.ToolSequential
 	return tool
 }
 
@@ -240,6 +240,6 @@ func Edit(cwd string) agent.Tool {
 			return result(fmt.Sprintf("Successfully applied %d replacement(s).", len(changes))), nil
 		})
 	tool.PrepareArguments = prepareEditArguments
-	tool.ExecutionMode = agent.Sequential
+	tool.ExecutionMode = agent.ToolSequential
 	return tool
 }

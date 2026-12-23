@@ -14,7 +14,7 @@ import (
 )
 
 func TestResetKeepsActiveInstructions(t *testing.T) {
-	a := agent.New(agent.Options{InitialState: agent.Context{
+	a := agent.New(agent.Config{InitialContext: agent.Context{
 		SystemPrompt: "base",
 		Messages: []ai.Message{
 			ai.SystemMessage{Text: "one"}, ai.User("forget"),
@@ -39,7 +39,7 @@ func TestResetKeepsActiveInstructions(t *testing.T) {
 
 func TestQueueModeDuringRun(t *testing.T) {
 	calls := 0
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{
 		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			if len(in.Messages) != 1+(calls-1)*3 {
@@ -48,21 +48,21 @@ func TestQueueModeDuringRun(t *testing.T) {
 			return reply(ai.StopReasonStop)
 		},
 	}})
-	if a.SteeringMode() != agent.OneAtATime || a.FollowUpMode() != agent.OneAtATime {
+	if a.SteeringMode() != agent.QueueOneAtATime || a.FollowUpMode() != agent.QueueOneAtATime {
 		t.Fatal("unexpected defaults")
 	}
 	a.Subscribe(func(e agent.Event) {
-		if e.Type == agent.TurnEnd && calls == 1 {
+		if e.Type == agent.EventTurnEnd && calls == 1 {
 			for range 2 {
 				a.Steer(ai.User("steer"))
 				a.FollowUp(ai.User("follow"))
 			}
-			a.SetSteeringMode(agent.All)
-			a.SetFollowUpMode(agent.All)
+			a.SetSteeringMode(agent.QueueAll)
+			a.SetFollowUpMode(agent.QueueAll)
 		}
 	})
 	if err := a.Prompt(context.Background(), "start"); err != nil || calls != 3 ||
-		a.SteeringMode() != agent.All || a.FollowUpMode() != agent.All {
+		a.SteeringMode() != agent.QueueAll || a.FollowUpMode() != agent.QueueAll {
 		t.Fatal(err, calls)
 	}
 }
@@ -91,8 +91,8 @@ func TestProviderSwitchWithExplicitOptions(t *testing.T) {
 					return reply(ai.StopReasonStop)
 				},
 			}
-			a := agent.New(agent.Options{LoopConfig: cfg})
-			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a})
+			a := agent.New(agent.Config{Loop: cfg})
+			s, err := agent.NewSession(agent.SessionConfig{Agent: a})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -112,7 +112,7 @@ func TestProviderSwitchWithExplicitOptions(t *testing.T) {
 			cfg.PrepareRequest = func(context.Context, agent.PrepareRequestContext) (agent.RequestUpdate, error) {
 				return agent.RequestUpdate{Model: &other}, nil
 			}
-			if err := agent.New(agent.Options{LoopConfig: cfg}).Prompt(ctx, "request"); err == nil || calls != 0 {
+			if err := agent.New(agent.Config{Loop: cfg}).Prompt(ctx, "request"); err == nil || calls != 0 {
 				t.Fatal("request override must fail before streaming")
 			}
 			cfg.PrepareRequest = nil
@@ -122,7 +122,7 @@ func TestProviderSwitchWithExplicitOptions(t *testing.T) {
 			cfg.PrepareNextTurn = func(context.Context, agent.TurnContext) (agent.TurnUpdate, error) {
 				return agent.TurnUpdate{Model: &other}, nil
 			}
-			if err := agent.New(agent.Options{LoopConfig: cfg}).Prompt(ctx, "next turn"); err == nil || calls != 1 {
+			if err := agent.New(agent.Config{Loop: cfg}).Prompt(ctx, "next turn"); err == nil || calls != 1 {
 				t.Fatal("turn override must fail before the second request")
 			}
 		})
@@ -156,7 +156,7 @@ func TestProviderSwitchUsesProviderDefaults(t *testing.T) {
 	}
 	first := ai.Model{Provider: "first", ID: "test", API: "fake"}
 	second := ai.Model{Provider: "second", ID: "test", API: "fake"}
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Model: first, Stream: models.StreamSimple}})
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{Model: first, Stream: models.StreamSimple}})
 	if err := a.Prompt(ctx, "one"); err != nil {
 		t.Fatal(err)
 	}
@@ -184,13 +184,13 @@ func TestAgentQueues(t *testing.T) {
 			return reply(ai.StopReasonStop, ai.TextContent{Text: "ok"})
 		},
 	}
-	a := agent.New(agent.Options{LoopConfig: cfg})
+	a := agent.New(agent.Config{Loop: cfg})
 	if err := a.Continue(ctx); !errors.Is(err, agent.ErrNoMessages) {
 		t.Fatal(err)
 	}
 	count := 0
 	off := a.Subscribe(func(e agent.Event) {
-		if e.Type != agent.MessageUpdate {
+		if e.Type != agent.EventMessageUpdate {
 			return
 		}
 		s := a.State()
@@ -279,18 +279,18 @@ func TestPendingInputSurvivesFailedTurnPreparation(t *testing.T) {
 				},
 			}
 			cfg.StreamOptions.APIKey = "test-key"
-			a = agent.New(agent.Options{LoopConfig: cfg, FollowUpMode: agent.All})
+			a = agent.New(agent.Config{Loop: cfg, FollowUpMode: agent.QueueAll})
 			enqueue = a.Steer
 			if mode == "follow-up" {
 				enqueue = a.FollowUp
 			}
-			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a})
+			s, err := agent.NewSession(agent.SessionConfig{Agent: a})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer s.Close()
 			err = s.Prompt(ctx, "start")
-			if err == nil || calls != 1 || len(s.SessionManager().BuildSessionContext()) != 2 {
+			if err == nil || calls != 1 || len(s.SessionManager().ContextMessages()) != 2 {
 				t.Fatal("expected one completed turn and a preparation error", err)
 			}
 			want := []string{"one", "two", "late"}
@@ -304,7 +304,7 @@ func TestPendingInputSurvivesFailedTurnPreparation(t *testing.T) {
 				t.Fatal(err)
 			}
 			var got []string
-			for _, m := range s.SessionManager().BuildSessionContext()[2:] {
+			for _, m := range s.SessionManager().ContextMessages()[2:] {
 				if user, ok := m.(ai.UserMessage); ok {
 					got = append(got, user.Content[0].(ai.TextContent).Text)
 				}
@@ -318,7 +318,7 @@ func TestPendingInputSurvivesFailedTurnPreparation(t *testing.T) {
 
 func TestRequestFailureKeepsDeliveredInputOutOfQueue(t *testing.T) {
 	cause := errors.New("request blocked")
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{
 		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 			t.Fatal("unexpected model request")
 			return nil
@@ -360,7 +360,7 @@ func TestAgentAbortAndExclusion(t *testing.T) {
 					})
 				},
 			}
-			a := agent.New(agent.Options{LoopConfig: cfg, InitialState: agent.Context{Tools: []agent.Tool{tool}}})
+			a := agent.New(agent.Config{Loop: cfg, InitialContext: agent.Context{Tools: []agent.Tool{tool}}})
 			done := make(chan error, 1)
 			go func() { done <- a.Prompt(ctx, "go") }()
 			select {
@@ -416,7 +416,7 @@ func TestIndependentAgents(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			a := agent.New(agent.Options{LoopConfig: cfg})
+			a := agent.New(agent.Config{Loop: cfg})
 			if err := a.Prompt(context.Background(), "go"); err != nil {
 				t.Error(err)
 			}

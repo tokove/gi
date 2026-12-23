@@ -95,9 +95,9 @@ func TestLoop(t *testing.T) {
 	}
 	var events []agent.EventType
 	input := agent.Context{SystemPrompt: "system", Tools: []agent.Tool{tool}}
-	added, err := agent.RunAgentLoop(context.Background(), []ai.Message{ai.User("original")}, input, cfg, func(e agent.Event) {
+	added, err := agent.RunLoop(context.Background(), []ai.Message{ai.User("original")}, input, cfg, func(e agent.Event) {
 		events = append(events, e.Type)
-		if e.Type == agent.AgentEnd && len(e.Messages) != 5 {
+		if e.Type == agent.EventAgentEnd && len(e.Messages) != 5 {
 			t.Error("missing messages")
 		}
 	})
@@ -105,12 +105,12 @@ func TestLoop(t *testing.T) {
 		t.Fatal(err, added)
 	}
 	want := []agent.EventType{
-		agent.AgentStart, agent.TurnStart, agent.MessageStart, agent.MessageEnd,
-		agent.MessageStart, agent.MessageEnd,
-		agent.MessageStart, agent.MessageUpdate, agent.MessageEnd,
-		agent.ToolExecutionStart, agent.ToolExecutionUpdate, agent.ToolExecutionEnd,
-		agent.MessageStart, agent.MessageEnd, agent.TurnEnd,
-		agent.TurnStart, agent.MessageStart, agent.MessageUpdate, agent.MessageEnd, agent.TurnEnd, agent.AgentEnd,
+		agent.EventAgentStart, agent.EventTurnStart, agent.EventMessageStart, agent.EventMessageEnd,
+		agent.EventMessageStart, agent.EventMessageEnd,
+		agent.EventMessageStart, agent.EventMessageUpdate, agent.EventMessageEnd,
+		agent.EventToolExecutionStart, agent.EventToolExecutionUpdate, agent.EventToolExecutionEnd,
+		agent.EventMessageStart, agent.EventMessageEnd, agent.EventTurnEnd,
+		agent.EventTurnStart, agent.EventMessageStart, agent.EventMessageUpdate, agent.EventMessageEnd, agent.EventTurnEnd, agent.EventAgentEnd,
 	}
 	if !slices.Equal(events, want) {
 		t.Fatal(events)
@@ -153,7 +153,7 @@ func TestRequestAPIKey(t *testing.T) {
 		},
 	}
 	input := agent.Context{Messages: []ai.Message{ai.User("start")}}
-	_, err := agent.RunAgentLoopContinue(context.Background(), input, cfg, nil)
+	_, err := agent.ContinueLoop(context.Background(), input, cfg, nil)
 	if err != nil || strings.Join(stages, ",") != "convert,p,stream,convert,p,stream" {
 		t.Fatal(err, stages)
 	}
@@ -175,7 +175,7 @@ func TestCancelAPIKeyLookup(t *testing.T) {
 			return nil
 		},
 	}
-	msgs, err := agent.RunAgentLoop(ctx, []ai.Message{ai.User("start")}, agent.Context{}, cfg, nil)
+	msgs, err := agent.RunLoop(ctx, []ai.Message{ai.User("start")}, agent.Context{}, cfg, nil)
 	if !errors.Is(err, context.Canceled) || len(msgs) != 2 || msgs[1].(ai.AssistantMessage).StopReason != ai.StopReasonAborted {
 		t.Fatal(err, msgs)
 	}
@@ -219,7 +219,7 @@ func TestToolPolicy(t *testing.T) {
 				FinishTurn: func(context.Context, agent.TurnContext) (agent.TurnDecision, error) { return agent.EndTurn, nil },
 			}
 			input := agent.Context{Tools: []agent.Tool{tool}, Messages: []ai.Message{ai.User("go")}}
-			messages, err := agent.RunAgentLoopContinue(context.Background(), input, cfg, nil)
+			messages, err := agent.ContinueLoop(context.Background(), input, cfg, nil)
 			if err != nil || len(messages) < 3 {
 				t.Fatal(messages, err)
 			}
@@ -241,7 +241,7 @@ func TestToolPolicy(t *testing.T) {
 }
 
 func TestToolOrdering(t *testing.T) {
-	for _, mode := range []agent.ToolExecutionMode{agent.Parallel, agent.Sequential} {
+	for _, mode := range []agent.ToolExecutionMode{agent.ToolParallel, agent.ToolSequential} {
 		t.Run(string(mode), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
@@ -249,7 +249,7 @@ func TestToolOrdering(t *testing.T) {
 			tool.ExecutionMode = mode
 			secondDone := make(chan struct{})
 			tool.Execute = func(ctx context.Context, id string, _ map[string]any, _ func(agent.ToolResult)) (agent.ToolResult, error) {
-				if mode == agent.Parallel && id == "a" {
+				if mode == agent.ToolParallel && id == "a" {
 					select {
 					case <-secondDone:
 					case <-ctx.Done():
@@ -268,19 +268,19 @@ func TestToolOrdering(t *testing.T) {
 			}}
 			var finished, recorded []string
 			input := agent.Context{Tools: []agent.Tool{tool}}
-			_, err := agent.RunAgentLoop(ctx, []ai.Message{ai.User("go")}, input, cfg, func(e agent.Event) {
-				if e.Type == agent.ToolExecutionEnd {
+			_, err := agent.RunLoop(ctx, []ai.Message{ai.User("go")}, input, cfg, func(e agent.Event) {
+				if e.Type == agent.EventToolExecutionEnd {
 					finished = append(finished, e.ToolCall.ID)
 					if e.ToolCall.ID == "b" {
 						close(secondDone)
 					}
 				}
-				if r, ok := e.Message.(ai.ToolResultMessage); ok && e.Type == agent.MessageEnd {
+				if r, ok := e.Message.(ai.ToolResultMessage); ok && e.Type == agent.EventMessageEnd {
 					recorded = append(recorded, r.ToolCallID)
 				}
 			})
 			want := "ab"
-			if mode == agent.Parallel {
+			if mode == agent.ToolParallel {
 				want = "ba"
 			}
 			if err != nil || strings.Join(finished, "") != want || strings.Join(recorded, "") != "ab" {
@@ -307,7 +307,7 @@ func TestCancelBeforeExecution(t *testing.T) {
 			return agent.BeforeToolCallResult{}, nil
 		},
 	}
-	messages, err := agent.RunAgentLoop(ctx, []ai.Message{ai.User("run")}, agent.Context{Tools: []agent.Tool{tool}}, cfg, nil)
+	messages, err := agent.RunLoop(ctx, []ai.Message{ai.User("run")}, agent.Context{Tools: []agent.Tool{tool}}, cfg, nil)
 	if !errors.Is(err, context.Canceled) || len(messages) != 5 {
 		t.Fatal(messages, err)
 	}
@@ -327,11 +327,11 @@ func TestModelFailure(t *testing.T) {
 	}}
 	var events []agent.EventType
 	input := agent.Context{Messages: []ai.Message{ai.User("continue")}}
-	messages, err := agent.RunAgentLoopContinue(context.Background(), input, cfg, func(e agent.Event) { events = append(events, e.Type) })
+	messages, err := agent.ContinueLoop(context.Background(), input, cfg, func(e agent.Event) { events = append(events, e.Type) })
 	if !errors.Is(err, cause) || len(messages) != 1 || messages[0].(ai.AssistantMessage).StopReason != ai.StopReasonError {
 		t.Fatal(messages, err)
 	}
-	want := []agent.EventType{agent.AgentStart, agent.TurnStart, agent.MessageStart, agent.MessageEnd, agent.TurnEnd, agent.AgentEnd}
+	want := []agent.EventType{agent.EventAgentStart, agent.EventTurnStart, agent.EventMessageStart, agent.EventMessageEnd, agent.EventTurnEnd, agent.EventAgentEnd}
 	if !slices.Equal(events, want) {
 		t.Fatal(events)
 	}
@@ -404,13 +404,13 @@ func TestTurnAndRequestUpdates(t *testing.T) {
 			return reply(ai.StopReasonStop, ai.TextContent{Text: "answer"})
 		},
 	}
-	a = agent.New(agent.Options{LoopConfig: cfg})
+	a = agent.New(agent.Config{Loop: cfg})
 	a.Subscribe(func(e agent.Event) {
-		if e.Type == agent.TurnStart || e.Type == agent.TurnEnd {
+		if e.Type == agent.EventTurnStart || e.Type == agent.EventTurnEnd {
 			order = append(order, string(e.Type))
 		}
 	})
-	session, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a})
+	session, err := agent.NewSession(agent.SessionConfig{Agent: a})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +421,7 @@ func TestTurnAndRequestUpdates(t *testing.T) {
 	if strings.Join(order, ",") != "turn_start,prepare,stream,turn_end,next,turn_start,prepare,stream,turn_end" {
 		t.Fatal(order)
 	}
-	if a.State().Model.ID != "base" || a.State().ThinkingLevel != ai.ThinkingHigh || len(a.PeekQueuedMessages()) != 1 || len(session.SessionManager().BuildSessionContext()) != 5 {
+	if a.State().Model.ID != "base" || a.State().ThinkingLevel != ai.ThinkingHigh || len(a.PeekQueuedMessages()) != 1 || len(session.SessionManager().ContextMessages()) != 5 {
 		t.Fatal(a.State())
 	}
 }
@@ -460,13 +460,13 @@ func TestPreparationStopsBeforeNextRequest(t *testing.T) {
 			if stage == "cancel" {
 				want = context.Canceled
 			}
-			_, err := agent.RunAgentLoop(ctx, []ai.Message{ai.User("go")}, agent.Context{}, cfg, func(e agent.Event) {
+			_, err := agent.RunLoop(ctx, []ai.Message{ai.User("go")}, agent.Context{}, cfg, func(e agent.Event) {
 				switch e.Type {
-				case agent.TurnStart:
+				case agent.EventTurnStart:
 					starts++
-				case agent.TurnEnd:
+				case agent.EventTurnEnd:
 					ends++
-				case agent.AgentEnd:
+				case agent.EventAgentEnd:
 					if !errors.Is(e.Err, want) {
 						t.Error(e.Err)
 					}

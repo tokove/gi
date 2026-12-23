@@ -13,21 +13,21 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-// FileModelsStore is a JSON-backed ai.CatalogStore. Use a separate private
+// FileCatalogStore is a JSON-backed ai.CatalogStore. Use a separate private
 // directory per account. Each provider has its own file. Concurrent writers
 // replace complete snapshots; the last successful rename wins. Cancellation
 // is checked before I/O and before committing a replacement.
-type FileModelsStore struct {
+type FileCatalogStore struct {
 	dir string
 }
 
-// NewFileModelsStore creates no files until the first write. The host owns
+// NewFileCatalogStore creates no files until the first write. The host owns
 // the directory and must keep it private and stable while in use.
-func NewFileModelsStore(dir string) *FileModelsStore {
-	return &FileModelsStore{dir: dir}
+func NewFileCatalogStore(dir string) *FileCatalogStore {
+	return &FileCatalogStore{dir: dir}
 }
 
-func (s *FileModelsStore) path(providerID string) (string, error) {
+func (s *FileCatalogStore) path(providerID string) (string, error) {
 	if s.dir == "" || providerID == "" {
 		return "", errors.New("agent: missing catalog directory or provider ID")
 	}
@@ -36,7 +36,7 @@ func (s *FileModelsStore) path(providerID string) (string, error) {
 }
 
 // Read returns an independent snapshot, or nil when no file exists.
-func (s *FileModelsStore) Read(ctx context.Context, providerID string) (*ai.CatalogEntry, error) {
+func (s *FileCatalogStore) Read(ctx context.Context, providerID string) (*ai.CatalogEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (s *FileModelsStore) Read(ctx context.Context, providerID string) (*ai.Cata
 }
 
 // Write replaces one provider's catalog. Request headers are never persisted.
-func (s *FileModelsStore) Write(ctx context.Context, providerID string, entry ai.CatalogEntry) error {
+func (s *FileCatalogStore) Write(ctx context.Context, providerID string, entry ai.CatalogEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -108,7 +108,7 @@ func (s *FileModelsStore) Write(ctx context.Context, providerID string, entry ai
 }
 
 // Delete removes just this provider's cached catalog. Missing files are ignored.
-func (s *FileModelsStore) Delete(ctx context.Context, providerID string) error {
+func (s *FileCatalogStore) Delete(ctx context.Context, providerID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

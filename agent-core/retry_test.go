@@ -51,8 +51,8 @@ func TestSessionAPIKeyPerAttempt(t *testing.T) {
 			return reply(ai.StopReasonStop)
 		},
 	}
-	a := agent.New(agent.Options{LoopConfig: cfg})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
+	a := agent.New(agent.Config{Loop: cfg})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestSessionAPIKeyPerAttempt(t *testing.T) {
 
 func TestRetryRebuildsPreparedMessages(t *testing.T) {
 	calls := 0
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{
 		PrepareRequest: func(_ context.Context, req agent.PrepareRequestContext) (agent.RequestUpdate, error) {
 			req.Context.Messages = append(req.Context.Messages, ai.User("temporary"))
 			return agent.RequestUpdate{Context: &req.Context}, nil
@@ -80,7 +80,7 @@ func TestRetryRebuildsPreparedMessages(t *testing.T) {
 			return reply(ai.StopReasonStop)
 		},
 	}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 2}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestRetryRebuildsPreparedMessages(t *testing.T) {
 	if err := s.Prompt(context.Background(), "start"); err != nil || calls != 3 {
 		t.Fatal(calls, err)
 	}
-	if got := s.SessionManager().BuildSessionContext(); len(got) != 2 || got[1].Role() != "assistant" {
+	if got := s.SessionManager().ContextMessages(); len(got) != 2 || got[1].Role() != "assistant" {
 		t.Fatal(got)
 	}
 }
@@ -137,15 +137,15 @@ func TestSessionRequestMessagesStayLocal(t *testing.T) {
 				return agent.TurnUpdate{Context: &turn.Context, Messages: []ai.Message{ai.User("prepared")}}, nil
 			}
 		}
-		a := agent.New(agent.Options{LoopConfig: cfg})
+		a := agent.New(agent.Config{Loop: cfg})
 		if replace {
 			a.Subscribe(func(e agent.Event) {
-				if e.Type == agent.AutoRetryStart {
+				if e.Type == agent.EventAutoRetryStart {
 					a.Steer(ai.User("queued"))
 				}
 			})
 		}
-		s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
+		s, err := agent.NewSession(agent.SessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +156,7 @@ func TestSessionRequestMessagesStayLocal(t *testing.T) {
 		if replace {
 			want += 2
 		}
-		if got := s.SessionManager().BuildSessionContext(); len(got) != want || got[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "original" {
+		if got := s.SessionManager().ContextMessages(); len(got) != want || got[0].(ai.UserMessage).Content[0].(ai.TextContent).Text != "original" {
 			t.Fatal("request changed history", got)
 		}
 		if err := s.Close(); err != nil {
@@ -172,7 +172,7 @@ func TestRetryAfterTool(t *testing.T) {
 		executions++
 		return agent.ToolResult{Content: []ai.Content{ai.TextContent{Text: "done"}}}, nil
 	}
-	a := agent.New(agent.Options{InitialState: agent.Context{Tools: []agent.Tool{tool}}, LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{InitialContext: agent.Context{Tools: []agent.Tool{tool}}, Loop: agent.LoopConfig{
 		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			switch calls {
@@ -187,7 +187,7 @@ func TestRetryAfterTool(t *testing.T) {
 			return reply(ai.StopReasonStop, ai.TextContent{Text: "final"})
 		},
 	}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,15 +195,15 @@ func TestRetryAfterTool(t *testing.T) {
 	var events []agent.EventType
 	a.Subscribe(func(e agent.Event) {
 		switch e.Type {
-		case agent.AgentEnd:
+		case agent.EventAgentEnd:
 			if e.WillRetry != (e.Err != nil) {
 				t.Error(e)
 			}
-		case agent.AutoRetryStart:
+		case agent.EventAutoRetryStart:
 			if e.Attempt != 1 || e.MaxAttempts != 1 || e.Err != io.ErrUnexpectedEOF {
 				t.Error(e)
 			}
-		case agent.AutoRetryEnd:
+		case agent.EventAutoRetryEnd:
 			if !e.Success || e.Attempt != 1 {
 				t.Error(e)
 			}
@@ -215,13 +215,13 @@ func TestRetryAfterTool(t *testing.T) {
 	if err := s.Prompt(context.Background(), "lookup"); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 3 || executions != 1 || !slices.Equal(events, []agent.EventType{agent.AgentEnd, agent.AutoRetryStart, agent.AutoRetryEnd, agent.AgentEnd}) {
+	if calls != 3 || executions != 1 || !slices.Equal(events, []agent.EventType{agent.EventAgentEnd, agent.EventAutoRetryStart, agent.EventAutoRetryEnd, agent.EventAgentEnd}) {
 		t.Fatal(calls, executions, events)
 	}
 	m := s.SessionManager()
 	entries := m.Entries()
 	i := len(entries) - 2
-	if entries[i].Type != agent.SessionContextEdit || entries[i].TargetID != entries[i-1].ID || entries[i-1].Message.(ai.AssistantMessage).StopReason != ai.StopReasonError || len(m.BuildSessionContext()) != 5 || len(a.State().Messages) != 5 {
+	if entries[i].Type != agent.EntryContextEdit || entries[i].TargetID != entries[i-1].ID || entries[i-1].Message.(ai.AssistantMessage).StopReason != ai.StopReasonError || len(m.ContextMessages()) != 5 || len(a.State().Messages) != 5 {
 		t.Fatal(entries)
 	}
 }
@@ -249,20 +249,20 @@ func TestSessionRetryLimits(t *testing.T) {
 				cfg.StreamOptions.APIKey = "fallback"
 				cfg.GetAPIKey = func(context.Context, string) (string, error) { return "", cause }
 			}
-			a := agent.New(agent.Options{LoopConfig: cfg})
-			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: p})
+			a := agent.New(agent.Config{Loop: cfg})
+			s, err := agent.NewSession(agent.SessionConfig{Agent: a, Retry: p})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer s.Close()
 			a.Subscribe(func(e agent.Event) {
-				if e.Type == agent.AutoRetryEnd {
+				if e.Type == agent.EventAutoRetryEnd {
 					ends++
 					if e.Success {
 						t.Error("false success")
 					}
 				}
-				if e.Type == agent.AutoRetryStart && mode == "abort" {
+				if e.Type == agent.EventAutoRetryStart && mode == "abort" {
 					if e.Delay != 2*time.Second || e.MaxAttempts != 3 || !errors.Is(a.Continue(context.Background()), agent.ErrBusy) {
 						t.Error(e)
 					}
@@ -298,7 +298,7 @@ func TestSummaryRetries(t *testing.T) {
 			first := appendMessage(t, &m, ai.User("old"))
 			appendMessage(t, &m, ai.User("next"))
 			calls := 0
-			a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+			a := agent.New(agent.Config{Loop: agent.LoopConfig{
 				GetAPIKey: func(context.Context, string) (string, error) {
 					t.Error("summary invoked the assistant loop key lookup")
 					return "", nil
@@ -311,7 +311,7 @@ func TestSummaryRetries(t *testing.T) {
 					return reply(ai.StopReasonStop, ai.TextContent{Text: "summary"})
 				},
 			}})
-			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+			s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -328,7 +328,7 @@ func TestSummaryRetries(t *testing.T) {
 				_, err = s.NavigateTreeWithSummary(context.Background(), first, compaction.BranchSummaryOptions{})
 			}
 			e, _ := m.Entry(m.LeafID())
-			if err != nil || calls != 2 || e.Summary != "summary" || !slices.Equal(events, []agent.EventType{agent.SummarizationRetryScheduled, agent.SummarizationRetryAttemptStart, agent.SummarizationRetryFinished}) {
+			if err != nil || calls != 2 || e.Summary != "summary" || !slices.Equal(events, []agent.EventType{agent.EventSummarizationRetryScheduled, agent.EventSummarizationRetryAttemptStart, agent.EventSummarizationRetryFinished}) {
 				t.Fatal(err, calls, e, events)
 			}
 		})
@@ -337,7 +337,7 @@ func TestSummaryRetries(t *testing.T) {
 
 func TestRetryKeepsTurnRestrictions(t *testing.T) {
 	calls := 0
-	a := agent.New(agent.Options{InitialState: agent.Context{Tools: []agent.Tool{lookup()}}, LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{InitialContext: agent.Context{Tools: []agent.Tool{lookup()}}, Loop: agent.LoopConfig{
 		FinishTurn: func(context.Context, agent.TurnContext) (agent.TurnDecision, error) {
 			if calls == 1 {
 				return agent.ContinueTurn, nil
@@ -360,7 +360,7 @@ func TestRetryKeepsTurnRestrictions(t *testing.T) {
 			return reply(ai.StopReasonStop, ai.TextContent{Text: "ok"})
 		},
 	}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Retry: &ai.RetryPolicy{Enabled: true, MaxRetries: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

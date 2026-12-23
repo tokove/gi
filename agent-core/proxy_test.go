@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -76,7 +78,7 @@ data: {"type":"done","reason":"toolUse","usage":{"input":10,"totalTokens":12,"co
 	opts.APIKey = "private"
 	opts.Transport = "sse"
 	opts.Metadata = map[string]any{"key": "value"}
-	opts.SamplingParams = map[string]any{"top_p": 0.9}
+	opts.SamplingOverrides = ai.SamplingParams{"top_p": 0.9}
 	opts.DisableContinuation = true
 	opts.MaxTokens = 200
 	opts.SessionID = "s"
@@ -148,5 +150,121 @@ func TestProxyCancel(t *testing.T) {
 	m, err := stream.Result()
 	if !errors.Is(err, context.Canceled) || m.StopReason != ai.StopReasonAborted {
 		t.Fatal(m, err)
+	}
+}
+
+func TestProxySamplingMerge(t *testing.T) {
+	cases := []struct {
+		name        string
+		request     ai.SamplingParams
+		overrides   ai.SamplingParams
+		wantPresent bool
+		want        map[string]any
+	}{
+		{
+			name:        "both_nil",
+			request:     nil,
+			overrides:   nil,
+			wantPresent: false,
+		},
+		{
+			name:        "empty_request",
+			request:     ai.SamplingParams{},
+			overrides:   nil,
+			wantPresent: true,
+			want:        map[string]any{},
+		},
+		{
+			name:        "empty_override",
+			request:     nil,
+			overrides:   ai.SamplingParams{},
+			wantPresent: true,
+			want:        map[string]any{},
+		},
+		{
+			name:        "both_empty",
+			request:     ai.SamplingParams{},
+			overrides:   ai.SamplingParams{},
+			wantPresent: true,
+			want:        map[string]any{},
+		},
+		{
+			name:        "request_only",
+			request:     ai.SamplingParams{"top_p": 0.8, "seed": 7.0},
+			overrides:   nil,
+			wantPresent: true,
+			want:        map[string]any{"top_p": 0.8, "seed": 7.0},
+		},
+		{
+			name:        "override_only",
+			request:     nil,
+			overrides:   ai.SamplingParams{"top_k": 40.0},
+			wantPresent: true,
+			want:        map[string]any{"top_k": 40.0},
+		},
+		{
+			name:        "disjoint_keys",
+			request:     ai.SamplingParams{"top_p": 0.8},
+			overrides:   ai.SamplingParams{"top_k": 40.0},
+			wantPresent: true,
+			want:        map[string]any{"top_p": 0.8, "top_k": 40.0},
+		},
+		{
+			name:        "overlapping_keys",
+			request:     ai.SamplingParams{"top_p": 0.8, "seed": 7.0},
+			overrides:   ai.SamplingParams{"top_p": 0.95, "top_k": 20.0},
+			wantPresent: true,
+			want:        map[string]any{"top_p": 0.95, "seed": 7.0, "top_k": 20.0},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reqBefore := maps.Clone(tc.request)
+			overBefore := maps.Clone(tc.overrides)
+
+			var gotOptions map[string]json.RawMessage
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload struct {
+					Options map[string]json.RawMessage `json:"options"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+				}
+				gotOptions = payload.Options
+				io.WriteString(w, "data: {\"type\":\"start\"}\ndata: {\"type\":\"done\",\"reason\":\"stop\"}\n")
+			}))
+			defer server.Close()
+
+			opts := agent.ProxyStreamOptions{
+				SimpleStreamOptions: ai.SimpleStreamOptions{
+					StreamOptions: ai.StreamOptions{SamplingParams: tc.request},
+				},
+				ProxyURL:          server.URL,
+				SamplingOverrides: tc.overrides,
+			}
+			if _, err := agent.StreamProxy(context.Background(), ai.Model{ID: "m"}, ai.Context{}, opts).Result(); err != nil {
+				t.Fatal(err)
+			}
+
+			raw, present := gotOptions["samplingParams"]
+			if present != tc.wantPresent {
+				t.Fatalf("samplingParams present = %v (raw=%s), want %v", present, raw, tc.wantPresent)
+			}
+			if tc.wantPresent {
+				var decoded map[string]any
+				if err := json.Unmarshal(raw, &decoded); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(decoded, tc.want) {
+					t.Fatalf("samplingParams = %#v, want %#v", decoded, tc.want)
+				}
+			}
+			if !reflect.DeepEqual(tc.request, reqBefore) {
+				t.Fatalf("request map mutated: got %#v, want %#v", tc.request, reqBefore)
+			}
+			if !reflect.DeepEqual(tc.overrides, overBefore) {
+				t.Fatalf("overrides map mutated: got %#v, want %#v", tc.overrides, overBefore)
+			}
+		})
 	}
 }

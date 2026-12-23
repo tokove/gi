@@ -47,10 +47,10 @@ func TestOverflowRecovery(t *testing.T) {
 			if mode == "limit" {
 				cfg.StreamOptions.MaxTokens = 5
 			}
-			a := agent.New(agent.Options{InitialState: agent.Context{Messages: []ai.Message{
+			a := agent.New(agent.Config{InitialContext: agent.Context{Messages: []ai.Message{
 				ai.User("old"), ai.AssistantMessage{StopReason: ai.StopReasonStop, Content: []ai.Content{ai.TextContent{Text: "kept"}}},
-			}}, LoopConfig: cfg})
-			s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+			}}, Loop: cfg})
+			s, err := agent.NewSession(agent.SessionConfig{
 				Agent: a, Compaction: &compaction.Settings{Enabled: mode != "disabled", KeepRecentTokens: 2},
 				Retry: &ai.RetryPolicy{},
 				Summarize: func(_ context.Context, prefix []ai.Message) (string, error) {
@@ -72,9 +72,9 @@ func TestOverflowRecovery(t *testing.T) {
 			var ends []agent.Event
 			a.Subscribe(func(e agent.Event) {
 				switch e.Type {
-				case agent.AutoRetryStart:
+				case agent.EventAutoRetryStart:
 					t.Fatal("overflow retried as transient")
-				case agent.CompactionStart:
+				case agent.EventCompactionStart:
 					if e.Reason != agent.CompactionOverflow {
 						t.Fatal(e)
 					}
@@ -82,7 +82,7 @@ func TestOverflowRecovery(t *testing.T) {
 					if mode == "cancel" {
 						a.Abort()
 					}
-				case agent.CompactionEnd:
+				case agent.EventCompactionEnd:
 					ends = append(ends, e)
 					if e.Compaction != nil && s.SessionManager().LeafID() != e.Compaction.ID {
 						t.Fatal("event before commit")
@@ -103,7 +103,7 @@ func TestOverflowRecovery(t *testing.T) {
 				if mode == "cancel" {
 					want = context.Canceled
 				}
-				if calls != 1 || !errors.Is(err, want) || len(ends) != 1 || ends[0].Success || ends[0].WillRetry || ends[0].Aborted != (mode == "cancel") || len(m.BuildSessionContext()) != 3 {
+				if calls != 1 || !errors.Is(err, want) || len(ends) != 1 || ends[0].Success || ends[0].WillRetry || ends[0].Aborted != (mode == "cancel") || len(m.ContextMessages()) != 3 {
 					t.Fatal(calls, err, ends)
 				}
 				return
@@ -126,7 +126,7 @@ func TestOverflowRecovery(t *testing.T) {
 			}
 			entries := m.Entries()
 			i := len(entries) - 3
-			if entries[i].Type != agent.SessionContextEdit || entries[i].TargetID != entries[i-1].ID || entries[i+1].Type != agent.SessionCompaction || len(m.BuildSessionContext()) != 4 {
+			if entries[i].Type != agent.EntryContextEdit || entries[i].TargetID != entries[i-1].ID || entries[i+1].Type != agent.EntryCompaction || len(m.ContextMessages()) != 4 {
 				t.Fatal(entries)
 			}
 		})
@@ -151,8 +151,8 @@ func TestOverflowSummaryRejectionStopsRecovery(t *testing.T) {
 			return failStream(ai.ErrContextOverflow)
 		},
 	}
-	a := agent.New(agent.Options{LoopConfig: cfg})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Compaction: &compaction.Settings{Enabled: true, KeepRecentTokens: 100}})
+	a := agent.New(agent.Config{Loop: cfg})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Settings{Enabled: true, KeepRecentTokens: 100}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestOverflowSummaryRejectionStopsRecovery(t *testing.T) {
 		t.Fatal(calls, summaries)
 	}
 	for _, e := range s.SessionManager().Entries() {
-		if e.Type == agent.SessionCompaction {
+		if e.Type == agent.EntryCompaction {
 			t.Fatal("rejected summary committed")
 		}
 	}
@@ -225,8 +225,8 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 				cfg.Model.ContextWindow = 100
 				settings.KeepRecentTokens = 20000
 			}
-			a := agent.New(agent.Options{InitialState: initial, LoopConfig: cfg})
-			opts := agent.AgentSessionConfig{Agent: a, Compaction: &settings}
+			a := agent.New(agent.Config{InitialContext: initial, Loop: cfg})
+			opts := agent.SessionConfig{Agent: a, Compaction: &settings}
 			if mode == "custom" {
 				opts.Summarize = func(_ context.Context, msgs []ai.Message) (string, error) {
 					summaries++
@@ -236,14 +236,14 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 					return "recap", nil
 				}
 			}
-			s, err := agent.NewAgentSession(opts)
+			s, err := agent.NewSession(opts)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer s.Close()
 			err = s.Prompt(context.Background(), text, images...)
 			m := s.SessionManager()
-			entries := m.GetBranch("")
+			entries := m.BranchEntries("")
 			switch mode {
 			case "disabled", "short", "image", "failed", "below retention":
 				want := 0
@@ -253,11 +253,11 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 				visible := 1
 				if mode == "disabled" {
 					visible = 2
-				} else if entries[len(entries)-1].Type != agent.SessionContextEdit ||
+				} else if entries[len(entries)-1].Type != agent.EntryContextEdit ||
 					entries[len(entries)-2].Message.(ai.AssistantMessage).Text() != "partial" {
 					t.Fatal("the failed attempt should remain in history only")
 				}
-				if !errors.Is(err, ai.ErrContextOverflow) || calls != 1 || summaries != want || len(m.BuildSessionContext()) != visible {
+				if !errors.Is(err, ai.ErrContextOverflow) || calls != 1 || summaries != want || len(m.ContextMessages()) != visible {
 					t.Fatal(err, calls, summaries)
 				}
 				return
@@ -285,12 +285,12 @@ func TestSingleInputOverflowRecovery(t *testing.T) {
 func TestCompactionReasons(t *testing.T) {
 	for _, reason := range []agent.CompactionReason{agent.CompactionManual, agent.CompactionThreshold} {
 		t.Run(string(reason), func(t *testing.T) {
-			a := agent.New(agent.Options{InitialState: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}}, LoopConfig: agent.LoopConfig{
+			a := agent.New(agent.Config{InitialContext: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}}, Loop: agent.LoopConfig{
 				Model: ai.Model{ContextWindow: 10}, Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 					return reply(ai.StopReasonStop)
 				},
 			}})
-			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Compaction: &compaction.Settings{Enabled: true, ReserveTokens: 9, KeepRecentTokens: 1},
+			s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Settings{Enabled: true, ReserveTokens: 9, KeepRecentTokens: 1},
 				Summarize: func(context.Context, []ai.Message) (string, error) { return "summary", nil },
 			})
 			if err != nil {
@@ -299,7 +299,7 @@ func TestCompactionReasons(t *testing.T) {
 			defer s.Close()
 			var events []agent.Event
 			a.Subscribe(func(e agent.Event) {
-				if e.Type == agent.CompactionStart || e.Type == agent.CompactionEnd {
+				if e.Type == agent.EventCompactionStart || e.Type == agent.EventCompactionEnd {
 					events = append(events, e)
 				}
 			})
@@ -321,7 +321,7 @@ func TestPostRunQueueAndSettlement(t *testing.T) {
 			calls, settled := 0, 0
 			cause := errors.New("summary unavailable")
 			var a *agent.Agent
-			a = agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+			a = agent.New(agent.Config{Loop: agent.LoopConfig{
 				Model: ai.Model{ContextWindow: 100},
 				Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 					calls++
@@ -345,7 +345,7 @@ func TestPostRunQueueAndSettlement(t *testing.T) {
 				a.Steer(ai.User("first"))
 				a.Steer(ai.User("second"))
 			}
-			s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+			s, err := agent.NewSession(agent.SessionConfig{
 				Agent: a, Compaction: &compaction.Settings{Enabled: true, KeepRecentTokens: 1, ReserveTokens: 20},
 				Summarize: func(context.Context, []ai.Message) (string, error) {
 					switch mode {
@@ -371,13 +371,13 @@ func TestPostRunQueueAndSettlement(t *testing.T) {
 					t.Error("event after settlement", e.Type)
 				}
 				switch e.Type {
-				case agent.AgentEnd:
+				case agent.EventAgentEnd:
 					if mode == "agent_end" && calls == 1 {
 						queue()
 					}
-				case agent.CompactionEnd:
+				case agent.EventCompactionEnd:
 					end = e
-				case agent.AgentSettled:
+				case agent.EventAgentSettled:
 					settled++
 					if e.Aborted != (mode == "cancel") || a.HasQueuedMessages() {
 						t.Error(e)

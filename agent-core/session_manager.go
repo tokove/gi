@@ -17,13 +17,13 @@ import (
 type SessionEntryType string
 
 const (
-	SessionModelChange         SessionEntryType = "model_change"
-	SessionThinkingLevelChange SessionEntryType = "thinking_level_change"
-	SessionMessage             SessionEntryType = "message"
-	SessionCompaction          SessionEntryType = "compaction"
-	SessionContextEdit         SessionEntryType = "context_edit"
-	SessionBranchSummary       SessionEntryType = "branch_summary"
-	SessionUsage               SessionEntryType = "usage"
+	EntryModelChange         SessionEntryType = "model_change"
+	EntryThinkingLevelChange SessionEntryType = "thinking_level_change"
+	EntryMessage             SessionEntryType = "message"
+	EntryCompaction          SessionEntryType = "compaction"
+	EntryContextEdit         SessionEntryType = "context_edit"
+	EntryBranchSummary       SessionEntryType = "branch_summary"
+	EntryUsage               SessionEntryType = "usage"
 )
 
 // SessionEntry is one immutable history record. IDs are
@@ -71,7 +71,7 @@ func (m *SessionManager) Entries() []SessionEntry {
 
 func (m *SessionManager) append(e SessionEntry) string {
 	if e.Type == "" {
-		e.Type = SessionMessage
+		e.Type = EntryMessage
 	}
 	n := len(m.entries)
 	e.ID = strconv.Itoa(n + 1)
@@ -160,9 +160,9 @@ func (m *SessionManager) path(leaf string) []int {
 	return path
 }
 
-// GetBranch returns the path to leafID, or the active path for an empty ID.
+// BranchEntries returns the path to leafID, or the active path for an empty ID.
 // An unknown ID returns an empty path.
-func (m *SessionManager) GetBranch(leafID string) []SessionEntry {
+func (m *SessionManager) BranchEntries(leafID string) []SessionEntry {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if leafID == "" {
@@ -224,7 +224,7 @@ func (m *SessionManager) AppendUsage(kind, provider, modelID string, usage ai.Us
 	if m.attached {
 		return "", ErrBusy
 	}
-	return m.append(SessionEntry{Type: SessionUsage, Kind: kind, Provider: provider, ModelID: modelID, Usage: usage, Note: note}), nil
+	return m.append(SessionEntry{Type: EntryUsage, Kind: kind, Provider: provider, ModelID: modelID, Usage: usage, Note: note}), nil
 }
 
 // AppendModelChange records only the model identity on a detached manager.
@@ -241,7 +241,7 @@ func (m *SessionManager) AppendModelChange(provider, modelID string) (string, er
 }
 
 func (m *SessionManager) appendModel(provider, modelID string) string {
-	return m.append(SessionEntry{Type: SessionModelChange, Provider: provider, ModelID: modelID})
+	return m.append(SessionEntry{Type: EntryModelChange, Provider: provider, ModelID: modelID})
 }
 
 // AppendThinkingLevelChange records a reasoning preference on a detached manager.
@@ -258,7 +258,7 @@ func (m *SessionManager) AppendThinkingLevelChange(level ai.ThinkingLevel) (stri
 }
 
 func (m *SessionManager) appendLevel(level ai.ThinkingLevel) string {
-	return m.append(SessionEntry{Type: SessionThinkingLevelChange, ThinkingLevel: level})
+	return m.append(SessionEntry{Type: EntryThinkingLevelChange, ThinkingLevel: level})
 }
 
 // BranchWithSummary selects a new parent and appends a host-supplied summary
@@ -281,7 +281,7 @@ func (m *SessionManager) BranchWithSummary(parentID, summary string) (string, er
 func (m *SessionManager) branchWithSummary(parentID string, result compaction.Result) string {
 	from := m.leafID
 	m.leafID = parentID
-	return m.append(SessionEntry{Type: SessionBranchSummary, FromID: from, Summary: result.Summary, Usage: result.Usage, Details: result.Details})
+	return m.append(SessionEntry{Type: EntryBranchSummary, FromID: from, Summary: result.Summary, Usage: result.Usage, Details: result.Details})
 }
 
 // AppendContextEdit changes the model-facing content of a message on the
@@ -310,7 +310,7 @@ func (m *SessionManager) AppendContextEdit(targetID string, replacement []ai.Con
 	default:
 		return "", errors.New("agent: entry does not contain editable content")
 	}
-	return m.append(SessionEntry{Type: SessionContextEdit, TargetID: targetID, Replacement: slices.Clone(replacement)}), nil
+	return m.append(SessionEntry{Type: EntryContextEdit, TargetID: targetID, Replacement: slices.Clone(replacement)}), nil
 }
 
 func toolCallKeys(content []ai.Content) []string {
@@ -323,10 +323,10 @@ func toolCallKeys(content []ai.Content) []string {
 	return keys
 }
 
-// BuildSessionContext rebuilds the active transcript from the latest
+// ContextMessages rebuilds the active transcript from the latest
 // summary and retained messages. The agent keeps its own instructions and tools.
-func (m *SessionManager) BuildSessionContext() []ai.Message {
-	return m.BuildSessionProjection().Messages
+func (m *SessionManager) ContextMessages() []ai.Message {
+	return m.Projection().Messages
 }
 
 // AppendCompaction records a summary on a detached manager. The first
@@ -359,7 +359,7 @@ func (m *SessionManager) compact(result compaction.Result, first, tokens int, om
 	// remain the responsibility of the live agent.
 	instructions := transcript.CurrentSystem(p.Messages[:pos])
 	return m.append(SessionEntry{
-		Type: SessionCompaction, Summary: result.Summary, Usage: result.Usage, Details: result.Details,
+		Type: EntryCompaction, Summary: result.Summary, Usage: result.Usage, Details: result.Details,
 		SystemMessage:    instructions,
 		FirstKeptEntryID: m.entries[first].ID, TokensBefore: tokens,
 	}), nil

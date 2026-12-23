@@ -40,19 +40,19 @@ func (p SessionProjection) estimateTokens(active Context, includeTools bool) int
 	return compaction.EstimateProjectedContextTokens(budget, start)
 }
 
-// GetContextUsage returns a detached snapshot, or nil for an unknown window.
+// ContextUsage returns a detached snapshot, or nil for an unknown window.
 // It is safe to call from event listeners during a run.
-func (s *AgentSession) GetContextUsage() *ContextUsage {
+func (s *Session) ContextUsage() *ContextUsage {
 	return s.collectStats(false).ContextUsage
 }
 
-// GetSessionStats returns a detached snapshot, including tool and summary
+// Stats returns a detached snapshot, including tool and summary
 // charges. It is safe to call from event listeners during a run.
-func (s *AgentSession) GetSessionStats() SessionStats {
+func (s *Session) Stats() SessionStats {
 	return s.collectStats(true)
 }
 
-func (s *AgentSession) collectStats(totals bool) SessionStats {
+func (s *Session) collectStats(totals bool) SessionStats {
 	a, m := s.agent, s.manager
 	a.mu.Lock()
 	window, active := a.state.Model.ContextWindow, a.state.Context
@@ -96,9 +96,9 @@ func (p SessionProjection) hasUsageAfterCompaction() bool {
 func (s *SessionStats) count(e SessionEntry) {
 	var u ai.Usage
 	switch e.Type {
-	case SessionUsage, SessionCompaction, SessionBranchSummary:
+	case EntryUsage, EntryCompaction, EntryBranchSummary:
 		u = e.Usage
-	case SessionMessage:
+	case EntryMessage:
 		s.TotalMessages++
 		switch m := e.Message.(type) {
 		case ai.UserMessage:

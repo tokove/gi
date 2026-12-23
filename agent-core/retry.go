@@ -10,19 +10,19 @@ import (
 
 // run keeps recovery outside the stateless loop. Transient retries resume
 // after turn preparation and before request-specific message changes.
-func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig) (err error) {
+func (s *Session) run(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig) (err error) {
 	a := s.agent
 	attempt := 0
 	overflowRetried := false
 	finish := func(success bool, cause error) {
 		if attempt > 0 {
-			a.process(Event{Type: AutoRetryEnd, Attempt: attempt, Success: success, Err: cause})
+			a.process(Event{Type: EventAutoRetryEnd, Attempt: attempt, Success: success, Err: cause})
 			attempt = 0
 		}
 	}
 	defer func() {
 		finish(false, err)
-		a.process(Event{Type: AgentSettled, Err: err, Aborted: errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)})
+		a.process(Event{Type: EventAgentSettled, Err: err, Aborted: errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)})
 	}()
 
 	// A continuation can already have consumed a steering batch.
@@ -81,14 +81,14 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 		retry := false
 		_, err = executeLoop(ctx, prompts, input, cfg, func(e Event) {
 			switch e.Type {
-			case TurnStart:
+			case EventTurnStart:
 				// Progress to a new turn gives it its own recovery budget.
 				if called {
 					overflowRetried = false
 				}
 				called = false
 				msg = ai.AssistantMessage{}
-			case MessageEnd:
+			case EventMessageEnd:
 				if response, ok := e.Message.(ai.AssistantMessage); ok && called {
 					msg = response
 					if msg.StopReason != ai.StopReasonError && msg.StopReason != ai.StopReasonAborted {
@@ -97,11 +97,11 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 						return
 					}
 				}
-			case TurnEnd:
+			case EventTurnEnd:
 				if len(e.ToolResults) > 0 {
 					msg = ai.AssistantMessage{}
 				}
-			case AgentEnd:
+			case EventAgentEnd:
 				retry = !stopped && ctx.Err() == nil && s.retry.Enabled && attempt < s.retry.MaxRetries && ai.IsRetryableAssistantError(msg, e.Err)
 				e.WillRetry = retry
 			}
@@ -123,7 +123,7 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 				overflowRetried = true
 				prompts = nil
 			} else {
-				// AgentEnd listeners and the summarizer can enqueue messages
+				// EventAgentEnd listeners and the summarizer can enqueue messages
 				// after the low-level loop's last queue check.
 				a.mu.Lock()
 				prompts, skipSteering = a.queuedContinuation()
@@ -133,12 +133,12 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 				}
 				overflowRetried = false
 			}
-			input.Messages = s.manager.BuildSessionContext()
+			input.Messages = s.manager.ContextMessages()
 			continue
 		}
 		attempt++
 		delay := s.retry.Delay(attempt)
-		a.process(Event{Type: AutoRetryStart, Attempt: attempt, MaxAttempts: s.retry.MaxRetries, Delay: delay, Err: err})
+		a.process(Event{Type: EventAutoRetryStart, Attempt: attempt, MaxAttempts: s.retry.MaxRetries, Delay: delay, Err: err})
 		s.omitAttempt()
 		timer := time.NewTimer(delay)
 		select {
@@ -152,8 +152,8 @@ func (s *AgentSession) run(ctx context.Context, prompts []ai.Message, input Cont
 }
 
 // afterRun decides whether to repeat an interrupted request. Failure to
-// summarize a completed response is reported through CompactionEnd only.
-func (s *AgentSession) afterRun(ctx context.Context, msg ai.AssistantMessage, input Context, cfg LoopConfig, runErr error, overflowRetried bool) (bool, error) {
+// summarize a completed response is reported through EventCompactionEnd only.
+func (s *Session) afterRun(ctx context.Context, msg ai.AssistantMessage, input Context, cfg LoopConfig, runErr error, overflowRetried bool) (bool, error) {
 	if !s.settings.Enabled || msg.StopReason == "" {
 		return false, runErr
 	}
@@ -166,7 +166,7 @@ func (s *AgentSession) afterRun(ctx context.Context, msg ai.AssistantMessage, in
 			if runErr == nil {
 				runErr = errors.New("agent: response still truncated after compaction")
 			}
-			s.agent.process(Event{Type: CompactionEnd, Reason: reason, Err: runErr})
+			s.agent.process(Event{Type: EventCompactionEnd, Reason: reason, Err: runErr})
 			return false, runErr
 		}
 	} else if runErr != nil || cfg.Model.ContextWindow <= 0 {
@@ -208,14 +208,14 @@ func needsRecovery(msg ai.AssistantMessage, cfg LoopConfig, err error) bool {
 
 // The session owns the only writer while the agent is reserved. A failed
 // response has no executed tool calls, even if the stream contained fragments.
-func (s *AgentSession) omitAttempt() int {
+func (s *Session) omitAttempt() int {
 	a, m := s.agent, s.manager
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	omitted := m.index(m.leafID)
-	m.append(SessionEntry{Type: SessionContextEdit, TargetID: m.leafID})
+	m.append(SessionEntry{Type: EntryContextEdit, TargetID: m.leafID})
 	a.state.Messages = m.project(m.leafID).Messages
 	a.state.Err = nil
 	return omitted
@@ -223,7 +223,7 @@ func (s *AgentSession) omitAttempt() int {
 
 // summaryStream retries one model request, never a host summarizer or a
 // previously completed part of a split summary.
-func (s *AgentSession) summaryStream(stream ai.StreamFunc, source string, reason CompactionReason) ai.StreamFunc {
+func (s *Session) summaryStream(stream ai.StreamFunc, source string, reason CompactionReason) ai.StreamFunc {
 	if stream == nil || !s.retry.Enabled || s.retry.MaxRetries == 0 {
 		return stream
 	}
@@ -231,11 +231,13 @@ func (s *AgentSession) summaryStream(stream ai.StreamFunc, source string, reason
 		return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 			callbacks := ai.RetryCallbacks{
 				Scheduled: func(i, maxAttempts int, delay time.Duration, err error) {
-					s.agent.process(Event{Type: SummarizationRetryScheduled, Source: source, Reason: reason, Attempt: i, MaxAttempts: maxAttempts, Delay: delay, Err: err})
+					s.agent.process(Event{Type: EventSummarizationRetryScheduled, Source: source, Reason: reason, Attempt: i, MaxAttempts: maxAttempts, Delay: delay, Err: err})
 				},
-				AttemptStart: func() { s.agent.process(Event{Type: SummarizationRetryAttemptStart, Source: source, Reason: reason}) },
+				AttemptStart: func() {
+					s.agent.process(Event{Type: EventSummarizationRetryAttemptStart, Source: source, Reason: reason})
+				},
 				Finished: func(ok bool, i int, err error) {
-					s.agent.process(Event{Type: SummarizationRetryFinished, Source: source, Reason: reason, Success: ok, Attempt: i, Err: err})
+					s.agent.process(Event{Type: EventSummarizationRetryFinished, Source: source, Reason: reason, Success: ok, Attempt: i, Err: err})
 				},
 			}
 			msg, err := ai.RetryAssistantCall(ctx, s.retry, func(ctx context.Context) (ai.AssistantMessage, error) {

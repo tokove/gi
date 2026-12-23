@@ -14,18 +14,18 @@ import (
 // live model, reasoning, instructions and tools. A user target selects its
 // parent and returns the original text for editing. Other targets select
 // the entry itself. Pending input must be handled before switching branches.
-func (s *AgentSession) NavigateTree(id string) (string, error) {
+func (s *Session) NavigateTree(id string) (string, error) {
 	return s.navigateTree(context.Background(), id, nil)
 }
 
 // NavigateTreeWithSummary requests a summary of the branch being left.
 // The model sees only the old path after the common ancestor. Cancel ctx
 // or call Agent.Abort to stop the request. Errors leave the leaf unchanged.
-func (s *AgentSession) NavigateTreeWithSummary(ctx context.Context, id string, opts compaction.BranchSummaryOptions) (string, error) {
+func (s *Session) NavigateTreeWithSummary(ctx context.Context, id string, opts compaction.BranchSummaryOptions) (string, error) {
 	return s.navigateTree(ctx, id, &opts)
 }
 
-func (s *AgentSession) navigateTree(ctx context.Context, id string, opts *compaction.BranchSummaryOptions) (text string, err error) {
+func (s *Session) navigateTree(ctx context.Context, id string, opts *compaction.BranchSummaryOptions) (text string, err error) {
 	if !s.mu.TryLock() {
 		return "", ErrBusy
 	}
@@ -104,7 +104,7 @@ func (s *AgentSession) navigateTree(ctx context.Context, id string, opts *compac
 
 // installBranch requires the idle or reserved agent lock. History and agent
 // are updated together only after the complete summary is available.
-func (s *AgentSession) installBranch(id string, result compaction.Result) {
+func (s *Session) installBranch(id string, result compaction.Result) {
 	a, m := s.agent, s.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -146,9 +146,9 @@ func (m *SessionManager) branchMessages(ctx context.Context, target string, wind
 	for _, i := range old {
 		e := m.entries[i]
 		switch e.Type {
-		case SessionContextEdit:
+		case EntryContextEdit:
 			edits[e.TargetID] = e.Replacement
-		case SessionBranchSummary:
+		case EntryBranchSummary:
 			files.ReadFiles = append(files.ReadFiles, e.Details.ReadFiles...)
 			files.ModifiedFiles = append(files.ModifiedFiles, e.Details.ModifiedFiles...)
 		}
@@ -167,7 +167,7 @@ func (m *SessionManager) branchMessages(ctx context.Context, target string, wind
 		n := compaction.EstimateTokens(msg)
 		if total+n > budget {
 			// Keep a checkpoint if less than 90% of the budget has been used.
-			if (e.Type == SessionCompaction || e.Type == SessionBranchSummary) && total*10 < budget*9 {
+			if (e.Type == EntryCompaction || e.Type == EntryBranchSummary) && total*10 < budget*9 {
 				messages = append(messages, msg)
 			} else if len(messages) == 0 {
 				return nil, files, errors.New("agent: latest branch message exceeds the summary budget")

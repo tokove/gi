@@ -58,20 +58,20 @@ func run(ctx context.Context, out io.Writer) error {
 			return agent.ToolResult{Content: []ai.Content{ai.TextContent{Text: "12"}}}, ctx.Err()
 		},
 	}
-	a := agent.New(agent.Options{
-		InitialState: agent.Context{Tools: []agent.Tool{tool}},
-		LoopConfig:   agent.LoopConfig{Model: model, Stream: models.StreamSimple},
+	a := agent.New(agent.Config{
+		InitialContext: agent.Context{Tools: []agent.Tool{tool}},
+		Loop:           agent.LoopConfig{Model: model, Stream: models.StreamSimple},
 	})
 	unsubscribe := a.Subscribe(func(e agent.Event) {
-		if e.Type == agent.ToolExecutionStart {
+		if e.Type == agent.EventToolExecutionStart {
 			fmt.Fprintln(out, "Calling", e.ToolCall.Name)
 		}
-		if e.Type == agent.MessageUpdate && e.AssistantMessageEvent.Type == ai.EventTextDelta {
-			fmt.Fprint(out, e.AssistantMessageEvent.Delta)
+		if e.Type == agent.EventMessageUpdate && e.StreamEvent.Type == ai.EventTextDelta {
+			fmt.Fprint(out, e.StreamEvent.Delta)
 		}
 	})
 	defer unsubscribe()
-	session, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a})
+	session, err := agent.NewSession(agent.SessionConfig{Agent: a})
 	if err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ func run(ctx context.Context, out io.Writer) error {
 	if err := session.Prompt(ctx, "How many P1 units are in stock?"); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "\nRecorded %d messages (including tool declarations).\n", len(session.SessionManager().BuildSessionContext()))
+	fmt.Fprintf(out, "\nRecorded %d messages (including tool declarations).\n", len(session.SessionManager().ContextMessages()))
 	return nil
 }
 

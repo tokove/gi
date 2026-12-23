@@ -3,6 +3,7 @@ package agent_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,10 +16,10 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-func TestFileModelsStore(t *testing.T) {
+func TestFileCatalogStore(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	store := agent.NewFileModelsStore(dir)
+	store := agent.NewFileCatalogStore(dir)
 	const id = "../vendor/a"
 	entry := ai.CatalogEntry{
 		CheckedAt: 42,
@@ -45,7 +46,7 @@ func TestFileModelsStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	ms := ai.NewModels()
-	ms.CatalogStore = agent.NewFileModelsStore(dir)
+	ms.CatalogStore = agent.NewFileCatalogStore(dir)
 	got, err := ms.CatalogStore.Read(ctx, id)
 	if err != nil || got == nil || got.ETag != "etag" || got.CheckedAt != 42 || got.Models[0].ID != "m" {
 		t.Fatal(got, err)
@@ -60,6 +61,47 @@ func TestFileModelsStore(t *testing.T) {
 	}
 }
 
+func TestFileCatalogStoreLegacyJSON(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	const providerID = "openai"
+	filename := filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(providerID))))
+	const legacy = `{
+		"Models": [{
+			"ID": "gpt-test",
+			"Provider": "openai",
+			"API": "openai-responses",
+			"SupportsMidConvoSystemMessages": true,
+			"SupportsMidConvoEffort": true
+		}],
+		"CheckedAt": 1700000000000,
+		"ETag": "legacy-etag"
+	}`
+	if err := os.WriteFile(filename, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := agent.NewFileCatalogStore(dir)
+	got, err := store.Read(ctx, providerID)
+	if err != nil || got == nil || len(got.Models) != 1 {
+		t.Fatalf("Read() = (%+v, %v)", got, err)
+	}
+	if !got.Models[0].SupportsMidConversationSystemMessages || !got.Models[0].SupportsMidConversationEffort {
+		t.Fatalf("legacy disk cache compat flags lost: %+v", got.Models[0])
+	}
+	if err := store.Write(ctx, providerID, *got); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"SupportsMidConvoSystemMessages":true`, `"SupportsMidConvoEffort":true`} {
+		if !bytes.Contains(persisted, []byte(want)) {
+			t.Fatalf("missing %s in persisted cache %s", want, persisted)
+		}
+	}
+}
+
 func TestConcurrentCatalogFiles(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
@@ -68,7 +110,7 @@ func TestConcurrentCatalogFiles(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			store := agent.NewFileModelsStore(dir)
+			store := agent.NewFileCatalogStore(dir)
 			id := fmt.Sprint(i % 3)
 			if err := store.Write(ctx, id, ai.CatalogEntry{Source: id}); err != nil {
 				t.Error(err)
@@ -78,7 +120,7 @@ func TestConcurrentCatalogFiles(t *testing.T) {
 	wg.Wait()
 	for i := range 3 {
 		id := fmt.Sprint(i)
-		value, err := agent.NewFileModelsStore(dir).Read(ctx, id)
+		value, err := agent.NewFileCatalogStore(dir).Read(ctx, id)
 		if err != nil || value == nil || value.Source != id {
 			t.Fatal(value, err)
 		}

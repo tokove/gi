@@ -179,7 +179,7 @@ func (c *preparedCall) invoke(ctx context.Context, emit EventSink) (result ToolR
 		mu.Lock()
 		defer mu.Unlock()
 		if accepting && ctx.Err() == nil {
-			emit(Event{Type: ToolExecutionUpdate, ToolCall: call, Result: partial})
+			emit(Event{Type: EventToolExecutionUpdate, ToolCall: call, Result: partial})
 		}
 	})
 	if err != nil {
@@ -230,7 +230,7 @@ func (c *preparedCall) execute(ctx context.Context, cfg LoopConfig, emit EventSi
 }
 
 func (c *preparedCall) end(emit EventSink) {
-	emit(Event{Type: ToolExecutionEnd, ToolCall: c.info.ToolCall, Result: c.result, Duration: c.duration})
+	emit(Event{Type: EventToolExecutionEnd, ToolCall: c.info.ToolCall, Result: c.result, Duration: c.duration})
 }
 
 func (c *preparedCall) publish(emit EventSink) ai.ToolResultMessage {
@@ -244,13 +244,13 @@ func (c *preparedCall) publish(emit EventSink) ai.ToolResultMessage {
 		Duration:   c.duration,
 		IsError:    c.result.IsError,
 	}
-	emit(Event{Type: MessageStart, Message: m})
-	emit(Event{Type: MessageEnd, Message: m})
+	emit(Event{Type: EventMessageStart, Message: m})
+	emit(Event{Type: EventMessageEnd, Message: m})
 	return m
 }
 
 func executeToolCalls(ctx context.Context, current Context, msg ai.AssistantMessage, cfg LoopConfig, emit EventSink) ([]ai.ToolResultMessage, bool) {
-	sequential := cfg.ToolExecution == Sequential || msg.StopReason == ai.StopReasonLength
+	sequential := cfg.ToolExecution == ToolSequential || msg.StopReason == ai.StopReasonLength
 	var calls []*preparedCall
 	counts := make(map[string]int)
 	for _, block := range msg.Content {
@@ -260,7 +260,7 @@ func executeToolCalls(ctx context.Context, current Context, msg ai.AssistantMess
 		}
 		counts[call.ID]++
 		c := resolveCall(current.Tools, call)
-		if c.tool.ExecutionMode == Sequential {
+		if c.tool.ExecutionMode == ToolSequential {
 			sequential = true
 		}
 		calls = append(calls, c)
@@ -271,7 +271,7 @@ func executeToolCalls(ctx context.Context, current Context, msg ai.AssistantMess
 	results := make([]ai.ToolResultMessage, 0, len(calls))
 	for _, c := range calls {
 		call := c.info.ToolCall
-		emit(Event{Type: ToolExecutionStart, ToolCall: call})
+		emit(Event{Type: EventToolExecutionStart, ToolCall: call})
 		c.prepare(ctx, current, msg, cfg, call.ID == "" || counts[call.ID] != 1)
 		if sequential {
 			if c.ready {

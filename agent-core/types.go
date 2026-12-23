@@ -28,8 +28,8 @@ type Context struct {
 type ToolExecutionMode string
 
 const (
-	Parallel   ToolExecutionMode = "parallel"
-	Sequential ToolExecutionMode = "sequential"
+	ToolParallel   ToolExecutionMode = "parallel"
+	ToolSequential ToolExecutionMode = "sequential"
 )
 
 // ToolReplay declares whether the host can safely repeat a call whose
@@ -43,7 +43,7 @@ const (
 
 // Tool is an opt-in host function. Execute must respect cancellation and
 // return only after all calls to update have finished. Unless marked
-// Sequential, a tool must be safe to invoke concurrently. Never put secrets
+// ToolSequential, a tool must be safe to invoke concurrently. Never put secrets
 // in model-visible content. Execution errors yield a generic tool failure.
 type Tool struct {
 	ai.Tool
@@ -190,41 +190,41 @@ const (
 type EventType string
 
 const (
-	AgentSettled                   EventType = "agent_settled"
-	CompactionStart                EventType = "compaction_start"
-	CompactionEnd                  EventType = "compaction_end"
-	AutoRetryStart                 EventType = "auto_retry_start"
-	AutoRetryEnd                   EventType = "auto_retry_end"
-	SummarizationRetryScheduled    EventType = "summarization_retry_scheduled"
-	SummarizationRetryAttemptStart EventType = "summarization_retry_attempt_start"
-	SummarizationRetryFinished     EventType = "summarization_retry_finished"
-	AgentStart                     EventType = "agent_start"
-	AgentEnd                       EventType = "agent_end"
-	TurnStart                      EventType = "turn_start"
-	TurnEnd                        EventType = "turn_end"
-	MessageStart                   EventType = "message_start"
-	MessageUpdate                  EventType = "message_update"
-	MessageEnd                     EventType = "message_end"
-	ToolExecutionStart             EventType = "tool_execution_start"
-	ToolExecutionUpdate            EventType = "tool_execution_update"
-	ToolExecutionEnd               EventType = "tool_execution_end"
+	EventAgentSettled                   EventType = "agent_settled"
+	EventCompactionStart                EventType = "compaction_start"
+	EventCompactionEnd                  EventType = "compaction_end"
+	EventAutoRetryStart                 EventType = "auto_retry_start"
+	EventAutoRetryEnd                   EventType = "auto_retry_end"
+	EventSummarizationRetryScheduled    EventType = "summarization_retry_scheduled"
+	EventSummarizationRetryAttemptStart EventType = "summarization_retry_attempt_start"
+	EventSummarizationRetryFinished     EventType = "summarization_retry_finished"
+	EventAgentStart                     EventType = "agent_start"
+	EventAgentEnd                       EventType = "agent_end"
+	EventTurnStart                      EventType = "turn_start"
+	EventTurnEnd                        EventType = "turn_end"
+	EventMessageStart                   EventType = "message_start"
+	EventMessageUpdate                  EventType = "message_update"
+	EventMessageEnd                     EventType = "message_end"
+	EventToolExecutionStart             EventType = "tool_execution_start"
+	EventToolExecutionUpdate            EventType = "tool_execution_update"
+	EventToolExecutionEnd               EventType = "tool_execution_end"
 )
 
-// Event is a read-only snapshot. MessageUpdate wraps a model event. Tool
-// events carry the original call and any partial or final result. TurnEnd
-// carries ToolResults in model order. AgentEnd contains only new messages.
-// AgentSettled is the last synchronous session event after recovery and queued
-// continuations. The agent remains reserved until listeners return.
+// Event is a read-only snapshot. EventMessageUpdate wraps a model stream event.
+// Tool events carry the original call and any partial or final result.
+// EventTurnEnd carries ToolResults in model order. EventAgentEnd contains only
+// new messages. EventAgentSettled is the last synchronous session event after
+// recovery and queued continuations. The agent remains reserved until listeners return.
 type Event struct {
-	Type                  EventType
-	Message               ai.Message
-	AssistantMessageEvent ai.StreamEvent
-	ToolCall              ai.ToolCall
-	Result                ToolResult
-	Duration              time.Duration
-	ToolResults           []ai.ToolResultMessage
-	Messages              []ai.Message
-	Err                   error
+	Type        EventType
+	Message     ai.Message
+	StreamEvent ai.StreamEvent
+	ToolCall    ai.ToolCall
+	Result      ToolResult
+	Duration    time.Duration
+	ToolResults []ai.ToolResultMessage
+	Messages    []ai.Message
+	Err         error
 	// Session recovery events share the agent's ordered event stream.
 	// Attempt is one-based. Source identifies compaction or branchSummary.
 	Attempt, MaxAttempts int
@@ -233,7 +233,7 @@ type Event struct {
 	Source               string
 	Reason               CompactionReason
 	Aborted              bool
-	// Compaction is the committed entry on a successful CompactionEnd.
+	// Compaction is the committed entry on a successful EventCompactionEnd.
 	Compaction *SessionEntry
 }
 

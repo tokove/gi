@@ -10,19 +10,19 @@ import (
 	"github.com/tokove/gi/ai"
 )
 
-// RunAgentLoop runs a prompt without retaining state. It returns only new
+// RunLoop runs a prompt without retaining state. It returns only new
 // messages, including completed messages on error. It does not mutate input.
 // The caller owns cancellation and may omit emit.
-func RunAgentLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig, emit EventSink) ([]ai.Message, error) {
+func RunLoop(ctx context.Context, prompts []ai.Message, input Context, cfg LoopConfig, emit EventSink) ([]ai.Message, error) {
 	if len(prompts) == 0 {
 		return nil, ErrNoMessages
 	}
 	return executeLoop(ctx, prompts, input, cfg, emit, nil)
 }
 
-// RunAgentLoopContinue resumes after a user or tool message without replaying
-// its events. History and options follow the same rules as RunAgentLoop.
-func RunAgentLoopContinue(ctx context.Context, input Context, cfg LoopConfig, emit EventSink) ([]ai.Message, error) {
+// ContinueLoop resumes after a user or tool message without replaying
+// its events. History and options follow the same rules as RunLoop.
+func ContinueLoop(ctx context.Context, input Context, cfg LoopConfig, emit EventSink) ([]ai.Message, error) {
 	if err := validateContinue(input.Messages); err != nil {
 		return nil, err
 	}
@@ -119,13 +119,13 @@ func executeLoop(ctx context.Context, prompts []ai.Message, input Context, cfg L
 		added = append(added, m)
 	}
 	deliver := func(m ai.Message) {
-		emit(Event{Type: MessageStart, Message: m})
+		emit(Event{Type: EventMessageStart, Message: m})
 		record(m)
-		emit(Event{Type: MessageEnd, Message: m})
+		emit(Event{Type: EventMessageEnd, Message: m})
 	}
-	emit(Event{Type: AgentStart})
-	defer func() { emit(Event{Type: AgentEnd, Messages: slices.Clone(added), Err: err}) }()
-	emit(Event{Type: TurnStart})
+	emit(Event{Type: EventAgentStart})
+	defer func() { emit(Event{Type: EventAgentEnd, Messages: slices.Clone(added), Err: err}) }()
+	emit(Event{Type: EventTurnStart})
 	for _, m := range declareToolChanges(current, prompts) {
 		deliver(m)
 	}
@@ -151,7 +151,7 @@ func executeLoop(ctx context.Context, prompts []ai.Message, input Context, cfg L
 				hookErr = applyUpdate(&current, &cfg, update)
 			}
 			if hookErr != nil {
-				emit(Event{Type: TurnEnd, Err: hookErr})
+				emit(Event{Type: EventTurnEnd, Err: hookErr})
 				return added, hookErr
 			}
 			if update.Context != nil {
@@ -163,7 +163,7 @@ func executeLoop(ctx context.Context, prompts []ai.Message, input Context, cfg L
 		msg, modelErr := streamAssistantResponse(ctx, current, cfg, emit)
 		msg.ThinkingLevel = thinkingLevel(cfg.StreamOptions)
 		record(msg)
-		emit(Event{Type: MessageEnd, Message: msg, Err: modelErr})
+		emit(Event{Type: EventMessageEnd, Message: msg, Err: modelErr})
 		var results []ai.ToolResultMessage
 		var more bool
 		if modelErr == nil {
@@ -198,7 +198,7 @@ func executeLoop(ctx context.Context, prompts []ai.Message, input Context, cfg L
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
-		emit(Event{Type: TurnEnd, Message: msg, ToolResults: results, Err: err})
+		emit(Event{Type: EventTurnEnd, Message: msg, ToolResults: results, Err: err})
 		if err != nil || decision == EndTurn {
 			return added, err
 		}
@@ -232,7 +232,7 @@ func executeLoop(ctx context.Context, prompts []ai.Message, input Context, cfg L
 			}
 			pending = slices.Concat(update.Messages, pending)
 		}
-		emit(Event{Type: TurnStart})
+		emit(Event{Type: EventTurnStart})
 	}
 }
 
@@ -269,7 +269,7 @@ func streamAssistantResponse(ctx context.Context, current Context, cfg LoopConfi
 	start := func(m ai.AssistantMessage) {
 		if !started {
 			started = true
-			emit(Event{Type: MessageStart, Message: m})
+			emit(Event{Type: EventMessageStart, Message: m})
 		}
 	}
 	fail := func(err error) (ai.AssistantMessage, error) {
@@ -331,7 +331,7 @@ func streamAssistantResponse(ctx context.Context, current Context, cfg LoopConfi
 		default:
 			msg = e.Partial
 			start(msg)
-			emit(Event{Type: MessageUpdate, Message: msg, AssistantMessageEvent: e})
+			emit(Event{Type: EventMessageUpdate, Message: msg, StreamEvent: e})
 		}
 		if ctx.Err() != nil {
 			return fail(ctx.Err())

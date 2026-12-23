@@ -35,7 +35,7 @@ func TestBranchSummaryTargetAndEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	var prompts []string
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Stream: func(_ context.Context, _ ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{Stream: func(_ context.Context, _ ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 		if len(in.Tools) != 0 || o.ToolChoice != ai.ToolChoiceNone || len(in.Messages) != 1 {
 			t.Fatal("bad request")
 		}
@@ -46,7 +46,7 @@ func TestBranchSummaryTargetAndEdits(t *testing.T) {
 			}})
 		})
 	}}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestBranchSummaryTargetAndEdits(t *testing.T) {
 		}
 	}
 	entry, ok := m.Entry(m.LeafID())
-	if !ok || entry.Type != agent.SessionBranchSummary || entry.ParentID != target || entry.FromID != old || entry.Usage.TotalTokens != 16 || !slices.Equal(entry.Details.ModifiedFiles, []string{"a.go"}) {
+	if !ok || entry.Type != agent.EntryBranchSummary || entry.ParentID != target || entry.FromID != old || entry.Usage.TotalTokens != 16 || !slices.Equal(entry.Details.ModifiedFiles, []string{"a.go"}) {
 		t.Fatal(entry)
 	}
 	if state := a.State(); len(state.Messages) != 3 || !strings.Contains(state.Messages[2].(ai.UserMessage).Content[0].(ai.TextContent).Text, "branch result") {
@@ -97,7 +97,7 @@ func TestBranchSummaryBudget(t *testing.T) {
 	root := appendMessage(t, &m, ai.User("older request"))
 	appendMessage(t, &m, ai.User("last request"))
 	calls := 0
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{
 		Model: ai.Model{ContextWindow: window},
 		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
@@ -108,7 +108,7 @@ func TestBranchSummaryBudget(t *testing.T) {
 			return reply(ai.StopReasonStop, ai.TextContent{Text: "recent"})
 		},
 	}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestBranchSummaryInterrupted(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Stream: func(ctx context.Context, _ ai.Model, _ ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
+			a := agent.New(agent.Config{Loop: agent.LoopConfig{Stream: func(ctx context.Context, _ ai.Model, _ ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 				close(started)
 				select {
 				case <-ctx.Done():
@@ -150,7 +150,7 @@ func TestBranchSummaryInterrupted(t *testing.T) {
 				}
 				return reply(ai.StopReasonStop, ai.TextContent{Text: "later"})
 			}}})
-			s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m})
+			s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -21,9 +21,9 @@ func TestSessionRestore(t *testing.T) {
 		return agent.ToolResult{Content: []ai.Content{ai.TextContent{Text: "ok"}}}, nil
 	}
 	requests := 0
-	opts := agent.Options{
-		InitialState: agent.Context{SystemPrompt: "system", Tools: []agent.Tool{tool}},
-		LoopConfig: agent.LoopConfig{
+	opts := agent.Config{
+		InitialContext: agent.Context{SystemPrompt: "system", Tools: []agent.Tool{tool}},
+		Loop: agent.LoopConfig{
 			Stream: func(ctx context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 				requests++
 				if requests == 1 {
@@ -42,11 +42,11 @@ func TestSessionRestore(t *testing.T) {
 		},
 	}
 	a := agent.New(opts)
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: m})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: m})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: agent.New(opts), SessionManager: m}); !errors.Is(err, agent.ErrBusy) {
+	if _, err := agent.NewSession(agent.SessionConfig{Agent: agent.New(opts), SessionManager: m}); !errors.Is(err, agent.ErrBusy) {
 		t.Fatal(err)
 	}
 	if err := s.Prompt(ctx, "first"); err != nil {
@@ -67,8 +67,8 @@ func TestSessionRestore(t *testing.T) {
 	if len(m.Entries()) != 6 {
 		t.Fatal("subscriber not removed")
 	}
-	opts.InitialState.SystemPrompt = "new"
-	restored, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: agent.New(opts), SessionManager: m})
+	opts.InitialContext.SystemPrompt = "new"
+	restored, err := agent.NewSession(agent.SessionConfig{Agent: agent.New(opts), SessionManager: m})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,11 +83,11 @@ func TestSessionRestore(t *testing.T) {
 }
 
 func TestCompactionCountsHostInstructionsAndTools(t *testing.T) {
-	a := agent.New(agent.Options{InitialState: agent.Context{
+	a := agent.New(agent.Config{InitialContext: agent.Context{
 		SystemPrompt: "host", Tools: []agent.Tool{lookup()},
 		Messages: []ai.Message{ai.User("old"), ai.SystemMessage{Text: "more"}, ai.User("new")},
 	}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a,
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a,
 		Compaction: &compaction.Settings{KeepRecentTokens: 1},
 		Summarize:  func(context.Context, []ai.Message) (string, error) { return "summary", nil },
 	})
@@ -117,7 +117,7 @@ func TestModelCompactionBudgets(t *testing.T) {
 			"local/bad":  {KeepRecentTokens: &negative},
 		},
 	}
-	if _, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: agent.New(agent.Options{}), Compaction: &settings}); err == nil {
+	if _, err := agent.NewSession(agent.SessionConfig{Agent: agent.New(agent.Config{}), Compaction: &settings}); err == nil {
 		t.Fatal("accepted negative model budget")
 	}
 	delete(settings.ModelOverrides, "local/bad")
@@ -135,18 +135,18 @@ func TestModelCompactionBudgets(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			settings.KeepRecentTokens = tc.keep
-			a := agent.New(agent.Options{
-				InitialState: agent.Context{Messages: []ai.Message{
+			a := agent.New(agent.Config{
+				InitialContext: agent.Context{Messages: []ai.Message{
 					ai.User("old"), ai.AssistantMessage{StopReason: ai.StopReasonStop, Usage: ai.Usage{TotalTokens: tc.usage}},
 				}},
-				LoopConfig: agent.LoopConfig{
+				Loop: agent.LoopConfig{
 					Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 						return reply(ai.StopReasonStop)
 					},
 				},
 			})
 			count := 0
-			s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+			s, err := agent.NewSession(agent.SessionConfig{
 				Agent: a, Compaction: &settings,
 				Summarize: func(context.Context, []ai.Message) (string, error) {
 					count++
@@ -181,9 +181,9 @@ func TestSessionAutoCompaction(t *testing.T) {
 		}
 	}
 	summaries := 0
-	a := agent.New(agent.Options{
-		InitialState: agent.Context{SystemPrompt: "active", Tools: []agent.Tool{lookup()}},
-		LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{
+		InitialContext: agent.Context{SystemPrompt: "active", Tools: []agent.Tool{lookup()}},
+		Loop: agent.LoopConfig{
 			Model: ai.Model{ContextWindow: 100},
 			Stream: func(ctx context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 				if in.SystemPrompt != "active" || len(in.Tools) != 1 || len(in.Messages) != 2 {
@@ -197,7 +197,7 @@ func TestSessionAutoCompaction(t *testing.T) {
 			},
 		},
 	})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+	s, err := agent.NewSession(agent.SessionConfig{
 		Agent: a, SessionManager: m,
 		Compaction: &compaction.Settings{Enabled: true, KeepRecentTokens: 1, ReserveTokens: 20},
 		Summarize: func(ctx context.Context, prefix []ai.Message) (string, error) {
@@ -215,7 +215,7 @@ func TestSessionAutoCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := m.Entries()
-	if len(entries) != 8 || entries[2].Type != agent.SessionThinkingLevelChange || entries[5].Summary != "recap" || entries[5].FirstKeptEntryID != entries[4].ID || entries[5].TokensBefore != 92+compaction.EstimateTokens(entries[3].Message) {
+	if len(entries) != 8 || entries[2].Type != agent.EntryThinkingLevelChange || entries[5].Summary != "recap" || entries[5].FirstKeptEntryID != entries[4].ID || entries[5].TokensBefore != 92+compaction.EstimateTokens(entries[3].Message) {
 		t.Fatal(entries)
 	}
 	// The old declaration is outside the retained prefix, so the loop
@@ -225,7 +225,7 @@ func TestSessionAutoCompaction(t *testing.T) {
 			t.Fatal(entries[i])
 		}
 	}
-	if summaries != 1 || len(a.State().Messages) != 4 || len(m.BuildSessionContext()) != 4 {
+	if summaries != 1 || len(a.State().Messages) != 4 || len(m.ContextMessages()) != 4 {
 		t.Fatal("incorrect projection")
 	}
 	if err := s.Close(); err != nil {
@@ -234,7 +234,7 @@ func TestSessionAutoCompaction(t *testing.T) {
 	if _, err := m.AppendCompaction("new summary", entries[7].ID, 123); err != nil {
 		t.Fatal(err)
 	}
-	active := m.BuildSessionContext()
+	active := m.ContextMessages()
 	if len(active) != 2 || !strings.Contains(active[0].(ai.UserMessage).Content[0].(ai.TextContent).Text, "new summary") {
 		t.Fatal(active)
 	}
@@ -250,8 +250,8 @@ func TestCompactPreservesToolBatch(t *testing.T) {
 		ai.ToolResultMessage{ToolCallID: "a"},
 		ai.ToolResultMessage{ToolCallID: "b", Content: []ai.Content{ai.TextContent{Text: "large output"}}},
 	}
-	a := agent.New(agent.Options{InitialState: agent.Context{Messages: messages}})
-	cfg := agent.AgentSessionConfig{
+	a := agent.New(agent.Config{InitialContext: agent.Context{Messages: messages}})
+	cfg := agent.SessionConfig{
 		Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1},
 		Summarize: func(ctx context.Context, old []ai.Message) (string, error) {
 			if len(old) != 1 {
@@ -260,7 +260,7 @@ func TestCompactPreservesToolBatch(t *testing.T) {
 			return "old summary", nil
 		},
 	}
-	s, err := agent.NewAgentSession(cfg)
+	s, err := agent.NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestCompactPreservesToolBatch(t *testing.T) {
 	if _, err := m.AppendCompaction("bad", entries[2].ID, 42); err == nil {
 		t.Fatal("accepted tool result as cut point")
 	}
-	active := m.BuildSessionContext()
+	active := m.ContextMessages()
 	if len(active) != 4 || active[1].Role() != "assistant" || active[3].Role() != "toolResult" {
 		t.Fatal(active)
 	}
@@ -288,9 +288,9 @@ func TestCompactPreservesToolBatch(t *testing.T) {
 func TestCancelCompaction(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	a := agent.New(agent.Options{InitialState: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}}})
+	a := agent.New(agent.Config{InitialContext: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}}})
 	entered := make(chan struct{})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+	s, err := agent.NewSession(agent.SessionConfig{
 		Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1},
 		Summarize: func(ctx context.Context, old []ai.Message) (string, error) {
 			close(entered)
@@ -326,10 +326,10 @@ func TestCancelCompaction(t *testing.T) {
 
 func TestFailedSummaryKeepsHistory(t *testing.T) {
 	cause := errors.New("summary unavailable")
-	a := agent.New(agent.Options{
-		InitialState: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}},
+	a := agent.New(agent.Config{
+		InitialContext: agent.Context{Messages: []ai.Message{ai.User("one"), ai.User("two")}},
 	})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{
+	s, err := agent.NewSession(agent.SessionConfig{
 		Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1},
 		Summarize: func(context.Context, []ai.Message) (string, error) { return "", cause },
 	})
@@ -360,7 +360,7 @@ func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{
 		Model: ai.Model{ContextWindow: 100},
 		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 			requests++
@@ -375,7 +375,7 @@ func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
 		},
 	}})
 	calls := 0
-	session, err := agent.NewAgentSession(agent.AgentSessionConfig{
+	session, err := agent.NewSession(agent.SessionConfig{
 		Agent: a, SessionManager: m,
 		Compaction: &compaction.Settings{Enabled: true, ReserveTokens: 20, KeepRecentTokens: 1},
 		Summarize: func(context.Context, []ai.Message) (string, error) {
@@ -397,7 +397,7 @@ func TestCompactionIgnoresUsageFromEarlierContext(t *testing.T) {
 		t.Fatal("missing post-run compaction", calls)
 	}
 	entry, _ := m.Entry(m.LeafID())
-	if entry.Type != agent.SessionCompaction || entry.TokensBefore != 87 {
+	if entry.Type != agent.EntryCompaction || entry.TokensBefore != 87 {
 		t.Fatal(entry)
 	}
 	if err := session.Prompt(context.Background(), "two"); err != nil {
@@ -426,7 +426,7 @@ func TestSessionRestoreSelection(t *testing.T) {
 	if _, err := m.AppendCompaction("summary", kept, 100); err != nil {
 		t.Fatal(err)
 	}
-	p := m.BuildSessionProjection()
+	p := m.Projection()
 	if p.Provider != "local" || p.ModelID != "second" || p.ThinkingLevel != ai.ThinkingLow || len(p.Messages) != 2 {
 		t.Fatal(p)
 	}
@@ -444,9 +444,9 @@ func TestSessionRestoreSelection(t *testing.T) {
 			return reply(ai.StopReasonStop)
 		},
 	}
-	a := agent.New(agent.Options{LoopConfig: cfg})
-	opts := agent.AgentSessionConfig{Agent: a, SessionManager: m, Models: models}
-	if _, err := agent.NewAgentSession(opts); err == nil {
+	a := agent.New(agent.Config{Loop: cfg})
+	opts := agent.SessionConfig{Agent: a, SessionManager: m, Models: models}
+	if _, err := agent.NewSession(opts); err == nil {
 		t.Fatal("missing model accepted")
 	}
 	if state := a.State(); state.Model.ID != "base" || len(state.Messages) != 0 || state.ThinkingLevel != ai.ThinkingHigh {
@@ -459,12 +459,12 @@ func TestSessionRestoreSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.StreamOptions.APIKey = "test-only"
-	if _, err := agent.NewAgentSession(agent.AgentSessionConfig{
-		Agent: agent.New(agent.Options{LoopConfig: cfg}), SessionManager: m, Models: models,
+	if _, err := agent.NewSession(agent.SessionConfig{
+		Agent: agent.New(agent.Config{Loop: cfg}), SessionManager: m, Models: models,
 	}); err == nil {
 		t.Fatal("restored a different provider with an explicit key")
 	}
-	s, err := agent.NewAgentSession(opts)
+	s, err := agent.NewSession(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +480,7 @@ func TestSessionRestoreSelection(t *testing.T) {
 func TestSessionNavigateTree(t *testing.T) {
 	first := ai.Model{Provider: "local", ID: "first"}
 	second := ai.Model{Provider: "local", ID: "second"}
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{
 		Model: first,
 		Stream: func(_ context.Context, model ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.EventStream {
 			if len(in.Messages) != 1 {
@@ -493,7 +493,7 @@ func TestSessionNavigateTree(t *testing.T) {
 			})
 		},
 	}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +519,7 @@ func TestSessionNavigateTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	selected := m.LeafID()
-	if p := m.BuildSessionProjection(); p.ModelID != "second" || p.ThinkingLevel != ai.ThinkingHigh {
+	if p := m.Projection(); p.ModelID != "second" || p.ThinkingLevel != ai.ThinkingHigh {
 		t.Fatal(p)
 	}
 	a.Steer(ai.User("pending"))
@@ -540,13 +540,13 @@ func TestSessionNavigateTree(t *testing.T) {
 	if err := s.Prompt(context.Background(), "edited"); err != nil {
 		t.Fatal(err)
 	}
-	if p := m.BuildSessionProjection(); p.ModelID != "second" || p.ThinkingLevel != ai.ThinkingHigh || len(p.Messages) != 2 {
+	if p := m.Projection(); p.ModelID != "second" || p.ThinkingLevel != ai.ThinkingHigh || len(p.Messages) != 2 {
 		t.Fatal(p)
 	}
 	if _, err := s.NavigateTree(original); err != nil || m.LeafID() != original || len(a.State().Messages) != 2 {
 		t.Fatal(err, a.State())
 	}
-	if p := m.BuildSessionProjection(); p.ModelID != "first" || p.ThinkingLevel != ai.ThinkingOff {
+	if p := m.Projection(); p.ModelID != "first" || p.ThinkingLevel != ai.ThinkingOff {
 		t.Fatal("modified original branch", p)
 	}
 	if err := s.Close(); err != nil {
@@ -558,8 +558,8 @@ func TestSessionNavigateTree(t *testing.T) {
 	if err := a.SetModel(first); err != nil || m.LeafID() != original {
 		t.Fatal(err)
 	}
-	b := agent.New(agent.Options{LoopConfig: agent.LoopConfig{Model: second}})
-	resumed, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: b, SessionManager: m})
+	b := agent.New(agent.Config{Loop: agent.LoopConfig{Model: second}})
+	resumed, err := agent.NewSession(agent.SessionConfig{Agent: b, SessionManager: m})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,17 +575,17 @@ func TestSessionResetLeafStartsWithOwnSettings(t *testing.T) {
 	if err := m.ResetLeaf(); err != nil {
 		t.Fatal(err)
 	}
-	a := agent.New(agent.Options{
-		InitialState: agent.Context{Messages: []ai.Message{ai.User("stale")}},
-		LoopConfig:   agent.LoopConfig{Model: ai.Model{Provider: "local", ID: "new"}},
+	a := agent.New(agent.Config{
+		InitialContext: agent.Context{Messages: []ai.Message{ai.User("stale")}},
+		Loop:           agent.LoopConfig{Model: ai.Model{Provider: "local", ID: "new"}},
 	})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	p := m.BuildSessionProjection()
-	if len(a.State().Messages) != 0 || len(p.Messages) != 0 || p.ModelID != "new" || len(m.GetBranch(old)) != 1 {
+	p := m.Projection()
+	if len(a.State().Messages) != 0 || len(p.Messages) != 0 || p.ModelID != "new" || len(m.BranchEntries(old)) != 1 {
 		t.Fatal(p)
 	}
 	if text, err := s.NavigateTree(old); err != nil || text != "other branch" || m.LeafID() != "" {
@@ -638,7 +638,7 @@ func TestSummaryContextTransforms(t *testing.T) {
 					return reply(ai.StopReasonStop, ai.TextContent{Text: "summary"})
 				},
 			}
-			opts := agent.AgentSessionConfig{Agent: agent.New(agent.Options{LoopConfig: cfg}), SessionManager: &m,
+			opts := agent.SessionConfig{Agent: agent.New(agent.Config{Loop: cfg}), SessionManager: &m,
 				Compaction: &compaction.Settings{KeepRecentTokens: 1}}
 			if mode == "custom" {
 				opts.Summarize = func(_ context.Context, msgs []ai.Message) (string, error) {
@@ -651,7 +651,7 @@ func TestSummaryContextTransforms(t *testing.T) {
 					return "summary", nil
 				}
 			}
-			s, err := agent.NewAgentSession(opts)
+			s, err := agent.NewSession(opts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -708,8 +708,8 @@ func TestFilteredCheckpointUsesOneSummaryRequest(t *testing.T) {
 			return reply(ai.StopReasonStop, ai.TextContent{Text: "progress"})
 		},
 	}
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{
-		Agent: agent.New(agent.Options{LoopConfig: cfg}), SessionManager: &m,
+	s, err := agent.NewSession(agent.SessionConfig{
+		Agent: agent.New(agent.Config{Loop: cfg}), SessionManager: &m,
 		Compaction: &compaction.Settings{KeepRecentTokens: 1},
 	})
 	if err != nil {
@@ -734,7 +734,7 @@ func TestIncrementalCompaction(t *testing.T) {
 	}
 	last := appendMessage(t, &m, ai.User("latest"))
 	calls := 0
-	a := agent.New(agent.Options{LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{
 		Stream: func(_ context.Context, _ ai.Model, in ai.Context, _ ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			prompt := in.Messages[0].(ai.UserMessage).Content[0].(ai.TextContent).Text
@@ -744,7 +744,7 @@ func TestIncrementalCompaction(t *testing.T) {
 			return reply(ai.StopReasonStop, ai.TextContent{Text: "updated"})
 		},
 	}})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, SessionManager: &m, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -763,9 +763,9 @@ func TestIncrementalCompaction(t *testing.T) {
 
 func TestSplitCompactionFailureIsAtomic(t *testing.T) {
 	calls := 0
-	a := agent.New(agent.Options{
-		InitialState: agent.Context{Messages: []ai.Message{ai.User("old"), ai.User("new"), ai.AssistantMessage{Content: []ai.Content{ai.TextContent{Text: "kept"}}}}},
-		LoopConfig: agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+	a := agent.New(agent.Config{
+		InitialContext: agent.Context{Messages: []ai.Message{ai.User("old"), ai.User("new"), ai.AssistantMessage{Content: []ai.Content{ai.TextContent{Text: "kept"}}}}},
+		Loop: agent.LoopConfig{Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 			calls++
 			if calls == 1 {
 				return reply(ai.StopReasonStop, ai.TextContent{Text: "first"})
@@ -773,7 +773,7 @@ func TestSplitCompactionFailureIsAtomic(t *testing.T) {
 			return reply(ai.StopReasonLength, ai.TextContent{Text: "partial"})
 		}},
 	})
-	s, err := agent.NewAgentSession(agent.AgentSessionConfig{Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
+	s, err := agent.NewSession(agent.SessionConfig{Agent: a, Compaction: &compaction.Settings{KeepRecentTokens: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

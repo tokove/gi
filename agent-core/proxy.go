@@ -18,12 +18,14 @@ import (
 // ProxyStreamOptions targets a trusted server that resolves the model and
 // supplies provider credentials. Headers are explicit upstream request
 // overrides. APIKey, model headers and native protocol options stay local.
+// SamplingOverrides merges onto StreamOptions.SamplingParams by key.
 type ProxyStreamOptions struct {
 	ai.SimpleStreamOptions
 	ProxyURL  string
 	AuthToken string
-	// Optional provider settings passed through to the proxy.
-	SamplingParams      map[string]any
+	// SamplingOverrides overrides matching keys in StreamOptions.SamplingParams
+	// for the proxy request without mutating either map.
+	SamplingOverrides   ai.SamplingParams
 	Metadata            map[string]any
 	Transport           string
 	DisableContinuation bool

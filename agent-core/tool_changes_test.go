@@ -14,7 +14,7 @@ func TestReconcilePendingToolDeclarations(t *testing.T) {
 		return reply(ai.StopReasonStop)
 	}}
 	pending := []ai.Message{stale, stale, ai.User("go")}
-	msgs, err := agent.RunAgentLoop(context.Background(), pending, agent.Context{Tools: []agent.Tool{lookup()}}, cfg, nil)
+	msgs, err := agent.RunLoop(context.Background(), pending, agent.Context{Tools: []agent.Tool{lookup()}}, cfg, nil)
 	if err != nil || len(msgs) != 4 {
 		t.Fatal(msgs, err)
 	}
@@ -23,7 +23,7 @@ func TestReconcilePendingToolDeclarations(t *testing.T) {
 		len(change.ToolsRemoved) != 1 || change.ToolsRemoved[0] != "stale" || pending[1].(agent.ToolStateChanges).ToolsAdded[0].Name != "stale" {
 		t.Fatal(change)
 	}
-	msgs, err = agent.RunAgentLoop(context.Background(), pending[1:], agent.Context{}, cfg, nil)
+	msgs, err = agent.RunLoop(context.Background(), pending[1:], agent.Context{}, cfg, nil)
 	if err != nil || len(msgs) != 3 || msgs[0].(ai.SystemMessage).Text != "keep" {
 		t.Fatal(msgs, err)
 	}
@@ -85,8 +85,8 @@ func TestToolChangesBetweenTurns(t *testing.T) {
 	}
 	var changes []agent.ToolStateChanges
 	input := agent.Context{Tools: []agent.Tool{tool}}
-	_, err := agent.RunAgentLoop(context.Background(), []ai.Message{ai.User("go")}, input, cfg, func(e agent.Event) {
-		if c, ok := e.Message.(agent.ToolStateChanges); ok && e.Type == agent.MessageEnd {
+	_, err := agent.RunLoop(context.Background(), []ai.Message{ai.User("go")}, input, cfg, func(e agent.Event) {
+		if c, ok := e.Message.(agent.ToolStateChanges); ok && e.Type == agent.EventMessageEnd {
 			changes = append(changes, c)
 		}
 	})
@@ -101,7 +101,7 @@ func TestToolChangesBetweenTurns(t *testing.T) {
 }
 
 func TestToolDeclarationsAcrossPrompts(t *testing.T) {
-	a := agent.New(agent.Options{InitialState: agent.Context{Tools: []agent.Tool{lookup()}}, LoopConfig: agent.LoopConfig{
+	a := agent.New(agent.Config{InitialContext: agent.Context{Tools: []agent.Tool{lookup()}}, Loop: agent.LoopConfig{
 		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
 			return reply(ai.StopReasonStop)
 		},
