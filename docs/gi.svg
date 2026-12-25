@@ -1,5 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 64 64" role="img" aria-label="gi">
-  <path fill="#5375DF" fill-rule="evenodd" d="M14 16H39V52L32 59H8V49H29V44H14L7 37V23ZM17 26V34H29V26Z"/>
-  <path fill="#12A594" d="M44 16H54V34H59V44H50L44 38Z"/>
-  <circle fill="#F5A524" cx="49" cy="6" r="5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="gi">
+  <defs>
+    <linearGradient id="gi" gradientUnits="userSpaceOnUse" x1="20" y1="4" x2="43" y2="58">
+      <stop offset="0" stop-color="#006AE4"/>
+      <stop offset="0.15" stop-color="#0094FA"/>
+      <stop offset="0.27" stop-color="#78C9FF"/>
+      <stop offset="0.38" stop-color="#168CF6"/>
+      <stop offset="0.55" stop-color="#003ABF"/>
+      <stop offset="0.68" stop-color="#004CCC"/>
+      <stop offset="0.86" stop-color="#008EF4"/>
+      <stop offset="1" stop-color="#83BCFF"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#gi)">
+    <path d="M42 4H24A20 20 0 0 0 24 44H46V30H24A6 6 0 0 1 24 18H42Z"/>
+    <path d="M46 22H60V40A20 20 0 0 1 40 60H14V48H42A4 4 0 0 0 46 44Z"/>
+    <path d="M46 4H60V18H46Z"/>
+  </g>
 </svg>

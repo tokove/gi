@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/gi-mark.svg" alt="gi" width="128" height="128">
+  <img src="docs/gi.svg" alt="gi" width="128" height="128">
 </p>
 
 <p align="center">
