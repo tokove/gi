@@ -2,14 +2,66 @@ package openairesponses_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tokove/gi/ai"
 	"github.com/tokove/gi/ai/api/openairesponses"
 )
+
+func TestCodexCacheAffinity(t *testing.T) {
+	prefix := strings.Repeat("x", 63) + "界"
+	for _, tc := range []struct {
+		name, session string
+		retention     ai.CacheRetention
+		want          string
+	}{
+		{"no session", "", ai.CacheShort, ""},
+		{"disabled", "one-off", ai.CacheNone, ""},
+		{"default", "app:chat/42", "", "app:chat/42"},
+		{"long", prefix + "suffix", ai.CacheLong, prefix},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				key, present := body["prompt_cache_key"]
+				var wantHeaders []string
+				if tc.want != "" {
+					wantHeaders = []string{tc.want}
+				}
+				if present != (tc.want != "") || present && key != tc.want {
+					t.Errorf("prompt_cache_key = %v, want %q", key, tc.want)
+				}
+				if _, ok := body["prompt_cache_retention"]; ok {
+					t.Error("unexpected prompt_cache_retention on Codex")
+				}
+				for _, name := range []string{"Session-Id", "X-Client-Request-Id"} {
+					if got := r.Header.Values(name); !slices.Equal(got, wantHeaders) {
+						t.Errorf("%s = %q, want %q", name, got, wantHeaders)
+					}
+				}
+				fmt.Fprint(w, "data: "+`{"type":"response.completed","response":{"status":"completed"}}`+"\n\n")
+			}))
+			defer server.Close()
+			opts := ai.StreamOptions{
+				APIKey: "test", Headers: http.Header{"Chatgpt-Account-Id": {"account"}},
+				SessionID: tc.session, CacheRetention: tc.retention,
+			}
+			if _, err := openairesponses.CodexAPI(server.URL).Stream(context.Background(), ai.Model{}, ai.Context{}, opts).Result(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func response(t *testing.T, events ...string) ai.EventStream {
 	t.Helper()

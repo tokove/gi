@@ -340,6 +340,26 @@ func Reasoning(m ai.Model, opts ai.SimpleStreamOptions) (string, int) {
 	return effort, budget
 }
 
+// OpenAIPromptCacheKey returns the first 64 Unicode code points of a
+// session ID, or no key when prompt caching is disabled.
+func OpenAIPromptCacheKey(id string, retention ai.CacheRetention) string {
+	if retention == ai.CacheNone {
+		return ""
+	}
+	const limit = 64
+	if len(id) <= limit {
+		return id
+	}
+	n := 0
+	for i := range id {
+		if n == limit {
+			return id[:i]
+		}
+		n++
+	}
+	return id
+}
+
 // ToolID keeps portable IDs unchanged. Other IDs get a deterministic,
 // bounded alias that can be applied to the corresponding result as well.
 func ToolID(id string) string {

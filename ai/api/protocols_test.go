@@ -113,6 +113,31 @@ func TestMidConversationEffort(t *testing.T) {
 	}
 }
 
+func TestOpenAIPromptCacheKey(t *testing.T) {
+	prefix := strings.Repeat("𐐀", 64)
+	for name, api := range map[string]ai.ProviderStreams{
+		"responses": openairesponses.API(""),
+		"chat":      openaicompletions.Compat{PromptCache: true}.API(""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := ai.SimpleStreamOptions{}
+			opts.SessionID = prefix + "suffix"
+			opts.CacheRetention = ai.CacheLong
+			body := simplePayload(t, api, ai.Model{}, opts)
+			if body["prompt_cache_retention"] != "24h" {
+				t.Error("missing long retention")
+			}
+			if body["prompt_cache_key"] != prefix {
+				t.Errorf("cache key = %q, want the first 64 Unicode characters", body["prompt_cache_key"])
+			}
+			opts.CacheRetention = ai.CacheNone
+			if _, ok := simplePayload(t, api, ai.Model{}, opts)["prompt_cache_key"]; ok {
+				t.Error("sent a cache key with caching disabled")
+			}
+		})
+	}
+}
+
 func TestResponsesEffortCompatibility(t *testing.T) {
 	api := openairesponses.API("https://api.openai.com/v1")
 	m := ai.Model{ID: "model", Provider: "openai", Reasoning: true}

@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- Omit automatic Codex SSE session headers when caching is off and use the same 64-character key in both headers and the request body. Preserve Unicode cache keys in Responses and opted-in Chat Completions.
 - Check Bedrock and Vertex SDK credential configuration without fetching tokens during model discovery.
 - Read bounded Bedrock frames with checksum validation without the vulnerable AWS eventstream dependency (GO-2026-5764).
 - Upgrade the MCP Go SDK to v1.4.1 for GO-2026-4770, GO-2026-4773 and GO-2026-5771.

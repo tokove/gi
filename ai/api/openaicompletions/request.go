@@ -122,8 +122,8 @@ func encode(model ai.Model, input ai.Context, opts ai.StreamOptions, compat Comp
 	if !compat.DisableStreamUsage {
 		body["stream_options"] = map[string]bool{"include_usage": true}
 	}
-	if opts.CacheRetention != ai.CacheNone && opts.SessionID != "" && compat.PromptCache {
-		body["prompt_cache_key"] = opts.SessionID
+	if key := wire.OpenAIPromptCacheKey(opts.SessionID, opts.CacheRetention); compat.PromptCache && key != "" {
+		body["prompt_cache_key"] = key
 		if opts.CacheRetention == ai.CacheLong {
 			body["prompt_cache_retention"] = "24h"
 		}

@@ -29,6 +29,11 @@ func api(baseURL string, isCodex bool) ai.ProviderStreams {
 	return wire.API(func(out *wire.Output, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
 		chatGPT := out.Model.Provider == "openai" && baseURL == "https://api.openai.com/v1" &&
 			o.APIKey != "" && !strings.HasPrefix(o.APIKey, "sk-")
+		o.SessionID = wire.OpenAIPromptCacheKey(o.SessionID, o.CacheRetention)
+		if isCodex {
+			// Codex uses the key for SSE affinity but has no retention field.
+			o.CacheRetention = ""
+		}
 		body, err := encode(out, in, o, chatGPT)
 		d := &decoder{}
 		headers := wire.Bearer(o.APIKey)
@@ -138,8 +143,8 @@ func encode(out *wire.Output, in ai.Context, o ai.StreamOptions, chatGPT bool) (
 	if m.Reasoning {
 		body["include"] = []string{"reasoning.encrypted_content"}
 	}
-	if o.SessionID != "" && o.CacheRetention != ai.CacheNone {
-		body["prompt_cache_key"] = wire.ToolID(o.SessionID)
+	if o.SessionID != "" {
+		body["prompt_cache_key"] = o.SessionID
 		if o.CacheRetention == ai.CacheLong && !m.DisableLongCacheRetention && !chatGPT {
 			body["prompt_cache_retention"] = "24h"
 		}
