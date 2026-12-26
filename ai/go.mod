@@ -4,7 +4,6 @@ go 1.23.0
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.39.0
-	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.2
 	github.com/aws/aws-sdk-go-v2/config v1.31.7
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.1
 	golang.org/x/oauth2 v0.27.0

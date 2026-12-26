@@ -3,12 +3,12 @@ package providers_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
 
 	"github.com/tokove/gi/ai"
 	"github.com/tokove/gi/ai/providers/amazonbedrock"
@@ -17,8 +17,9 @@ import (
 )
 
 func bedrockFrames(t *testing.T) string {
+	t.Helper()
 	var buf bytes.Buffer
-	enc := eventstream.NewEncoder()
+
 	for _, frame := range [][2]string{
 		{"messageStart", `{"role":"assistant"}`},
 		{"contentBlockDelta", `{"contentBlockIndex":0,"delta":{"text":"ok"}}`},
@@ -29,11 +30,15 @@ func bedrockFrames(t *testing.T) string {
 		{"messageStop", `{"stopReason":"tool_use"}`},
 		{"metadata", `{"usage":{"inputTokens":4,"outputTokens":3,"totalTokens":7}}`},
 	} {
-		msg := eventstream.Message{Payload: []byte(frame[1])}
-		msg.Headers.Set(":event-type", eventstream.StringValue(frame[0]))
-		if err := enc.Encode(&buf, msg); err != nil {
-			t.Fatal(err)
-		}
+		header := []byte("\x0b:event-type\x07\x00")
+		header = append(header, byte(len(frame[0])))
+		header = append(header, frame[0]...)
+		data := binary.BigEndian.AppendUint32(nil, uint32(16+len(header)+len(frame[1])))
+		data = binary.BigEndian.AppendUint32(data, uint32(len(header)))
+		data = binary.BigEndian.AppendUint32(data, crc32.ChecksumIEEE(data))
+		data = append(data, header...)
+		data = append(data, frame[1]...)
+		buf.Write(binary.BigEndian.AppendUint32(data, crc32.ChecksumIEEE(data)))
 	}
 	return buf.String()
 }
@@ -110,6 +115,16 @@ func TestAdditionalProtocols(t *testing.T) {
 			}
 			if p.ID == "google-ai-ultra" && (got.Usage.Input != 3 || got.Usage.Reasoning != 2) {
 				t.Fatal(got.Usage)
+			}
+			if p.ID == "amazon-bedrock" {
+				corrupt := []byte(body)
+				corrupt[len(corrupt)-1] ^= 1
+				original := body
+				body = string(corrupt)
+				if _, err := ms.CompleteSimple(context.Background(), m, in, opts); err == nil {
+					t.Fatal("accepted damaged checksum")
+				}
+				body = original
 			}
 			body = body[:len(body)/2]
 			if _, err = ms.CompleteSimple(context.Background(), m, in, opts); err == nil {

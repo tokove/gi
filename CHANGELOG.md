@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- Read bounded Bedrock frames with checksum validation without the vulnerable AWS eventstream dependency (GO-2026-5764).
 - Upgrade the MCP Go SDK to v1.4.1 for GO-2026-4770, GO-2026-4773 and GO-2026-5771.
 - Cancel Windows shell command trees on timeout or cancellation, falling back to stopping the shell if taskkill fails.
 - Prevent concurrent catalog stores in the same Windows process from racing to replace a provider file.

@@ -5,48 +5,43 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"io"
-
-	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
 
 	"github.com/tokove/gi/ai"
 	"github.com/tokove/gi/ai/internal/wire"
 )
 
 func (d *decoder) read(ctx context.Context, r io.Reader, m ai.Model, opts ai.StreamOptions, fn func([]byte) error) error {
-	decoder := eventstream.NewDecoder()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		msg, err := decoder.Decode(r, nil)
+		kind, payload, err := readFrame(r)
 		if err == io.EOF {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		kind, ok := msg.Headers.Get(":event-type").(eventstream.StringValue)
-		if !ok || kind == "" || !json.Valid(msg.Payload) {
-			return errors.New("bedrock: invalid event or service exception")
+		if !json.Valid(payload) {
+			return errFrame
 		}
 		if hook := opts.OnProviderStreamEvent; hook != nil {
-			var payload object
-			dec := json.NewDecoder(bytes.NewReader(msg.Payload))
+			var event object
+			dec := json.NewDecoder(bytes.NewReader(payload))
 			dec.UseNumber()
-			if err := dec.Decode(&payload); err != nil {
+			if err := dec.Decode(&event); err != nil {
 				return err
 			}
-			if err := hook(ctx, object{string(kind): payload}, m); err != nil {
+			if err := hook(ctx, object{kind: event}, m); err != nil {
 				return err
 			}
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 		}
-		d.kind = string(kind)
-		if err := fn(msg.Payload); err != nil {
+		d.kind = kind
+		if err := fn(payload); err != nil {
 			if err == io.EOF {
 				return nil
 			}
