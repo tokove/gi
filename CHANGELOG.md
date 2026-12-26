@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Cancel Windows shell command trees on timeout or cancellation, falling back to stopping the shell if taskkill fails.
 - Prevent concurrent catalog stores in the same Windows process from racing to replace a provider file.
 
 ## [0.2.0] - 2026-12-23
