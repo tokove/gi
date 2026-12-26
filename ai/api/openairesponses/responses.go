@@ -91,8 +91,12 @@ func encode(out *wire.Output, in ai.Context, o ai.StreamOptions, chatGPT bool) (
 			for _, b := range x.Content {
 				switch v := b.(type) {
 				case ai.ThinkingContent:
-					if v.ThinkingSignature != "" {
-						output = append(output, obj{"type": "reasoning", "encrypted_content": v.ThinkingSignature, "summary": []obj{}})
+					if sig := v.ThinkingSignature; sig != "" {
+						reasoning, err := reasoningItem(sig)
+						if err != nil {
+							return nil, err
+						}
+						output = append(output, reasoning)
 					}
 				case ai.TextContent:
 					part := obj{
@@ -226,8 +230,45 @@ type item struct {
 	ID, Name, Type, Arguments, Namespace string
 	CallID                               string `json:"call_id"`
 	Encrypted                            string `json:"encrypted_content"`
-	Content                              []struct{ Text, Refusal string }
-	Summary                              []struct{ Text string }
+	Content, Summary                     []itemPart
+}
+
+type itemPart struct {
+	Text, Refusal string
+}
+
+// Identified items carry the exact provider object for stateless replay.
+// Some compatible endpoints return only an opaque encrypted string.
+func reasoningItem(sig string) (obj, error) {
+	if !strings.HasPrefix(sig, "{") {
+		return obj{"type": "reasoning", "encrypted_content": sig, "summary": []obj{}}, nil
+	}
+	var saved obj
+	if json.Unmarshal([]byte(sig), &saved) != nil || saved["type"] != "reasoning" {
+		return nil, errors.New("responses: invalid reasoning signature")
+	}
+	return saved, nil
+}
+
+func withReasoningField(sig, name, value string) (string, error) {
+	saved, err := reasoningItem(sig)
+	if err != nil {
+		return "", err
+	}
+	saved[name] = value
+	raw, err := json.Marshal(saved)
+	return string(raw), err
+}
+
+func reasoningText(parts []itemPart) string {
+	var text strings.Builder
+	for i, p := range parts {
+		if i > 0 {
+			text.WriteString("\n\n")
+		}
+		text.WriteString(p.Text)
+	}
+	return text.String()
 }
 
 // Output indexes can be sparse, and several items can stream concurrently.
@@ -242,6 +283,9 @@ type outputSlot struct {
 
 type decoder struct {
 	open map[int]*outputSlot
+	// Azure can supply encrypted_content only in the terminal event.
+	// Index by item ID because its output order can differ from the stream.
+	missingEncryption map[string]int
 }
 
 var errSequence = errors.New("responses: inconsistent output item")
@@ -322,7 +366,7 @@ func (d *decoder) textDelta(o *wire.Output, key int, kind, id, fragment string) 
 	return s.delta(o, kind, fragment, false)
 }
 
-func (d *decoder) end(o *wire.Output, key int, it item) error {
+func (d *decoder) end(o *wire.Output, key int, it item, raw json.RawMessage) error {
 	s := d.open[key]
 	if s == nil {
 		// Some servers send a complete item without an added event.
@@ -368,14 +412,30 @@ func (d *decoder) end(o *wire.Output, key int, it item) error {
 		o.Msg.Content[s.index] = b
 		end = ai.EventTextEnd
 	case ai.ThinkingContent:
-		if len(it.Summary) > 0 {
-			var text strings.Builder
-			for _, part := range it.Summary {
-				text.WriteString(part.Text)
-			}
-			b.Thinking = text.String()
+		if summary := reasoningText(it.Summary); summary != "" {
+			b.Thinking = summary
+		} else if content := reasoningText(it.Content); content != "" {
+			b.Thinking = content
 		}
-		b.ThinkingSignature = it.Encrypted
+		if it.ID == "" && s.id == "" {
+			b.ThinkingSignature = it.Encrypted
+		} else {
+			b.ThinkingSignature = string(raw)
+			if it.ID == "" {
+				it.ID = s.id
+				sig, err := withReasoningField(b.ThinkingSignature, "id", it.ID)
+				if err != nil {
+					return err
+				}
+				b.ThinkingSignature = sig
+			}
+			if it.Encrypted == "" {
+				if d.missingEncryption == nil {
+					d.missingEncryption = make(map[string]int)
+				}
+				d.missingEncryption[it.ID] = s.index
+			}
+		}
 		o.Msg.Content[s.index] = b
 		end = ai.EventThinkingEnd
 	}
@@ -389,11 +449,15 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 		ItemID      string `json:"item_id"`
 		Arguments   string
 		Delta       string
-		Item        item
+		Item        json.RawMessage
 		Response    struct {
 			ID, Model, Status string
-			Details           struct{ Reason string } `json:"incomplete_details"`
-			Usage             struct {
+			Output            []struct {
+				Type, ID  string
+				Encrypted string `json:"encrypted_content"`
+			}
+			Details struct{ Reason string } `json:"incomplete_details"`
+			Usage   struct {
 				Input  int `json:"input_tokens"`
 				Output int `json:"output_tokens"`
 				Total  int `json:"total_tokens"`
@@ -433,20 +497,43 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 	switch e.Type {
 	case "response.failed", "error":
 		return o.Failure(data)
-	case "response.output_item.added":
-		_, err := d.start(o, key, e.Item)
+	case "response.output_item.added", "response.output_item.done":
+		var it item
+		if err := json.Unmarshal(e.Item, &it); err != nil {
+			return err
+		}
+		if e.Type == "response.output_item.done" {
+			return d.end(o, key, it, e.Item)
+		}
+		_, err := d.start(o, key, it)
 		return err
 	case "response.output_text.delta", "response.refusal.delta":
 		return d.textDelta(o, key, "message", e.ItemID, e.Delta)
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 		return d.textDelta(o, key, "reasoning", e.ItemID, e.Delta)
+	case "response.reasoning_summary_part.done":
+		if slot != nil && slot.kind == "reasoning" {
+			return slot.delta(o, "reasoning", "\n\n", false)
+		}
 	case "response.function_call_arguments.delta":
 		return slot.delta(o, "function_call", e.Delta, false)
 	case "response.function_call_arguments.done":
 		return slot.delta(o, "function_call", e.Arguments, true)
-	case "response.output_item.done":
-		return d.end(o, key, e.Item)
 	case "response.completed", "response.done", "response.incomplete":
+		for _, it := range r.Output {
+			i, ok := d.missingEncryption[it.ID]
+			if !ok || it.Type != "reasoning" || it.Encrypted == "" {
+				continue
+			}
+			b := o.Msg.Content[i].(ai.ThinkingContent)
+			sig, err := withReasoningField(b.ThinkingSignature, "encrypted_content", it.Encrypted)
+			if err != nil {
+				return err
+			}
+			b.ThinkingSignature = sig
+			o.Msg.Content[i] = b
+			delete(d.missingEncryption, it.ID)
+		}
 		u := r.Usage
 		if u.Total == 0 {
 			u.Total = u.Input + u.Output

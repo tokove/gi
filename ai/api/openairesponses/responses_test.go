@@ -159,6 +159,87 @@ func TestResponsesCacheUsage(t *testing.T) {
 	}
 }
 
+// Pi #6409. Azure may provide encrypted_content only in the terminal response.
+func TestReasoningReplay(t *testing.T) {
+	for _, terminal := range []string{"completed", "incomplete"} {
+		t.Run(terminal, func(t *testing.T) {
+			stream := response(t,
+				`{"type":"response.output_item.added","output_index":3,"item":{"type":"reasoning","id":"rs_a"}}`,
+				`{"type":"response.output_item.done","output_index":7,"item":{"type":"reasoning","id":"rs_b","summary":[],"encrypted_content":"early"}}`,
+				`{"type":"response.output_item.done","output_index":3,"item":{"type":"reasoning","id":"rs_a","status":"completed","summary":[{"type":"summary_text","text":"first"},{"type":"summary_text","text":"second"}]}}`,
+				fmt.Sprintf(`{"type":"response.%s","response":{"status":%q,"incomplete_details":{"reason":"max_output_tokens"},"output":[`+
+					`{"type":"reasoning","id":"other","encrypted_content":"ignore"},`+
+					`{"type":"reasoning","id":"rs_b","encrypted_content":"late"},`+
+					`{"type":"reasoning","id":"rs_a","encrypted_content":"terminal"}]}}`, terminal, terminal))
+			var snapshot ai.AssistantMessage
+			for e := range stream {
+				if e.Type == ai.EventThinkingEnd {
+					snapshot = e.Partial
+				}
+			}
+			msg, err := stream.Result()
+			if err != nil || len(msg.Content) != 2 || msg.Content[0].(ai.ThinkingContent).Thinking != "first\n\nsecond" {
+				t.Fatal(msg, err)
+			}
+			items := replay(t, ai.Model{}, msg)
+			if len(items) != 2 {
+				t.Fatal(items)
+			}
+			a, b := items[0].(map[string]any), items[1].(map[string]any)
+			if a["id"] != "rs_a" || a["type"] != "reasoning" || a["encrypted_content"] != "terminal" ||
+				a["status"] != "completed" || len(a["summary"].([]any)) != 2 || b["id"] != "rs_b" || b["encrypted_content"] != "early" {
+				t.Fatal("incorrect replay", items)
+			}
+			if strings.Contains(snapshot.Content[0].(ai.ThinkingContent).ThinkingSignature, "terminal") {
+				t.Fatal("terminal event mutated an earlier snapshot")
+			}
+			if got := replay(t, ai.Model{ID: "other"}, msg); len(got) != 0 {
+				t.Fatal("replayed reasoning across models", got)
+			}
+		})
+	}
+}
+
+func TestReasoningText(t *testing.T) {
+	stream := response(t,
+		`{"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning"}}`,
+		`{"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"one"}`,
+		`{"type":"response.reasoning_summary_part.done","output_index":0}`,
+		`{"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"two"}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"final"}]}}`)
+	var deltas []string
+	for e := range stream {
+		if e.Type == ai.EventThinkingDelta {
+			deltas = append(deltas, e.Delta)
+		}
+	}
+	msg, err := stream.Result()
+	if err != nil || !slices.Equal(deltas, []string{"one", "\n\n", "two"}) || msg.Content[0].(ai.ThinkingContent).Thinking != "final" {
+		t.Fatal(msg, err, deltas)
+	}
+	if item := replay(t, ai.Model{}, msg)[0].(map[string]any); item["id"] != "rs_1" || item["content"] == nil {
+		t.Fatal("lost the initial item ID or reasoning content", item)
+	}
+}
+
+func TestReasoningSignatureValidation(t *testing.T) {
+	msg := ai.AssistantMessage{Content: []ai.Content{ai.ThinkingContent{ThinkingSignature: "opaque"}}}
+	if got := replay(t, ai.Model{}, msg)[0].(map[string]any); got["encrypted_content"] != "opaque" || got["type"] != "reasoning" {
+		t.Fatal(got)
+	}
+	for _, sig := range []string{`{"type":"function_call","name":"test"}`, `{"type":"reasoning"`} {
+		msg.Content[0] = ai.ThinkingContent{ThinkingSignature: sig}
+		opts := ai.StreamOptions{OnPayload: func(context.Context, map[string]any, ai.Model) (map[string]any, error) {
+			t.Fatal("invalid signature reached request")
+			return nil, nil
+		}}
+		_, err := openairesponses.API("").Stream(context.Background(), ai.Model{}, ai.Context{Messages: []ai.Message{msg}}, opts).Result()
+		if err == nil || !strings.Contains(err.Error(), "invalid reasoning signature") {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestRejectUnfinishedCalls(t *testing.T) {
 	for _, events := range [][]string{
 		{first, delta}, {first, delta, argsDone}, {first, delta, second, itemDone},

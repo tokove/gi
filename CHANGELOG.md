@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- Preserve identified Responses reasoning items for same-model replay, including encrypted content supplied only at stream completion. Keep paragraph breaks in reasoning summaries.
 - Replay completed Responses function calls with their original item IDs on the same model. Send text, blank and image results in their expected formats.
 - Count Responses cache writes separately from uncached input and use the provider's reported token total when available.
 - Deliver the last SSE event when a clean stream ends without a blank line. Handle CR, LF and CRLF across read boundaries.
