@@ -427,3 +427,62 @@ func TestIndependentAgents(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSubscriberRunCancellation(t *testing.T) {
+	a := agent.New(agent.Config{Loop: agent.LoopConfig{
+		Stream: func(context.Context, ai.Model, ai.Context, ai.SimpleStreamOptions) ai.EventStream {
+			return reply(ai.StopReasonStop)
+		},
+	}})
+	var previous, active <-chan struct{}
+	var stop func()
+	a.Subscribe(func(e agent.Event) {
+		if e.Type == agent.EventAgentStart {
+			active = e.Done
+			if active == nil || active == previous {
+				t.Fatal("missing or reused run signal")
+			}
+			select {
+			case <-active:
+				t.Fatal("new run already canceled")
+			default:
+			}
+			if stop != nil {
+				stop()
+				select {
+				case <-active:
+				default:
+					t.Fatal("cancellation did not reach subscriber")
+				}
+			}
+		}
+		if e.Done != active {
+			t.Fatal("signal changed during run")
+		}
+	})
+	for _, mode := range []string{"abort", "parent", "complete"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		switch mode {
+		case "abort":
+			stop = a.Abort
+		case "parent":
+			stop = cancel
+		default:
+			stop = nil
+		}
+		err := a.Prompt(ctx, "go")
+		if mode == "abort" && ctx.Err() != nil {
+			t.Error("abort canceled parent")
+		}
+		if mode == "complete" && err != nil || mode != "complete" && !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v", mode, err)
+		}
+		select {
+		case <-active:
+		default:
+			t.Error("signal still open after Prompt")
+		}
+		cancel()
+		previous = active
+	}
+}

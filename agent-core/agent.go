@@ -84,6 +84,7 @@ type Agent struct {
 	steering, followUp queue
 	listeners          []*subscription
 	cancel             context.CancelFunc
+	runDone            <-chan struct{}
 	done               chan struct{}
 	// While attached, record idle selection changes under mu before applying them.
 	onSelection func(ai.Model, ai.ThinkingLevel)
@@ -167,6 +168,7 @@ func (a *Agent) process(e Event) {
 	case EventTurnEnd:
 		a.state.Err = e.Err
 	}
+	e.Done = a.runDone
 	listeners := slices.Clone(a.listeners)
 	a.mu.Unlock()
 	for _, sub := range listeners {
@@ -460,6 +462,7 @@ func (a *Agent) queuedContinuation() ([]ai.Message, bool) {
 // begin is called with a.mu held.
 func (a *Agent) begin(ctx context.Context) context.Context {
 	ctx, a.cancel = context.WithCancel(ctx)
+	a.runDone = ctx.Done()
 	a.done = make(chan struct{})
 	a.state.IsStreaming = true
 	a.state.Err = nil
@@ -478,6 +481,7 @@ func (a *Agent) finish(err error) {
 	a.state.PendingToolCalls = nil
 	a.state.Err = err
 	a.cancel = nil
+	a.runDone = nil
 	close(a.done)
 	a.done = nil
 }

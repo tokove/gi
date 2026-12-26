@@ -4,6 +4,7 @@
 
 ### Added
 
+- Expose run cancellation to Agent subscribers through `Event.Done` without changing the callback signature.
 - Run Go tests and vet on Linux, macOS, and Windows for pull requests and pushes to main. Linux also checks formatting, data races, and standalone module builds.
 
 ### Fixed

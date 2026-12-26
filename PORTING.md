@@ -36,6 +36,7 @@ The evidence comes from offline Go test runs. The Pi links identify source and t
 | Behavior | Status | Evidence and limits |
 | --- | --- | --- |
 | [Agent state][agent] and [queues][agent-tests] | Test-verified | [Agent tests](agent-core/agent_test.go) cover steering, follow-up, reset, cancellation, overlapping prompts, independent agents and restoring undelivered input. |
+| [Subscriber cancellation][agent-tests] | Test-verified | [Agent tests](agent-core/agent_test.go) cover abort, parent cancellation, completion and isolation across runs. Subscribers receive a read-only `Event.Done` channel in place of Pi's AbortSignal. |
 | [Loop][loop] and [turn preparation][loop-tests] | Test-verified | [Loop tests](agent-core/agent_loop_test.go) cover event order, request updates, tool ordering and model failures. [Tool change tests](agent-core/tool_changes_test.go) cover declaration changes between requests. |
 | [Tool execution][loop] | Test-verified | [Standalone calls](agent-core/tool_call_test.go) and the [round trip](agent-core/examples/tools/main_test.go) cover validation, rejection, result patches and returning tool results to a model. |
 | [Per-request key lookup][loop] | Test-verified | [Loop tests](agent-core/agent_loop_test.go) cover lookup after conversion, a one-request override, fallback and cancellation. [Session tests](agent-core/retry_test.go) cover fresh lookup on retry, provider changes and separate [summary credentials][session]. Go's `LoopConfig.GetAPIKey` accepts a context and returns an error to stop a request. |

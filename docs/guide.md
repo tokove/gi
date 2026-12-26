@@ -114,6 +114,8 @@ Use `agent.New` from `github.com/tokove/gi/agent-core` for a stateful conversati
 
 For a complete reply, use `a.Prompt` and `a.State()` as shown in the README. To display text as it arrives, register a callback with `a.Subscribe` before calling `a.Prompt`. The returned `unsubscribe` function removes that callback. Here `defer` removes it when the enclosing function returns.
 
+During a blocking operation, select on `e.Done` as well as your result. It closes on `a.Abort()`, parent cancellation or run completion. A synchronous callback must return before the run can finish.
+
 ```go
 a := agent.New(agent.Config{
 	InitialContext: agent.Context{SystemPrompt: "Answer concisely."},
