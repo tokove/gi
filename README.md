@@ -82,10 +82,12 @@ Call `a.Prompt` again on the same agent to continue the conversation. Use a sepa
 
 ## Streaming
 
+The example uses the unreleased callback signature. With v0.2.0, use `func(e agent.Event)` instead.
+
 Keep the `agent.New` call above and replace the rest of the body of `main` with this snippet. Subscribe once to print each new piece of text as it arrives.
 
 ```go
-a.Subscribe(func(e agent.Event) {
+a.Subscribe(func(_ context.Context, e agent.Event) {
 	if e.Type == agent.EventMessageUpdate && e.StreamEvent.Type == ai.EventTextDelta {
 		fmt.Print(e.StreamEvent.Delta)
 	}

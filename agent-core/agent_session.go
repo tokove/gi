@@ -130,7 +130,7 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 	}
 	a.onSelection = s.recordSelection
 	m.attached = true
-	s.listener = &subscription{fn: func(e Event) {
+	s.listener = &subscription{fn: func(_ context.Context, e Event) {
 		switch e.Type {
 		case EventAgentStart:
 			s.recordBranchLevel()
@@ -325,9 +325,9 @@ func (s *Session) compact(ctx context.Context, req *PrepareRequestContext, reaso
 	cut += start
 	var result compaction.Result
 	var entry *SessionEntry
-	a.process(Event{Type: EventCompactionStart, Reason: reason})
+	a.process(ctx, Event{Type: EventCompactionStart, Reason: reason})
 	defer func() {
-		a.process(Event{Type: EventCompactionEnd, Reason: reason, Compaction: entry, Success: changed, Err: err,
+		a.process(ctx, Event{Type: EventCompactionEnd, Reason: reason, Compaction: entry, Success: changed, Err: err,
 			Aborted: errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded), WillRetry: changed && retry && ctx.Err() == nil})
 	}()
 	if err := ctx.Err(); err != nil {

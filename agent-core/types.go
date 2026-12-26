@@ -216,10 +216,6 @@ const (
 // new messages. EventAgentSettled is the last synchronous session event after
 // recovery and queued continuations. The agent remains reserved until listeners return.
 type Event struct {
-	// Done closes when this Agent run is canceled or finishes. Subscribers
-	// must not block waiting for normal completion. Standalone loop and
-	// tool events leave Done nil because the caller owns their context.
-	Done        <-chan struct{} `json:"-"`
 	Type        EventType
 	Message     ai.Message
 	StreamEvent ai.StreamEvent

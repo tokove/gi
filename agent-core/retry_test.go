@@ -139,7 +139,7 @@ func TestSessionRequestMessagesStayLocal(t *testing.T) {
 		}
 		a := agent.New(agent.Config{Loop: cfg})
 		if replace {
-			a.Subscribe(func(e agent.Event) {
+			a.Subscribe(func(_ context.Context, e agent.Event) {
 				if e.Type == agent.EventAutoRetryStart {
 					a.Steer(ai.User("queued"))
 				}
@@ -193,7 +193,7 @@ func TestRetryAfterTool(t *testing.T) {
 	}
 	defer s.Close()
 	var events []agent.EventType
-	a.Subscribe(func(e agent.Event) {
+	a.Subscribe(func(_ context.Context, e agent.Event) {
 		switch e.Type {
 		case agent.EventAgentEnd:
 			if e.WillRetry != (e.Err != nil) {
@@ -255,7 +255,7 @@ func TestSessionRetryLimits(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			a.Subscribe(func(e agent.Event) {
+			a.Subscribe(func(_ context.Context, e agent.Event) {
 				if e.Type == agent.EventAutoRetryEnd {
 					ends++
 					if e.Success {
@@ -317,7 +317,7 @@ func TestSummaryRetries(t *testing.T) {
 			}
 			defer s.Close()
 			var events []agent.EventType
-			a.Subscribe(func(e agent.Event) {
+			a.Subscribe(func(_ context.Context, e agent.Event) {
 				if e.Source == source {
 					events = append(events, e.Type)
 				}

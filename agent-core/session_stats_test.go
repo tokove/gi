@@ -42,7 +42,7 @@ func TestSessionStats(t *testing.T) {
 		t.Fatal("missing window")
 	}
 	var duration time.Duration
-	a.Subscribe(func(e agent.Event) {
+	a.Subscribe(func(_ context.Context, e agent.Event) {
 		if e.Type == agent.EventToolExecutionEnd {
 			duration = e.Duration
 		}

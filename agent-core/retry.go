@@ -16,13 +16,13 @@ func (s *Session) run(ctx context.Context, prompts []ai.Message, input Context, 
 	overflowRetried := false
 	finish := func(success bool, cause error) {
 		if attempt > 0 {
-			a.process(Event{Type: EventAutoRetryEnd, Attempt: attempt, Success: success, Err: cause})
+			a.process(ctx, Event{Type: EventAutoRetryEnd, Attempt: attempt, Success: success, Err: cause})
 			attempt = 0
 		}
 	}
 	defer func() {
 		finish(false, err)
-		a.process(Event{Type: EventAgentSettled, Err: err, Aborted: errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)})
+		a.process(ctx, Event{Type: EventAgentSettled, Err: err, Aborted: errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)})
 	}()
 
 	// A continuation can already have consumed a steering batch.
@@ -92,7 +92,7 @@ func (s *Session) run(ctx context.Context, prompts []ai.Message, input Context, 
 				if response, ok := e.Message.(ai.AssistantMessage); ok && called {
 					msg = response
 					if msg.StopReason != ai.StopReasonError && msg.StopReason != ai.StopReasonAborted {
-						a.process(e)
+						a.process(ctx, e)
 						finish(true, nil)
 						return
 					}
@@ -105,7 +105,7 @@ func (s *Session) run(ctx context.Context, prompts []ai.Message, input Context, 
 				retry = !stopped && ctx.Err() == nil && s.retry.Enabled && attempt < s.retry.MaxRetries && ai.IsRetryableAssistantError(msg, e.Err)
 				e.WillRetry = retry
 			}
-			a.process(e)
+			a.process(ctx, e)
 		}, prepare)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -138,7 +138,7 @@ func (s *Session) run(ctx context.Context, prompts []ai.Message, input Context, 
 		}
 		attempt++
 		delay := s.retry.Delay(attempt)
-		a.process(Event{Type: EventAutoRetryStart, Attempt: attempt, MaxAttempts: s.retry.MaxRetries, Delay: delay, Err: err})
+		a.process(ctx, Event{Type: EventAutoRetryStart, Attempt: attempt, MaxAttempts: s.retry.MaxRetries, Delay: delay, Err: err})
 		s.omitAttempt()
 		timer := time.NewTimer(delay)
 		select {
@@ -166,7 +166,7 @@ func (s *Session) afterRun(ctx context.Context, msg ai.AssistantMessage, input C
 			if runErr == nil {
 				runErr = errors.New("agent: response still truncated after compaction")
 			}
-			s.agent.process(Event{Type: EventCompactionEnd, Reason: reason, Err: runErr})
+			s.agent.process(ctx, Event{Type: EventCompactionEnd, Reason: reason, Err: runErr})
 			return false, runErr
 		}
 	} else if runErr != nil || cfg.Model.ContextWindow <= 0 {
@@ -231,13 +231,13 @@ func (s *Session) summaryStream(stream ai.StreamFunc, source string, reason Comp
 		return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 			callbacks := ai.RetryCallbacks{
 				Scheduled: func(i, maxAttempts int, delay time.Duration, err error) {
-					s.agent.process(Event{Type: EventSummarizationRetryScheduled, Source: source, Reason: reason, Attempt: i, MaxAttempts: maxAttempts, Delay: delay, Err: err})
+					s.agent.process(ctx, Event{Type: EventSummarizationRetryScheduled, Source: source, Reason: reason, Attempt: i, MaxAttempts: maxAttempts, Delay: delay, Err: err})
 				},
 				AttemptStart: func() {
-					s.agent.process(Event{Type: EventSummarizationRetryAttemptStart, Source: source, Reason: reason})
+					s.agent.process(ctx, Event{Type: EventSummarizationRetryAttemptStart, Source: source, Reason: reason})
 				},
 				Finished: func(ok bool, i int, err error) {
-					s.agent.process(Event{Type: EventSummarizationRetryFinished, Source: source, Reason: reason, Success: ok, Attempt: i, Err: err})
+					s.agent.process(ctx, Event{Type: EventSummarizationRetryFinished, Source: source, Reason: reason, Success: ok, Attempt: i, Err: err})
 				},
 			}
 			msg, err := ai.RetryAssistantCall(ctx, s.retry, func(ctx context.Context) (ai.AssistantMessage, error) {

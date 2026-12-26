@@ -51,7 +51,7 @@ func TestQueueModeDuringRun(t *testing.T) {
 	if a.SteeringMode() != agent.QueueOneAtATime || a.FollowUpMode() != agent.QueueOneAtATime {
 		t.Fatal("unexpected defaults")
 	}
-	a.Subscribe(func(e agent.Event) {
+	a.Subscribe(func(_ context.Context, e agent.Event) {
 		if e.Type == agent.EventTurnEnd && calls == 1 {
 			for range 2 {
 				a.Steer(ai.User("steer"))
@@ -189,7 +189,7 @@ func TestAgentQueues(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := 0
-	off := a.Subscribe(func(e agent.Event) {
+	off := a.Subscribe(func(_ context.Context, e agent.Event) {
 		if e.Type != agent.EventMessageUpdate {
 			return
 		}
@@ -436,9 +436,9 @@ func TestSubscriberRunCancellation(t *testing.T) {
 	}})
 	var previous, active <-chan struct{}
 	var stop func()
-	a.Subscribe(func(e agent.Event) {
+	a.Subscribe(func(ctx context.Context, e agent.Event) {
 		if e.Type == agent.EventAgentStart {
-			active = e.Done
+			active = ctx.Done()
 			if active == nil || active == previous {
 				t.Fatal("missing or reused run signal")
 			}
@@ -456,7 +456,7 @@ func TestSubscriberRunCancellation(t *testing.T) {
 				}
 			}
 		}
-		if e.Done != active {
+		if ctx.Done() != active {
 			t.Fatal("signal changed during run")
 		}
 	})

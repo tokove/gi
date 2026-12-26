@@ -405,7 +405,7 @@ func TestTurnAndRequestUpdates(t *testing.T) {
 		},
 	}
 	a = agent.New(agent.Config{Loop: cfg})
-	a.Subscribe(func(e agent.Event) {
+	a.Subscribe(func(_ context.Context, e agent.Event) {
 		if e.Type == agent.EventTurnStart || e.Type == agent.EventTurnEnd {
 			order = append(order, string(e.Type))
 		}

@@ -70,7 +70,7 @@ func TestOverflowRecovery(t *testing.T) {
 			defer s.Close()
 			starts := 0
 			var ends []agent.Event
-			a.Subscribe(func(e agent.Event) {
+			a.Subscribe(func(_ context.Context, e agent.Event) {
 				switch e.Type {
 				case agent.EventAutoRetryStart:
 					t.Fatal("overflow retried as transient")
@@ -298,7 +298,7 @@ func TestCompactionReasons(t *testing.T) {
 			}
 			defer s.Close()
 			var events []agent.Event
-			a.Subscribe(func(e agent.Event) {
+			a.Subscribe(func(_ context.Context, e agent.Event) {
 				if e.Type == agent.EventCompactionStart || e.Type == agent.EventCompactionEnd {
 					events = append(events, e)
 				}
@@ -366,7 +366,7 @@ func TestPostRunQueueAndSettlement(t *testing.T) {
 			}
 			defer s.Close()
 			var end agent.Event
-			a.Subscribe(func(e agent.Event) {
+			a.Subscribe(func(_ context.Context, e agent.Event) {
 				if settled > 0 {
 					t.Error("event after settlement", e.Type)
 				}

@@ -6,11 +6,11 @@
 
 - Run govulncheck for each module on pull requests and pushes to main.
 - Report statement coverage for both modules in the GitHub Actions job summary.
-- Expose run cancellation to Agent subscribers through `Event.Done` without changing the callback signature.
 - Run Go tests and vet on Linux, macOS, and Windows for pull requests and pushes to main. Linux also checks formatting, data races, and standalone module builds.
 
 ### Changed
 
+- Breaking change: `Agent.Subscribe` now takes `func(context.Context, Event)`. Use the first parameter to observe cancellation.
 - Require Go 1.26 for agent-core and workspace development. Standalone ai still supports Go 1.23.
 
 ### Fixed

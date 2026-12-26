@@ -62,7 +62,7 @@ func run(ctx context.Context, out io.Writer) error {
 		InitialContext: agent.Context{Tools: []agent.Tool{tool}},
 		Loop:           agent.LoopConfig{Model: model, Stream: models.StreamSimple},
 	})
-	unsubscribe := a.Subscribe(func(e agent.Event) {
+	unsubscribe := a.Subscribe(func(_ context.Context, e agent.Event) {
 		if e.Type == agent.EventToolExecutionStart {
 			fmt.Fprintln(out, "Calling", e.ToolCall.Name)
 		}

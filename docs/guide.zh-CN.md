@@ -170,14 +170,14 @@ p.FetchModels = func(ctx context.Context, opts ai.FetchModelsOptions) ([]ai.Mode
 
 如果只需要完整回答，用首页的 `a.Prompt` 和 `a.State()` 即可。要在生成过程中逐段显示文本，可在调用 `a.Prompt` 前用 `a.Subscribe` 注册回调。它返回的 `unsubscribe` 函数用于移除该回调。示例用 `defer` 在当前函数返回时取消订阅。
 
-回调等待外部结果时，可用 `select` 同时监听 `e.Done`。调用 `a.Abort()`、取消上层上下文或本次运行结束时，该通道会关闭。回调是同步的，不能在回调中等待本次运行正常结束。
+回调等待外部结果时，可用 `select` 同时监听 `ctx.Done()`。调用 `a.Abort()`、取消上层上下文或本次运行结束时，该通道会关闭。回调是同步的，不能在回调中等待本次运行正常结束。
 
 ```go
 a := agent.New(agent.Config{
 	InitialContext: agent.Context{SystemPrompt: "请简明回答。"},
 	Loop:           agent.LoopConfig{Model: model, Stream: models.StreamSimple},
 })
-unsubscribe := a.Subscribe(func(e agent.Event) {
+unsubscribe := a.Subscribe(func(ctx context.Context, e agent.Event) {
 	if e.Type == agent.EventMessageUpdate && e.StreamEvent.Type == ai.EventTextDelta {
 		fmt.Print(e.StreamEvent.Delta)
 	}

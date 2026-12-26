@@ -40,7 +40,7 @@ type State struct {
 	Err              error
 }
 
-type subscription struct{ fn EventSink }
+type subscription struct{ fn func(context.Context, Event) }
 
 type queue struct {
 	mode     QueueMode
@@ -84,7 +84,6 @@ type Agent struct {
 	steering, followUp queue
 	listeners          []*subscription
 	cancel             context.CancelFunc
-	runDone            <-chan struct{}
 	done               chan struct{}
 	// While attached, record idle selection changes under mu before applying them.
 	onSelection func(ai.Model, ai.ThinkingLevel)
@@ -125,8 +124,10 @@ func (a *Agent) State() State {
 
 // Subscribe installs a synchronous listener. The returned unsubscribe
 // function is idempotent. Changes take effect on the next event.
+// The callback receives the active run context, canceled on Abort, parent
+// cancellation or completion. Return promptly when canceled.
 // Listeners can inspect state, enqueue input or abort the current run.
-func (a *Agent) Subscribe(fn EventSink) func() {
+func (a *Agent) Subscribe(fn func(context.Context, Event)) func() {
 	sub := &subscription{fn}
 	a.mu.Lock()
 	a.listeners = append(a.listeners, sub)
@@ -140,7 +141,7 @@ func (a *Agent) Subscribe(fn EventSink) func() {
 	}
 }
 
-func (a *Agent) process(e Event) {
+func (a *Agent) process(ctx context.Context, e Event) {
 	a.mu.Lock()
 	switch e.Type {
 	case EventMessageStart:
@@ -168,11 +169,10 @@ func (a *Agent) process(e Event) {
 	case EventTurnEnd:
 		a.state.Err = e.Err
 	}
-	e.Done = a.runDone
 	listeners := slices.Clone(a.listeners)
 	a.mu.Unlock()
 	for _, sub := range listeners {
-		sub.fn(e)
+		sub.fn(ctx, e)
 	}
 }
 
@@ -446,7 +446,7 @@ func (a *Agent) run(ctx context.Context, prompts []ai.Message, execute func(cont
 	if execute != nil {
 		return execute(ctx, prompts, input, cfg)
 	}
-	_, err = executeLoop(ctx, prompts, input, cfg, a.process, prepare)
+	_, err = executeLoop(ctx, prompts, input, cfg, func(e Event) { a.process(ctx, e) }, prepare)
 	return err
 }
 
@@ -462,7 +462,6 @@ func (a *Agent) queuedContinuation() ([]ai.Message, bool) {
 // begin is called with a.mu held.
 func (a *Agent) begin(ctx context.Context) context.Context {
 	ctx, a.cancel = context.WithCancel(ctx)
-	a.runDone = ctx.Done()
 	a.done = make(chan struct{})
 	a.state.IsStreaming = true
 	a.state.Err = nil
@@ -481,7 +480,6 @@ func (a *Agent) finish(err error) {
 	a.state.PendingToolCalls = nil
 	a.state.Err = err
 	a.cancel = nil
-	a.runDone = nil
 	close(a.done)
 	a.done = nil
 }

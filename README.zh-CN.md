@@ -82,10 +82,12 @@ go run .
 
 ## 流式输出
 
+以下示例使用开发版回调签名。使用 v0.2.0 时，回调写成 `func(e agent.Event)`。
+
 保留上面的 `agent.New`，将 `main` 中创建智能体之后的代码替换为以下片段。只需订阅一次，回调会逐段打印新增文本。
 
 ```go
-a.Subscribe(func(e agent.Event) {
+a.Subscribe(func(_ context.Context, e agent.Event) {
 	if e.Type == agent.EventMessageUpdate && e.StreamEvent.Type == ai.EventTextDelta {
 		fmt.Print(e.StreamEvent.Delta)
 	}
