@@ -4,6 +4,7 @@
 
 ### Added
 
+- Match Unicode variants and trailing whitespace in file edits while rejecting ambiguous replacements.
 - Run govulncheck for each module on pull requests and pushes to main.
 - Report statement coverage for both modules in the GitHub Actions job summary.
 - Run Go tests and vet on Linux, macOS, and Windows for pull requests and pushes to main. Linux also checks formatting, data races, and standalone module builds.

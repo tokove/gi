@@ -271,3 +271,26 @@ func TestEditArgumentCompatibility(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFuzzyEdits(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	original := "\ufeff untouched —  \r\n‘Ａ’ and ①  \r\nfoo   \r\nend\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, Edit(dir), `{"path":"file","edits":[{"oldText":"1","newText":"2"},{"oldText":"'A'","newText":"X"},{"oldText":"foo\n","newText":"bar\n"}]}`, false)
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "\ufeff untouched —  \r\nX and 2\r\nbar\r\nend\n" {
+		t.Fatalf("%q %v", got, err)
+	}
+	for _, input := range []string{"a-b\na—b", "a–b\na—b"} {
+		if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		invoke(t, Edit(dir), `{"path":"file","edits":[{"oldText":"a-b","newText":"wrong"}]}`, true)
+		if got, err := os.ReadFile(path); err != nil || string(got) != input {
+			t.Fatal(string(got), err)
+		}
+	}
+}

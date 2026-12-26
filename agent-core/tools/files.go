@@ -13,6 +13,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/tokove/gi/agent-core"
 	"github.com/tokove/gi/ai"
@@ -179,27 +182,45 @@ func Edit(cwd string) agent.Tool {
 			source := strings.TrimPrefix(string(data), "\uFEFF")
 			normalize := func(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
 			original := normalize(source)
-			type change struct {
-				start, end int
-				text       string
+			edits := args["edits"].([]any)
+			folded := foldEditText(original)
+			base := original
+			for _, item := range edits {
+				old := normalize(item.(map[string]any)["oldText"].(string))
+				if !strings.Contains(original, old) {
+					base = folded
+					break
+				}
 			}
-			var changes []change
-			for _, item := range args["edits"].([]any) {
-				if ctx.Err() != nil {
-					return agent.ToolResult{}, ctx.Err()
+			var changes []editChange
+			for _, item := range edits {
+				if err := ctx.Err(); err != nil {
+					return agent.ToolResult{}, err
 				}
 				edit := item.(map[string]any)
 				old := normalize(edit["oldText"].(string))
-				start := strings.Index(original, old)
-				if start < 0 {
+				key := foldEditText(old)
+				if !strings.Contains(base, old) {
+					old = key
+				}
+				start := strings.Index(base, old)
+				if old == "" || start < 0 {
 					return failure("oldText was not found. Read the file and try again."), nil
 				}
-				if strings.LastIndex(original, old) != start {
+				if strings.LastIndex(base, old) != start || key != "" && strings.Count(folded, key) > 1 {
 					return failure("oldText must be unique. Include more context."), nil
 				}
-				changes = append(changes, change{start, start + len(old), normalize(edit["newText"].(string))})
+				changes = append(changes, editChange{start, start + len(old), normalize(edit["newText"].(string))})
 			}
 			sort.Slice(changes, func(i, j int) bool { return changes[i].start < changes[j].start })
+			for i := 1; i < len(changes); i++ {
+				if changes[i].start < changes[i-1].end {
+					return failure("Overlapping edits. Merge them into one change."), nil
+				}
+			}
+			if base != original {
+				changes = widenEdits(original, base, changes)
+			}
 			// Map normalized offsets back to the original, retaining untouched line endings.
 			var out strings.Builder
 			out.Write(data[:len(data)-len(source)])
@@ -215,9 +236,6 @@ func Edit(cwd string) agent.Tool {
 			}
 			crlf := strings.Contains(source, "\r\n")
 			for _, c := range changes {
-				if c.start < pos {
-					return failure("Overlapping edits. Merge them into one change."), nil
-				}
 				from := raw
 				advance(c.start)
 				out.WriteString(source[from:raw])
@@ -237,9 +255,66 @@ func Edit(cwd string) agent.Tool {
 			if err := os.WriteFile(path, []byte(out.String()), 0644); err != nil {
 				return failure("Cannot write edited file."), nil
 			}
-			return result(fmt.Sprintf("Successfully applied %d replacement(s).", len(changes))), nil
+			return result(fmt.Sprintf("Successfully applied %d replacement(s).", len(edits))), nil
 		})
 	tool.PrepareArguments = prepareEditArguments
 	tool.ExecutionMode = agent.ToolSequential
 	return tool
+}
+
+type editChange struct {
+	start, end int
+	text       string
+}
+
+// Match compatibility characters, punctuation and line-end whitespace.
+func foldEditText(text string) string {
+	lines := strings.Split(norm.NFKC.String(text), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRightFunc(line, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+	}
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 0x2018 && r <= 0x201b:
+			return '\''
+		case r >= 0x201c && r <= 0x201f:
+			return '"'
+		case r >= 0x2010 && r <= 0x2015 || r == 0x2212:
+			return '-'
+		}
+		return r
+	}, strings.Join(lines, "\n"))
+}
+
+// Folding changes byte offsets but preserves line numbers. Group edits that
+// touch the same lines so all other lines retain their original bytes.
+func widenEdits(original, base string, changes []editChange) []editChange {
+	starts := func(s string) []int {
+		offsets := []int{0}
+		for i := range len(s) {
+			if s[i] == '\n' {
+				offsets = append(offsets, i+1)
+			}
+		}
+		return append(offsets, len(s))
+	}
+	src, dst := starts(base), starts(original)
+	var groups []editChange
+	for len(changes) > 0 {
+		first := sort.SearchInts(src, changes[0].start+1) - 1
+		last := sort.SearchInts(src, changes[0].end)
+		pos := src[first]
+		var text strings.Builder
+		for len(changes) > 0 && changes[0].start < src[last] {
+			c := changes[0]
+			changes = changes[1:]
+			text.WriteString(base[pos:c.start])
+			text.WriteString(c.text)
+			pos = c.end
+			last = max(last, sort.SearchInts(src, c.end))
+		}
+		text.WriteString(base[pos:src[last]])
+		groups = append(groups, editChange{dst[first], dst[last], text.String()})
+	}
+	return groups
 }
