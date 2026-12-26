@@ -29,6 +29,8 @@ type Check struct {
 // Authorize receives a browser sign-in URL and returns the full redirect.
 // Supply only the callbacks needed by the provider. Each must honor ctx.
 type Interaction struct {
+	// DeviceID is a stable installation UUID for direct ChatGPT login.
+	DeviceID        string
 	Prompt          func(ctx context.Context, providerID string) (string, error)
 	Notify          func(ctx context.Context, code DeviceCode) error
 	Authorize       func(ctx context.Context, authURL string) (redirectURL string, err error)
@@ -39,6 +41,8 @@ type Interaction struct {
 // Credential is a value snapshot. Never log it. OAuth access tokens with
 // zero Expires do not expire. Key is only used for APIKey credentials.
 type Credential struct {
+	// ClientID is the public client issued at registration, when applicable.
+	ClientID        string
 	Type            Type
 	Key             string
 	Access, Refresh string

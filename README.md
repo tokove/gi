@@ -6,7 +6,7 @@
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-gi is a lightweight Go SDK for building agents that hold conversations, stream replies and call tools. It supports [15 model providers](docs/guide.md#provider-bindings), including DeepSeek, OpenAI and Anthropic.
+gi is a lightweight Go SDK for building agents that hold conversations, stream replies and call tools. It supports [18 model providers](docs/guide.md#provider-bindings), including DeepSeek, OpenAI and Anthropic.
 
 **agent-core · Go 1.26+** · **ai · Go 1.23+** · [v0.2.0](CHANGELOG.md) · [User guide](docs/guide.md) · [Try without an API key](#tool-calls)
 

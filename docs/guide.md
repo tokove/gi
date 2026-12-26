@@ -19,6 +19,9 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 
 | Package under `ai/providers` | Default credential | Protocol |
 | --- | --- | --- |
+| `azure` | `AZURE_OPENAI_API_KEY` | Azure Responses / Chat Completions |
+| `openaicodex` | OAuth | Codex Responses (SSE) |
+| `googlevertex` | `GOOGLE_CLOUD_API_KEY` / ADC | Google Vertex |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `cerebras` | `CEREBRAS_API_KEY` | Chat Completions |
 | `deepseek` | `DEEPSEEK_API_KEY` | Chat Completions |
@@ -34,6 +37,8 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 | `together` | `TOGETHER_API_KEY` | Chat Completions |
 | `xai` | `XAI_API_KEY` | OpenAI Responses |
 | `zai` | `ZAI_API_KEY` | Chat Completions |
+
+For Azure, set `AZURE_OPENAI_RESOURCE_NAME` or `AZURE_OPENAI_BASE_URL` and optionally `AZURE_OPENAI_DEPLOYMENT_NAME_MAP=model=deployment`. For Vertex ADC, set `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` before `googlevertex.New()`. For `models.Login(ctx, "openai-codex", auth.OAuth, in)`, supply `in.Authorize` to return the full browser redirect or `in.Notify` for device login. Direct `openai` login requires `Authorize` and a stable installation UUID in `DeviceID`. The host handles loopback callbacks.
 
 Except for DeepSeek, these chat catalogs are [snapshots from Pi AI](../ai/THIRD_PARTY_NOTICES.md). Availability and prices can change. The offline tests check request construction and simulated responses. They do not establish access to a particular hosted model.
 

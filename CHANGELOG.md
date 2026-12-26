@@ -4,6 +4,7 @@
 
 ### Added
 
+- Add Azure Responses, Codex SSE and Vertex with OpenAI and Codex OAuth login and refresh.
 - Let hosts rediscover MCP tools on an existing connection with `mcp.RefreshTools`.
 - Save truncated Bash and PowerShell output in a temporary file and expose its path in `tools.ShellDetails`.
 - Resize large images in the read tool and bound the encoded attachment size.

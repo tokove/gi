@@ -154,7 +154,7 @@ func mergeHeaders(dst, src http.Header) {
 }
 
 func hasCredential(h http.Header) bool {
-	return h.Get("Authorization") != "" || h.Get("X-Api-Key") != "" || h.Get("X-Goog-Api-Key") != ""
+	return h.Get("Authorization") != "" || h.Get("Api-Key") != "" || h.Get("X-Api-Key") != "" || h.Get("X-Goog-Api-Key") != ""
 }
 
 func (ms *Models) resolveProviderAuth(ctx context.Context, p Provider, m Model, opts StreamOptions, check *auth.Check) (auth.RequestCredentials, error) {
@@ -171,6 +171,7 @@ func (ms *Models) resolveProviderAuth(ctx context.Context, p Provider, m Model, 
 	if opts.APIKey != "" || hasCredential(request) {
 		h.Del("Authorization")
 		h.Del("X-Api-Key")
+		h.Del("Api-Key")
 		h.Del("X-Goog-Api-Key")
 		mergeHeaders(h, request)
 		return auth.RequestCredentials{APIKey: opts.APIKey, Headers: h}, nil

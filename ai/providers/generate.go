@@ -41,20 +41,23 @@ func main() {
 	defer gz.Close()
 	archive := tar.NewReader(gz)
 	wanted := map[string][]string{
-		"cerebras":    {"openai-completions"},
-		"huggingface": {"openai-completions"},
-		"meta":        {"openai-responses"},
-		"minimax":     {"anthropic-messages"},
-		"nvidia":      {"openai-completions"},
-		"together":    {"openai-completions"},
-		"zai":         {"openai-completions"},
-		"mistral":     {"mistral-conversations"},
-		"openai":      {"openai-responses"},
-		"anthropic":   {"anthropic-messages"},
-		"google":      {"google-generative-ai"},
-		"xai":         {"openai-responses"},
-		"groq":        {"openai-completions"},
-		"openrouter":  {"anthropic-messages", "openai-completions"},
+		"azure":         {"azure-openai-responses", "openai-completions"},
+		"openai-codex":  {"openai-codex-responses"},
+		"google-vertex": {"google-vertex"},
+		"cerebras":      {"openai-completions"},
+		"huggingface":   {"openai-completions"},
+		"meta":          {"openai-responses"},
+		"minimax":       {"anthropic-messages"},
+		"nvidia":        {"openai-completions"},
+		"together":      {"openai-completions"},
+		"zai":           {"openai-completions"},
+		"mistral":       {"mistral-conversations"},
+		"openai":        {"openai-responses"},
+		"anthropic":     {"anthropic-messages"},
+		"google":        {"google-generative-ai"},
+		"xai":           {"openai-responses"},
+		"groq":          {"openai-completions"},
+		"openrouter":    {"anthropic-messages", "openai-completions"},
 	}
 	for {
 		h, err := archive.Next()
@@ -99,7 +102,7 @@ func main() {
 			}
 		}
 		slices.Sort(rows)
-		write(name, rows)
+		write(strings.ReplaceAll(name, "-", ""), rows)
 		delete(wanted, name)
 	}
 	if len(wanted) != 0 {

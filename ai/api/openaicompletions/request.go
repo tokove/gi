@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -40,13 +41,16 @@ func API(baseURL string) ai.ProviderStreams { return Compat{}.API(baseURL) }
 
 // API binds the configured protocol. Returned functions are concurrency-safe.
 func (compat Compat) API(baseURL string) ai.ProviderStreams {
-	endpoint := strings.TrimRight(baseURL, "/") + "/chat/completions"
+	endpoint, endpointErr := url.JoinPath(baseURL, "chat/completions")
 	raw := func(ctx context.Context, model ai.Model, input ai.Context, opts ai.StreamOptions) ai.EventStream {
 		return ai.NewEventStream(func(yield func(ai.StreamEvent) bool) {
 			s := responseStream{model: model, yield: yield, msg: ai.AssistantMessage{
 				Model: model.ID, Provider: model.Provider, API: model.API,
 			}}
-			err := s.request(ctx, endpoint, model, input, opts, compat)
+			err := endpointErr
+			if err == nil {
+				err = s.request(ctx, endpoint, model, input, opts, compat)
+			}
 			if err != nil && !errors.Is(err, wire.ErrStopped) {
 				if ctx.Err() != nil {
 					err = ctx.Err()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/tokove/gi/ai"
@@ -21,13 +22,23 @@ type obj = map[string]any
 
 // API binds a trusted root including the version path.
 func API(baseURL string) ai.ProviderStreams {
-	baseURL = strings.TrimRight(baseURL, "/")
+	return api(baseURL, false)
+}
+func api(baseURL string, isCodex bool) ai.ProviderStreams {
+	endpoint, endpointErr := url.JoinPath(baseURL, "responses")
 	return wire.API(func(out *wire.Output, in ai.Context, o ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
 		chatGPT := out.Model.Provider == "openai" && baseURL == "https://api.openai.com/v1" &&
 			o.APIKey != "" && !strings.HasPrefix(o.APIKey, "sk-")
 		body, err := encode(out, in, o, chatGPT)
 		d := &decoder{}
-		return baseURL + "/responses", wire.Bearer(o.APIKey), body, d.accept, err
+		headers := wire.Bearer(o.APIKey)
+		if err == nil {
+			err = endpointErr
+		}
+		if isCodex && err == nil {
+			err = codex(body, headers, o)
+		}
+		return endpoint, headers, body, d.accept, err
 	}, func(m ai.Model, in ai.Context, o ai.SimpleStreamOptions) ai.StreamOptions {
 		base := wire.BaseOptions(m, in, o)
 		level := ai.ClampThinkingLevel(m, wire.ThinkingLevel(o))
@@ -387,7 +398,7 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 		return slot.delta(o, "function_call", e.Arguments, true)
 	case "response.output_item.done":
 		return d.end(o, key, e.Item)
-	case "response.completed", "response.incomplete":
+	case "response.completed", "response.done", "response.incomplete":
 		u := r.Usage
 		o.Msg.Usage = ai.Usage{
 			Input:       max(0, u.Input-u.In.Cached),

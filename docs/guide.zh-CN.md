@@ -32,6 +32,9 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 
 | `ai/providers` 下的包 | 默认凭证环境变量 | 协议 |
 | --- | --- | --- |
+| `azure` | `AZURE_OPENAI_API_KEY` | Azure Responses / Chat Completions |
+| `openaicodex` | OAuth | Codex Responses (SSE) |
+| `googlevertex` | `GOOGLE_CLOUD_API_KEY` / ADC | Google Vertex |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `cerebras` | `CEREBRAS_API_KEY` | Chat Completions |
 | `deepseek` | `DEEPSEEK_API_KEY` | Chat Completions |
@@ -47,6 +50,8 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 | `together` | `TOGETHER_API_KEY` | Chat Completions |
 | `xai` | `XAI_API_KEY` | OpenAI Responses |
 | `zai` | `ZAI_API_KEY` | Chat Completions |
+
+Azure 设置 `AZURE_OPENAI_RESOURCE_NAME` 或 `AZURE_OPENAI_BASE_URL`，可用 `AZURE_OPENAI_DEPLOYMENT_NAME_MAP=model=deployment` 映射部署名。Vertex 使用 ADC 时，在 `googlevertex.New()` 前设置 `GOOGLE_CLOUD_PROJECT` 和 `GOOGLE_CLOUD_LOCATION`。调用 `models.Login(ctx, "openai-codex", auth.OAuth, in)` 时，提供 `in.Authorize` 返回完整浏览器回调地址，或提供 `in.Notify` 使用设备码。`openai` 登录需传 `Authorize` 和稳定的安装 UUID（`DeviceID`）。回环回调由宿主处理。
 
 除 DeepSeek 外，以上聊天模型目录均取自 [Pi AI 的快照](../ai/THIRD_PARTY_NOTICES.md)。模型可用性和价格可能变化。离线测试验证请求构造与模拟响应，实际访问权限由供应商决定。
 

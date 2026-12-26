@@ -25,11 +25,20 @@ type object = map[string]any
 
 // API binds a trusted root including the API version.
 func API(baseURL string) ai.ProviderStreams {
+	return api(func(ai.StreamOptions) (string, error) { return baseURL, nil })
+}
+func api(root func(ai.StreamOptions) (string, error)) ai.ProviderStreams {
 	return wire.API(func(out *wire.Output, in ai.Context, opts ai.StreamOptions) (string, http.Header, any, wire.Decode, error) {
+		baseURL, err := root(opts)
+		if err != nil {
+			return "", nil, nil, nil, err
+		}
 		m := out.Model
 		endpoint := strings.TrimRight(baseURL, "/") + "/models/" + url.PathEscape(m.ID) + ":streamGenerateContent?alt=sse"
 		headers := make(http.Header)
-		if opts.APIKey != "" {
+		if strings.HasPrefix(opts.APIKey, "Bearer ") {
+			headers.Set("Authorization", opts.APIKey)
+		} else if opts.APIKey != "" {
 			headers.Set("X-Goog-Api-Key", opts.APIKey)
 		}
 		body, err := encode(m, in, opts)

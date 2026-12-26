@@ -10,6 +10,7 @@ import (
 	"github.com/tokove/gi/ai/api/openairesponses"
 
 	"github.com/tokove/gi/ai/internal/catalog"
+	"github.com/tokove/gi/ai/internal/openaiauth"
 )
 
 //go:embed models.json
@@ -19,6 +20,8 @@ var modelsJSON string
 // at request time. The caller may override them per request.
 func New() ai.Provider {
 	return ai.Provider{
+		OAuth: openaiauth.ChatGPT(),
+
 		ID:     "openai",
 		Models: catalog.Decode(modelsJSON),
 		API:    openairesponses.API("https://api.openai.com/v1"),
