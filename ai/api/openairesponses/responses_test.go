@@ -63,6 +63,30 @@ func TestCodexCacheAffinity(t *testing.T) {
 	}
 }
 
+func TestCodexTerminalEventWithoutBlankLine(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `data: {"type":"response.output_text.delta","delta":"hello"}
+
+data: {"type":"response.completed","response":{"status":"completed","usage":{"output_tokens":1}}}`)
+	}))
+	defer server.Close()
+	var events []string
+	opts := ai.StreamOptions{
+		APIKey: "test", Headers: http.Header{"Chatgpt-Account-Id": {"account"}},
+		OnProviderStreamEvent: func(_ context.Context, e map[string]any, _ ai.Model) error {
+			events = append(events, fmt.Sprint(e["type"]))
+			return nil
+		},
+	}
+	msg, err := openairesponses.CodexAPI(server.URL).Stream(context.Background(), ai.Model{}, ai.Context{}, opts).Result()
+	if err != nil || msg.StopReason != ai.StopReasonStop || msg.Text() != "hello" || msg.Usage.Output != 1 {
+		t.Fatal(msg, err)
+	}
+	if !slices.Equal(events, []string{"response.output_text.delta", "response.completed"}) {
+		t.Fatal("unexpected provider event order", events)
+	}
+}
+
 func response(t *testing.T, events ...string) ai.EventStream {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

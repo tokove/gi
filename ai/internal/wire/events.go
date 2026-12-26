@@ -132,16 +132,49 @@ func (o *Output) run(ctx context.Context, in ai.Context, opts ai.StreamOptions, 
 	return ctx.Err()
 }
 
-// ReadSSE passes complete data events to fn. io.EOF from fn is an explicit
-// protocol terminator. Callers check that a terminal status was received.
+// splitSSELines recognizes CR, LF and CRLF. A CR ends the line immediately,
+// even if the server keeps the connection open before sending the next byte.
+func splitSSELines() bufio.SplitFunc {
+	skipLF := false
+	scanned := 0
+	return func(data []byte, atEOF bool) (int, []byte, error) {
+		start := 0
+		if skipLF && len(data) > 0 && data[0] == '\n' {
+			start = 1
+		}
+		// Scanner may present a growing partial line across many reads.
+		for i := max(start, scanned); i < len(data); i++ {
+			if data[i] == '\r' || data[i] == '\n' {
+				skipLF = data[i] == '\r'
+				scanned = 0
+				return i + 1, data[start:i], nil
+			}
+		}
+		scanned = len(data)
+		if atEOF && len(data) > start {
+			return len(data), data[start:], nil
+		}
+		return 0, nil, nil
+	}
+}
+
+// ReadSSE passes data events to fn, including the final event at clean EOF.
+// io.EOF from fn is an explicit protocol terminator. Callers still check
+// that a terminal status was received.
 func ReadSSE(ctx context.Context, r io.Reader, model ai.Model, opts ai.StreamOptions, fn func([]byte) error) error {
 	const limit = 8 << 20
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 4096), limit)
+	scan.Split(splitSSELines())
 	var data []byte
-	for scan.Scan() {
-		line := scan.Text()
-		if line != "" {
+	for {
+		more := scan.Scan()
+		if !more {
+			// A transport error must not turn buffered data into a successful reply.
+			if err := scan.Err(); err != nil || len(data) == 0 {
+				return err
+			}
+		} else if line := scan.Text(); line != "" {
 			if v, ok := strings.CutPrefix(line, "data:"); ok {
 				if len(data) > 0 {
 					data = append(data, '\n')
@@ -178,11 +211,10 @@ func ReadSSE(ctx context.Context, r io.Reader, model ai.Model, opts ai.StreamOpt
 		if err == io.EOF {
 			return nil
 		}
-		if err != nil {
+		if err != nil || !more {
 			return err
 		}
 	}
-	return scan.Err()
 }
 
 func (o *Output) emit(kind ai.EventType, delta string) error {
