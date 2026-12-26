@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Go ${{ matrix.go }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        go: ['1.23.x', stable]
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ matrix.go }}
+          cache-dependency-path: |
+            ai/go.sum
+            agent-core/go.sum
+      - name: Test
+        run: go test ./ai/... ./agent-core/...
+      - name: Vet
+        run: go vet ./ai/... ./agent-core/...
+      - name: Check formatting
+        if: runner.os == 'Linux' && matrix.go == 'stable'
+        run: |
+          files=$(gofmt -l ai agent-core)
+          if [[ -n "$files" ]]; then
+            echo "$files"
+            exit 1
+          fi
+      - name: Check for data races
+        if: runner.os == 'Linux' && matrix.go == 'stable'
+        run: go test -race ./ai/... ./agent-core/...
+      - name: Verify standalone modules
+        if: runner.os == 'Linux'
+        env:
+          GOWORK: 'off'
+        run: |
+          for module in ai agent-core; do
+            (cd "$module" && go test ./... && go vet ./...)
+          done
