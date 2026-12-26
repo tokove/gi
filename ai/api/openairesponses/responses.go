@@ -547,10 +547,15 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 			TotalTokens: u.Total,
 		}
 		if e.Type == "response.incomplete" || r.Status == "incomplete" {
-			if r.Details.Reason != "max_output_tokens" {
-				return o.Failure(data)
+			switch r.Details.Reason {
+			case "max_output_tokens":
+				return o.Finish(ai.StopReasonLength)
+			case "content_filter":
+				o.Msg.ErrorMessage = "Response incomplete: content_filter"
+				return errors.New(o.Msg.ErrorMessage)
+			default:
+				return errors.New("responses: incomplete response")
 			}
-			return o.Finish(ai.StopReasonLength)
 		}
 		if r.Status != "" && r.Status != "completed" {
 			return o.Failure(data)

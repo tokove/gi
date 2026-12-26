@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- Recognize nested Responses overflow errors and transient stream failures without retaining provider error bodies. Handle Chat Completions `end` and `function_call` stops.
 - Preserve identified Responses reasoning items for same-model replay, including encrypted content supplied only at stream completion. Keep paragraph breaks in reasoning summaries.
 - Replay completed Responses function calls with their original item IDs on the same model. Send text, blank and image results in their expected formats.
 - Count Responses cache writes separately from uncached input and use the provider's reported token total when available.

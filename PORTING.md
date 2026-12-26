@@ -36,6 +36,7 @@ The evidence comes from offline Go test runs. The Pi links identify source and t
 | Transcript conversion and tool arguments | Test-verified | [Transcript](ai/transform_test.go), [argument](ai/arguments_test.go) and [schema](ai/validation_test.go) tests cover system sections, cross-model conversion, partial JSON previews and validation before execution. |
 | [Portable output limits][budget] and native effort | Test-verified | [Budget](ai/internal/wire/budget_test.go) and [protocol](ai/api/protocols_test.go) tests cover window estimates, [Anthropic][anthropic] answer space, [Gemini][google] budgets and per-message effort replay on compatible [Responses][openai] and Anthropic models. The bundled catalogs do not enable `SupportsMidConversationEffort`. |
 | Overflow and retries | Test-verified | [Overflow](ai/overflow_test.go), [HTTP](ai/internal/wire/http_test.go) and [assistant retry](ai/retry_test.go) tests cover detection, quota errors and cancellable backoff. HTTP retries stop once streaming begins. |
+| [Stream failure classification](https://github.com/earendil-works/pi/blob/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai/src/utils/retry.ts) | Test-verified | [Protocol tests](ai/api/protocols_test.go) cover Responses nested failures, Chat Completions finish reasons, Anthropic API errors, Mistral error stops and Gemini malformed responses. gi keeps sanitized error categories for host-controlled retries. Provider-specific raw diagnostics remain outside this coverage. |
 
 ## Agent Core
 

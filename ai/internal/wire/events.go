@@ -328,10 +328,7 @@ func (o *Output) Finish(reason ai.StopReason) error {
 }
 
 func (o *Output) Failure(data []byte) error {
-	if OverflowResponse(o.Model.Provider, data) {
-		return ai.ErrContextOverflow
-	}
-	return fmt.Errorf("ai: %s stream failed", o.Model.API)
+	return StreamFailure(&o.Msg, data)
 }
 
 // ThinkingLevel returns the requested portable level before provider mapping.

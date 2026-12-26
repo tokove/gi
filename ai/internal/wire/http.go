@@ -108,7 +108,7 @@ func Post(ctx context.Context, model ai.Model, endpoint string, body []byte, hea
 		}
 		if res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != 429 {
 			data, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
-			if OverflowResponse(model.Provider, data) {
+			if ai.IsContextOverflow(providerFailure(model.Provider, data), 0) {
 				return nil, fmt.Errorf("%w: %w", statusErr, ai.ErrContextOverflow)
 			}
 		}
@@ -152,23 +152,54 @@ func retryDelay(res *http.Response, attempt int, opts ai.StreamOptions) (time.Du
 
 var ErrStopped = errors.New("stream consumer stopped")
 
-// Inspect only the error envelope. Never retain or return the provider body.
-func OverflowResponse(provider string, data []byte) bool {
-	var envelope struct {
-		Error json.RawMessage `json:"error"`
+// StreamFailure classifies the provider diagnostic before discarding it.
+// Keep only a recognized category in history so the host's retry policy
+// can make the same decision without access to the original event.
+func StreamFailure(msg *ai.AssistantMessage, data []byte) error {
+	failure := providerFailure(msg.Provider, data)
+	if ai.IsContextOverflow(failure, 0) {
+		return ai.ErrContextOverflow
 	}
-	if json.Unmarshal(data, &envelope) == nil && len(envelope.Error) > 0 {
-		data = envelope.Error
+	if ai.IsRetryableAssistantError(failure, nil) {
+		msg.ErrorMessage = "Upstream request failed"
+		return errors.New(msg.ErrorMessage)
+	}
+	return fmt.Errorf("ai: %s stream failed", msg.API)
+}
+
+// Inspect only error fields, never arbitrary output or request metadata.
+// The temporary message can contain private data and must not be returned to the host.
+func providerFailure(provider string, data []byte) ai.AssistantMessage {
+	m := ai.AssistantMessage{Provider: provider, StopReason: ai.StopReasonError}
+	data = bytes.TrimSpace(data)
+	var envelope struct {
+		Error    *json.RawMessage
+		Response struct{ Error *json.RawMessage }
+	}
+	if json.Unmarshal(data, &envelope) == nil {
+		if envelope.Response.Error != nil {
+			data = *envelope.Response.Error
+		} else if envelope.Error != nil {
+			data = *envelope.Error
+		}
 	}
 	var fields struct {
 		Code          json.RawMessage
 		Type, Message string
 	}
-	var diagnostic string
 	if json.Unmarshal(data, &fields) == nil {
-		diagnostic = strings.TrimSpace(fields.Message + " " + fields.Type + " " + string(fields.Code))
-	} else if json.Unmarshal(data, &diagnostic) != nil {
-		diagnostic = string(data)
+		// Preserve the field names used to distinguish api_error and quota codes.
+		if len(fields.Code) > 0 && (fields.Code[0] == '{' || fields.Code[0] == '[') {
+			fields.Code = nil
+		}
+		m.ErrorMessage = strings.TrimSpace(fields.Message)
+		if fields.Type != "" || len(fields.Code) != 0 {
+			m.ErrorMessage += fmt.Sprintf(` "type":%q "code":%s`, fields.Type, fields.Code)
+		}
+	} else if !json.Valid(data) {
+		m.ErrorMessage = string(data)
+	} else if len(data) > 0 && data[0] == '"' {
+		_ = json.Unmarshal(data, &m.ErrorMessage)
 	}
-	return ai.IsContextOverflow(ai.AssistantMessage{Provider: provider, StopReason: ai.StopReasonError, ErrorMessage: diagnostic}, 0)
+	return m
 }

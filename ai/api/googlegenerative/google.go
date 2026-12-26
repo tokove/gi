@@ -349,6 +349,9 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 		return o.Finish(ai.StopReasonStop)
 	case "MAX_TOKENS", "CONTINUATION":
 		return o.Finish(ai.StopReasonLength)
+	case "MALFORMED_RESPONSE":
+		o.Msg.ErrorMessage = "Provider stopped with: MALFORMED_RESPONSE"
+		return errors.New(o.Msg.ErrorMessage)
 	default:
 		return o.Failure(data)
 	}

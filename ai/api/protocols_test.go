@@ -507,6 +507,73 @@ func TestInterruptedStream(t *testing.T) {
 	}
 }
 
+func TestProviderStreamFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		bind            func(string) ai.ProviderStreams
+		event           string
+		retry, overflow bool
+	}{
+		{"responses overflow", openairesponses.API, `{"type":"response.failed","response":{"error":{"code":"context_length_exceeded","message":"secret"}}}`, false, true},
+		// Pi #10920. Gateways can report a transient failure without a code.
+		{"responses gateway", openairesponses.API, `{"type":"response.failed","response":{"error":{"message":"unable to forward upstream: secret"}}}`, true, false},
+		{"responses server", openairesponses.API, `{"type":"response.failed","response":{"error":{"code":"server_error","message":"secret"}}}`, true, false},
+		{"responses done error", openairesponses.API, `{"type":"response.done","response":{"status":"failed","error":{"code":"server_error"}}}`, true, false},
+		{"responses malformed error", openairesponses.API, `{"type":"response.failed","response":{"error":{"message":{"input":"503 secret"}}}}`, false, false},
+		{"responses overflow priority", openairesponses.API, `{"type":"error","code":"context_length_exceeded","message":"server error: secret"}`, false, true},
+		{"responses quota", openairesponses.API, `{"type":"error","error":{"code":"insufficient_quota","message":"429 secret"}}`, false, false},
+		{"responses filter", openairesponses.API, `{"type":"response.incomplete","response":{"incomplete_details":{"reason":"content_filter"},"output":[{"text":"503 secret"}]}}`, false, false},
+		{"chat error", openaicompletions.API, `{"choices":[{"finish_reason":"error"}]}`, true, false},
+		{"chat rate", openaicompletions.API, `{"error":{"code":"rate_limit_exceeded","message":"secret"}}`, true, false},
+		{"chat network", openaicompletions.API, `{"choices":[{"finish_reason":"network_error"}]}`, true, false},
+		{"chat quota", openaicompletions.API, `{"error":{"code":1308,"message":"429 secret"}}`, false, false},
+		{"chat filter", openaicompletions.API, `{"choices":[{"finish_reason":"content_filter"}]}`, false, false},
+		{"anthropic server", anthropicmessages.API, `{"type":"error","error":{"type":"api_error","message":"secret"}}`, true, false},
+		{"anthropic quota", anthropicmessages.API, `{"type":"error","error":{"type":"api_error","message":"Monthly quota exceeded: secret"}}`, false, false},
+		{"mistral error", mistralconversations.API, `{"choices":[{"finish_reason":"error"}]}`, true, false},
+		// Pi #12622. Malformed model output can be temporary, malformed tool calls are distinct.
+		{"google malformed", googlegenerative.API, `{"candidates":[{"finishReason":"MALFORMED_RESPONSE"}]}`, true, false},
+		{"google tool", googlegenerative.API, `{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}`, false, false},
+		{"google safety", googlegenerative.API, `{"candidates":[{"finishReason":"SAFETY"}]}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, "data: %s\n\n", tc.event)
+			}))
+			defer server.Close()
+			msg, err := tc.bind(server.URL).Stream(context.Background(), ai.Model{ID: "m"}, ai.Context{}, ai.StreamOptions{}).Result()
+			if err == nil || msg.StopReason != ai.StopReasonError || strings.Contains(err.Error()+msg.ErrorMessage, "secret") {
+				t.Fatal("expected a sanitized stream error")
+			}
+			if errors.Is(err, ai.ErrContextOverflow) != tc.overflow || ai.IsContextOverflow(msg, 0) != tc.overflow {
+				t.Errorf("overflow classification: %v", err)
+			}
+			if ai.IsRetryableAssistantError(msg, err) != tc.retry || ai.IsRetryableAssistantError(msg, nil) != tc.retry {
+				t.Errorf("retry classification: %v, diagnostic %q", err, msg.ErrorMessage)
+			}
+		})
+	}
+}
+
+func TestChatFinishAliases(t *testing.T) {
+	for _, tc := range []struct {
+		event string
+		want  ai.StopReason
+	}{
+		{`{"choices":[{"delta":{"content":"ok"},"finish_reason":"end"}]}`, ai.StopReasonStop},
+		{`{"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"function_call"}]}`, ai.StopReasonToolUse},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", tc.event)
+		}))
+		t.Cleanup(server.Close)
+		msg, err := openaicompletions.API(server.URL).Stream(context.Background(), ai.Model{}, ai.Context{}, ai.StreamOptions{}).Result()
+		if err != nil || msg.StopReason != tc.want || len(msg.Content) != 1 {
+			t.Fatal(msg, err)
+		}
+	}
+}
+
 func TestProtocolHTTPErrors(t *testing.T) {
 	protocols := map[string]func(string) ai.ProviderStreams{
 		"openai-completions":    openaicompletions.API,

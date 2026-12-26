@@ -107,10 +107,7 @@ func (s *responseStream) read(ctx context.Context, r io.Reader, opts ai.StreamOp
 			return errors.New("chat completions: invalid stream JSON")
 		}
 		if c.Error != nil {
-			if wire.OverflowResponse(s.model.Provider, *c.Error) {
-				return ai.ErrContextOverflow
-			}
-			return errors.New("chat completions: upstream stream error")
+			return wire.StreamFailure(&s.msg, *c.Error)
 		}
 		return s.accept(c)
 	})
@@ -164,14 +161,17 @@ func (s *responseStream) accept(c chunk) error {
 		}
 		switch choice.Finish {
 		case "":
-		case "stop":
+		case "stop", "end":
 			s.msg.StopReason = ai.StopReasonStop
 		case "length":
 			s.msg.StopReason = ai.StopReasonLength
 		case "model_context_window_exceeded", "context_length_exceeded":
 			return ai.ErrContextOverflow
-		case "tool_calls":
+		case "tool_calls", "function_call":
 			s.msg.StopReason = ai.StopReasonToolUse
+		case "error", "network_error", "content_filter":
+			s.msg.ErrorMessage = "Provider finish_reason: " + choice.Finish
+			return errors.New(s.msg.ErrorMessage)
 		default:
 			return errors.New("chat completions: unsupported finish reason")
 		}

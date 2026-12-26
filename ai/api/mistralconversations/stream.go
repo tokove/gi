@@ -111,6 +111,9 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 				return errors.New("mistral: missing tool call")
 			}
 			reason = ai.StopReasonToolUse
+		case "error":
+			o.Msg.ErrorMessage = "Provider stopped with: error"
+			return errors.New(o.Msg.ErrorMessage)
 		default:
 			return o.Failure(data)
 		}
