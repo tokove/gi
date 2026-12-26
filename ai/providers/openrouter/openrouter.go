@@ -1,4 +1,4 @@
-// Package openrouter supplies the OpenRouter chat catalog.
+// Package openrouter supplies the OpenRouter model catalog.
 package openrouter
 
 import (
@@ -8,6 +8,8 @@ import (
 
 	"github.com/tokove/gi/ai"
 	"github.com/tokove/gi/ai/api/anthropicmessages"
+	"github.com/tokove/gi/ai/api/classifier"
+	"github.com/tokove/gi/ai/api/images"
 	"github.com/tokove/gi/ai/api/openaicompletions"
 	"github.com/tokove/gi/ai/auth"
 	"github.com/tokove/gi/ai/internal/catalog"
@@ -20,6 +22,12 @@ var modelsJSON string
 // at request time. The caller may override them per request.
 func New() ai.Provider {
 	return ai.Provider{
+		Classifiers: map[string]ai.ClassifierFunc{"typesafe-system-one": classifier.API("https://openrouter.ai/api/v1")},
+		Images: map[string]ai.ImagesFunc{
+			"openrouter-images":      images.OpenRouter("https://openrouter.ai/api/v1"),
+			"openrouter-chat-images": images.OpenRouter("https://openrouter.ai/api/v1"),
+		},
+
 		ID:     "openrouter",
 		Models: catalog.Decode(modelsJSON),
 		APIs: map[string]ai.ProviderStreams{

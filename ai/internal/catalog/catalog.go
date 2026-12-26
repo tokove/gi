@@ -1,4 +1,4 @@
-// Package catalog reads the pinned Pi chat catalog embedded by each provider.
+// Package catalog reads the pinned Pi model catalog embedded by each provider.
 package catalog
 
 import (
@@ -10,6 +10,8 @@ import (
 // Decode returns a fresh copy. Only pass build-time data checked by provider tests.
 func Decode(data string) []ai.Model {
 	var entries []struct {
+		Type                     ai.ModelType
+		Output                   []string
 		ID, Name, API, Provider  string
 		Reasoning                bool
 		Input                    []string
@@ -33,6 +35,7 @@ func Decode(data string) []ai.Model {
 	models := make([]ai.Model, len(entries))
 	for i, e := range entries {
 		models[i] = ai.Model{
+			Type: e.Type, Output: e.Output,
 			ID:                            e.ID,
 			Name:                          e.Name,
 			API:                           e.API,

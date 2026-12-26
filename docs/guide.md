@@ -24,7 +24,9 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 | `googlevertex` | `GOOGLE_CLOUD_API_KEY` / ADC | Google Vertex |
 | `amazonbedrock` | `AWS_BEARER_TOKEN_BEDROCK` / AWS SDK | ConverseStream |
 | `googleaiultra` | OAuth bearer | Google Interactions |
-| `radius` | `RADIUS_API_KEY` | Pi Messages |
+| `radius` | `RADIUS_API_KEY` | Pi Messages, Image, Decision |
+| `typesafe` | `TYPESAFE_API_KEY` | System One |
+| `cloudflareworkersai` | `CLOUDFLARE_API_KEY` + `CLOUDFLARE_ACCOUNT_ID` | Workers AI System One |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `cerebras` | `CEREBRAS_API_KEY` | Chat Completions |
 | `deepseek` | `DEEPSEEK_API_KEY` | Chat Completions |
@@ -35,19 +37,21 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 | `minimax` | `MINIMAX_API_KEY` | Anthropic Messages |
 | `mistral` | `MISTRAL_API_KEY` | Mistral Conversations |
 | `nvidia` | `NVIDIA_API_KEY` | Chat Completions |
-| `openai` | `OPENAI_API_KEY` | OpenAI Responses |
-| `openrouter` | `OPENROUTER_API_KEY` | Chat Completions or Anthropic Messages, selected by model |
+| `openai` | `OPENAI_API_KEY` | Responses, Decisions |
+| `openrouter` | `OPENROUTER_API_KEY` | Chat Completions, Anthropic Messages, Images, Chat Images, System One |
 | `together` | `TOGETHER_API_KEY` | Chat Completions |
 | `xai` | `XAI_API_KEY` | OpenAI Responses |
 | `zai` | `ZAI_API_KEY` | Chat Completions |
+
+TypeSafe and Cloudflare Workers AI expose classifiers only. The `llama-cpp-classify` binding uses `classifier.LlamaCPP(baseURL)` with a host-supplied model.
 
 Use `AWS_REGION` to select a Bedrock region. For Google AI Ultra, supply an access token in `StreamOptions.APIKey` or an `Authorization` header. The host handles renewal.
 
 For Azure, set `AZURE_OPENAI_RESOURCE_NAME` or `AZURE_OPENAI_BASE_URL` and optionally `AZURE_OPENAI_DEPLOYMENT_NAME_MAP=model=deployment`. For Vertex ADC, set `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` before `googlevertex.New()`. For `models.Login(ctx, "openai-codex", auth.OAuth, in)`, supply `in.Authorize` to return the full browser redirect or `in.Notify` for device login. Direct `openai` login requires `Authorize` and a stable installation UUID in `DeviceID`. The host handles loopback callbacks.
 
-Except for DeepSeek, these chat catalogs are [snapshots from Pi AI](../ai/THIRD_PARTY_NOTICES.md). Availability and prices can change. The offline tests check request construction and simulated responses. They do not establish access to a particular hosted model.
+Except for DeepSeek, these model catalogs are [snapshots from Pi AI](../ai/THIRD_PARTY_NOTICES.md). Availability and prices can change. The offline tests check request construction and simulated responses. They do not establish access to a particular hosted model.
 
-Use `Provider(id)` or `Providers()` to inspect registrations. `ListModels()` lists all catalogs in registration order. `ListModels(id)` lists just one. Changes via `SetProvider`, `DeleteProvider` and `ClearProviders` take effect at the next provider lookup.
+Use `Provider(id)` or `Providers()` to inspect registrations. `ListModels()` lists chat models in registration order. `ListModels(id)` lists just one. Changes via `SetProvider`, `DeleteProvider` and `ClearProviders` take effect at the next provider lookup.
 
 The streaming adapters under `ai/api/` accept a trusted base URL. Use `openaicompletions.API` and `openairesponses.API` with the versioned root, `anthropicmessages.API` and `mistralconversations.API` with the host root, and `googlegenerative.API` with the versioned Gemini root. Each adapter normalizes text, reasoning, tool calls and token usage. `ai.SupportedThinkingLevels` reports the model's allowed efforts and `ai.ClampThinkingLevel` selects a supported level for portable calls.
 
@@ -113,6 +117,47 @@ For device login, configure `p.OAuth = xai.OAuth(clientID, httpClient)` or `p.OA
 Use `ai.IsContextOverflow(message, model.ContextWindow)` to check for explicit errors and silent truncation. A zero window disables token-based checks. Chat Completions also exposes explicit overflow through `errors.Is(err, ai.ErrContextOverflow)`. The caller decides whether to compact history.
 
 Use `errors.As` with `*ai.HTTPError` for HTTP status codes across all bundled protocol adapters. The SDK omits the response body from errors and retries only when `MaxRetries` is positive, on transient HTTP status codes before any stream data. `MaxRetryDelay` limits the wait. The HTTP layer skips recognized quota failures and does not replay interrupted streams. For a caller-controlled assistant request, `ai.RetryAssistantCall` applies an independent `ai.RetryPolicy` with cancellable exponential backoff. Pass only a function that can safely be repeated.
+
+## Model types and deferred responses
+
+`Model`, `ListModels` and `AvailableModels` select chat models. Use `AllModels` or `AllAvailable` for all types. Select a specific entry with `ModelOfType`. The same provider and ID can name multiple model types.
+
+For a chat binding with `FetchDeferred`, pass `Deferred: &ai.DeferredOptions{}` in `StreamOptions`. On `StopReasonDeferred`, keep the handle. Each `StreamDeferred` or `FetchDeferred` call checks once. Honor `PollAfter` in the host. `CancelDeferred` requests remote cancellation when supported. Cancelling a fetch context only stops that fetch.
+
+With `openrouter.New()` and `openai.New()` registered, these calls use the corresponding provider credentials. Both requests can incur charges.
+
+```go
+imageModel, err := models.ModelOfType(ai.ModelTypeImage, "openrouter", "google/gemini-2.5-flash-image")
+if err != nil {
+    return err
+}
+images, err := models.GenerateImages(ctx, imageModel, ai.ImagesContext{
+    Input: []ai.Content{ai.TextContent{Text: "A lighthouse in fog"}},
+}, ai.ImagesOptions{AspectRatio: "1:1"})
+if err != nil {
+    return err
+}
+fmt.Println(len(images.Output))
+
+judge, err := models.ModelOfType(ai.ModelTypeClassifier, "openai", "gpt-6-luna")
+if err != nil {
+    return err
+}
+result, err := models.Classify(ctx, judge, ai.ClassifierContext{
+    State: map[string]any{"ticket": "All checkout requests are failing"},
+    Questions: map[string]ai.ClassifierQuestion{
+        "urgent": {
+            Type: ai.QuestionBool,
+            Instructions: "Does this need immediate attention?",
+            Criteria: map[string]string{"true": "Active outage", "false": "Routine request"},
+        },
+    },
+}, ai.StreamOptions{})
+if err != nil {
+    return err
+}
+fmt.Println(result.Answers["urgent"].Probability)
+```
 
 ## Agent loop
 
@@ -264,10 +309,3 @@ go test -race ./...
 ```
 
 From `ai/` with credentials configured, `GI_LIVE_DEEPSEEK=1 go test -count=1 -run '^TestLive$' ./providers/deepseek` opts into a paid smoke test.
-
-
-## Model types and deferred responses
-
-`Model`, `ListModels` and `AvailableModels` select chat models. Use `AllModels` or `AllAvailable` for all types. Select a specific entry with `ModelOfType`. The same provider and ID can name multiple model types.
-
-For a chat binding with `FetchDeferred`, pass `Deferred: &ai.DeferredOptions{}` in `StreamOptions`. On `StopReasonDeferred`, keep the handle. Each `StreamDeferred` or `FetchDeferred` call checks once. Honor `PollAfter` in the host. `CancelDeferred` requests remote cancellation when supported. Cancelling a fetch context only stops that fetch.

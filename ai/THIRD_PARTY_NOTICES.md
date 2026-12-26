@@ -1,6 +1,6 @@
 # Pi AI
 
-The embedded chat catalogs in `providers/*/models.json` are derived from [Pi AI 1.10.0](https://registry.npmjs.org/@earendil-works/pi-ai/-/pi-ai-1.10.0.tgz). The corresponding [Pi source](https://github.com/earendil-works/pi/tree/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai) also informs the protocol adapters.
+The embedded model catalogs in `providers/*/models.json` are derived from [Pi AI 1.10.0](https://registry.npmjs.org/@earendil-works/pi-ai/-/pi-ai-1.10.0.tgz). The corresponding [Pi source](https://github.com/earendil-works/pi/tree/1a801c34731f57d06804f96fa60d439bf7795b07/packages/ai) also informs the protocol adapters.
 
 To regenerate the snapshots, run `go run generate.go /path/to/pi-ai-1.10.0.tgz` from `ai/providers`. The generator checks the archive digest before reading its data.
 

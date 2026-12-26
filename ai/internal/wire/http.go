@@ -89,7 +89,8 @@ func Post(ctx context.Context, model ai.Model, endpoint string, body []byte, hea
 				return nil, fmt.Errorf("%w: quota exceeded", &ai.HTTPError{StatusCode: res.StatusCode})
 			}
 		}
-		if delay, ok := retryDelay(res, attempt, opts); ok {
+		// Decisions gateway timeouts are deterministic for oversized inputs.
+		if delay, ok := retryDelay(res, attempt, opts); ok && !(model.API == "openai-decisions" && res.StatusCode == http.StatusGatewayTimeout) {
 			res.Body.Close()
 			timer := time.NewTimer(delay)
 			select {

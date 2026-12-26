@@ -41,26 +41,28 @@ func main() {
 	defer gz.Close()
 	archive := tar.NewReader(gz)
 	wanted := map[string][]string{
-		"radius":          {"pi-messages"},
-		"google-ai-ultra": {"google-interactions"},
-		"amazon-bedrock":  {"bedrock-converse-stream"},
-		"azure":           {"azure-openai-responses", "openai-completions"},
-		"openai-codex":    {"openai-codex-responses"},
-		"google-vertex":   {"google-vertex"},
-		"cerebras":        {"openai-completions"},
-		"huggingface":     {"openai-completions"},
-		"meta":            {"openai-responses"},
-		"minimax":         {"anthropic-messages"},
-		"nvidia":          {"openai-completions"},
-		"together":        {"openai-completions"},
-		"zai":             {"openai-completions"},
-		"mistral":         {"mistral-conversations"},
-		"openai":          {"openai-responses"},
-		"anthropic":       {"anthropic-messages"},
-		"google":          {"google-generative-ai"},
-		"xai":             {"openai-responses"},
-		"groq":            {"openai-completions"},
-		"openrouter":      {"anthropic-messages", "openai-completions"},
+		"typesafe":              {"typesafe-system-one"},
+		"cloudflare-workers-ai": {"cloudflare-workers-ai-system-one"},
+		"radius":                {"pi-messages", "pi-image", "pi-decision"},
+		"google-ai-ultra":       {"google-interactions"},
+		"amazon-bedrock":        {"bedrock-converse-stream"},
+		"azure":                 {"azure-openai-responses", "openai-completions"},
+		"openai-codex":          {"openai-codex-responses"},
+		"google-vertex":         {"google-vertex"},
+		"cerebras":              {"openai-completions"},
+		"huggingface":           {"openai-completions"},
+		"meta":                  {"openai-responses"},
+		"minimax":               {"anthropic-messages"},
+		"nvidia":                {"openai-completions"},
+		"together":              {"openai-completions"},
+		"zai":                   {"openai-completions"},
+		"mistral":               {"mistral-conversations"},
+		"openai":                {"openai-responses", "openai-decisions"},
+		"anthropic":             {"anthropic-messages"},
+		"google":                {"google-generative-ai"},
+		"xai":                   {"openai-responses"},
+		"groq":                  {"openai-completions"},
+		"openrouter":            {"anthropic-messages", "openai-completions", "openrouter-images", "openrouter-chat-images", "typesafe-system-one"},
 	}
 	for {
 		h, err := archive.Next()
@@ -75,16 +77,19 @@ func main() {
 		}
 		var data map[string]map[string]map[string]any
 		check(json.NewDecoder(archive).Decode(&data))
-		var rows []string
+		var rows, other []string
 		for _, api := range apis {
 			if len(data[api]) == 0 {
 				log.Fatal("missing API ", api)
 			}
 			for _, m := range data[api] {
-				if m["type"] != "chat" || m["api"] != api || m["provider"] != name {
+				kind := m["type"]
+				if (kind != "chat" && kind != "image" && kind != "classifier") || m["api"] != api || m["provider"] != name {
 					log.Fatal("unexpected model in ", name)
 				}
-				delete(m, "type")
+				if kind == "chat" {
+					delete(m, "type")
+				}
 				delete(m, "baseUrl")
 				delete(m, "inputLimits")
 				if compat, ok := m["compat"].(map[string]any); ok {
@@ -101,10 +106,16 @@ func main() {
 				}
 				raw, err := json.Marshal(m)
 				check(err)
-				rows = append(rows, string(raw))
+				if kind == "chat" {
+					rows = append(rows, string(raw))
+				} else {
+					other = append(other, string(raw))
+				}
 			}
 		}
 		slices.Sort(rows)
+		slices.Sort(other)
+		rows = append(rows, other...)
 		write(strings.ReplaceAll(name, "-", ""), rows)
 		delete(wanted, name)
 	}

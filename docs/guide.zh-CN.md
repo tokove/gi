@@ -37,7 +37,9 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 | `googlevertex` | `GOOGLE_CLOUD_API_KEY` / ADC | Google Vertex |
 | `amazonbedrock` | `AWS_BEARER_TOKEN_BEDROCK` / AWS SDK | ConverseStream |
 | `googleaiultra` | OAuth bearer | Google Interactions |
-| `radius` | `RADIUS_API_KEY` | Pi Messages |
+| `radius` | `RADIUS_API_KEY` | Pi Messages, Image, Decision |
+| `typesafe` | `TYPESAFE_API_KEY` | System One |
+| `cloudflareworkersai` | `CLOUDFLARE_API_KEY` + `CLOUDFLARE_ACCOUNT_ID` | Workers AI System One |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `cerebras` | `CEREBRAS_API_KEY` | Chat Completions |
 | `deepseek` | `DEEPSEEK_API_KEY` | Chat Completions |
@@ -48,20 +50,22 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 | `minimax` | `MINIMAX_API_KEY` | Anthropic Messages |
 | `mistral` | `MISTRAL_API_KEY` | Mistral Conversations |
 | `nvidia` | `NVIDIA_API_KEY` | Chat Completions |
-| `openai` | `OPENAI_API_KEY` | OpenAI Responses |
-| `openrouter` | `OPENROUTER_API_KEY` | 按模型选择 Chat Completions 或 Anthropic Messages |
+| `openai` | `OPENAI_API_KEY` | Responses, Decisions |
+| `openrouter` | `OPENROUTER_API_KEY` | Chat Completions, Anthropic Messages, Images, Chat Images, System One |
 | `together` | `TOGETHER_API_KEY` | Chat Completions |
 | `xai` | `XAI_API_KEY` | OpenAI Responses |
 | `zai` | `ZAI_API_KEY` | Chat Completions |
+
+TypeSafe 和 Cloudflare Workers AI 目前只提供分类模型。本地 llama.cpp 使用 `classifier.LlamaCPP(baseURL)` 绑定 `llama-cpp-classify`，模型由宿主指定。
 
 Bedrock 通过 `AWS_REGION` 选择区域。Google AI Ultra 通过 `StreamOptions.APIKey` 或 `Authorization` 请求头传入访问令牌，由宿主负责续期。
 
 Azure 设置 `AZURE_OPENAI_RESOURCE_NAME` 或 `AZURE_OPENAI_BASE_URL`，可用 `AZURE_OPENAI_DEPLOYMENT_NAME_MAP=model=deployment` 映射部署名。Vertex 使用 ADC 时，在 `googlevertex.New()` 前设置 `GOOGLE_CLOUD_PROJECT` 和 `GOOGLE_CLOUD_LOCATION`。调用 `models.Login(ctx, "openai-codex", auth.OAuth, in)` 时，提供 `in.Authorize` 返回完整浏览器回调地址，或提供 `in.Notify` 使用设备码。`openai` 登录需传 `Authorize` 和稳定的安装 UUID（`DeviceID`）。回环回调由宿主处理。
 
-除 DeepSeek 外，以上聊天模型目录均取自 [Pi AI 的快照](../ai/THIRD_PARTY_NOTICES.md)。模型可用性和价格可能变化。离线测试验证请求构造与模拟响应，实际访问权限由供应商决定。
+除 DeepSeek 外，以上模型目录均取自 [Pi AI 的快照](../ai/THIRD_PARTY_NOTICES.md)。模型可用性和价格可能变化。离线测试验证请求构造与模拟响应，实际访问权限由供应商决定。
 
 - `Provider(id)` 和 `Providers()` 用于查看已注册的供应商。
-- `ListModels()` 按注册顺序列出所有供应商的模型，`ListModels(id)` 只列出指定供应商的模型。
+- `ListModels()` 按注册顺序列出所有供应商的聊天模型，`ListModels(id)` 只列出指定供应商的模型。
 - `SetProvider`、`DeleteProvider` 和 `ClearProviders` 的变更从下一次查找供应商时生效。
 
 ### 协议与请求选项
@@ -171,6 +175,47 @@ p.FetchModels = func(ctx context.Context, opts ai.FetchModelsOptions) ([]ai.Mode
 使用 `errors.As` 和 `*ai.HTTPError` 可在全部五个内置协议适配器中获取 HTTP 状态码。错误信息会省略响应体。只有在 `MaxRetries` 大于零、尚未收到流数据且 HTTP 状态码表明故障是暂时的情况下，SDK 才会重试。`MaxRetryDelay` 限制等待时间。HTTP 层会跳过已识别的配额错误，也不会重放中断的流。
 
 如需自行控制模型调用的重试，可使用 `ai.RetryAssistantCall` 和独立的 `ai.RetryPolicy`。它支持可取消的指数退避。只传入能够安全重复执行的函数。
+
+## 模型类型和延迟响应
+
+`Model`、`ListModels`、`AvailableModels` 只查询聊天模型。`AllModels` 和 `AllAvailable` 包含所有类型。同一供应商下不同类型可以共用 ID，用 `ModelOfType` 指定类型。
+
+聊天协议实现 `FetchDeferred` 后，可以在 `StreamOptions` 中设置 `Deferred: &ai.DeferredOptions{}`。收到 `StopReasonDeferred` 时保存返回的句柄。`StreamDeferred` 或 `FetchDeferred` 每次只查询一次，由宿主按 `PollAfter` 安排下一次查询。取消查询的上下文只会停止本次查询。远端取消需要协议实现 `CancelDeferred`。
+
+注册 `openrouter.New()` 和 `openai.New()` 后，下面的示例使用各自的凭证生成图片并判断工单是否紧急。两次请求都可能产生费用。
+
+```go
+imageModel, err := models.ModelOfType(ai.ModelTypeImage, "openrouter", "google/gemini-2.5-flash-image")
+if err != nil {
+    return err
+}
+images, err := models.GenerateImages(ctx, imageModel, ai.ImagesContext{
+    Input: []ai.Content{ai.TextContent{Text: "A lighthouse in fog"}},
+}, ai.ImagesOptions{AspectRatio: "1:1"})
+if err != nil {
+    return err
+}
+fmt.Println(len(images.Output))
+
+judge, err := models.ModelOfType(ai.ModelTypeClassifier, "openai", "gpt-6-luna")
+if err != nil {
+    return err
+}
+result, err := models.Classify(ctx, judge, ai.ClassifierContext{
+    State: map[string]any{"ticket": "All checkout requests are failing"},
+    Questions: map[string]ai.ClassifierQuestion{
+        "urgent": {
+            Type: ai.QuestionBool,
+            Instructions: "Does this need immediate attention?",
+            Criteria: map[string]string{"true": "Active outage", "false": "Routine request"},
+        },
+    },
+}, ai.StreamOptions{})
+if err != nil {
+    return err
+}
+fmt.Println(result.Answers["urgent"].Probability)
+```
 
 ## 智能体执行循环
 
@@ -394,10 +439,3 @@ go test -race ./...
 ```
 
 如需验证真实的 DeepSeek 请求，请先配置凭证，再在 `ai/` 下执行 `GI_LIVE_DEEPSEEK=1 go test -count=1 -run '^TestLive$' ./providers/deepseek`。该测试会产生费用。
-
-
-## 模型类型和延迟响应
-
-`Model`、`ListModels`、`AvailableModels` 只查询聊天模型。`AllModels` 和 `AllAvailable` 包含所有类型。同一供应商下不同类型可以共用 ID，用 `ModelOfType` 指定类型。
-
-聊天协议实现 `FetchDeferred` 后，可以在 `StreamOptions` 中设置 `Deferred: &ai.DeferredOptions{}`。收到 `StopReasonDeferred` 时保存返回的句柄。`StreamDeferred` 或 `FetchDeferred` 每次只查询一次，由宿主按 `PollAfter` 安排下一次查询。取消查询的上下文只会停止本次查询。远端取消需要协议实现 `CancelDeferred`。
