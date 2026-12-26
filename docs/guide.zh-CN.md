@@ -35,6 +35,9 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 | `azure` | `AZURE_OPENAI_API_KEY` | Azure Responses / Chat Completions |
 | `openaicodex` | OAuth | Codex Responses (SSE) |
 | `googlevertex` | `GOOGLE_CLOUD_API_KEY` / ADC | Google Vertex |
+| `amazonbedrock` | `AWS_BEARER_TOKEN_BEDROCK` / AWS SDK | ConverseStream |
+| `googleaiultra` | OAuth bearer | Google Interactions |
+| `radius` | `RADIUS_API_KEY` | Pi Messages |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `cerebras` | `CEREBRAS_API_KEY` | Chat Completions |
 | `deepseek` | `DEEPSEEK_API_KEY` | Chat Completions |
@@ -50,6 +53,8 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 | `together` | `TOGETHER_API_KEY` | Chat Completions |
 | `xai` | `XAI_API_KEY` | OpenAI Responses |
 | `zai` | `ZAI_API_KEY` | Chat Completions |
+
+Bedrock 通过 `AWS_REGION` 选择区域。Google AI Ultra 通过 `StreamOptions.APIKey` 或 `Authorization` 请求头传入访问令牌，由宿主负责续期。
 
 Azure 设置 `AZURE_OPENAI_RESOURCE_NAME` 或 `AZURE_OPENAI_BASE_URL`，可用 `AZURE_OPENAI_DEPLOYMENT_NAME_MAP=model=deployment` 映射部署名。Vertex 使用 ADC 时，在 `googlevertex.New()` 前设置 `GOOGLE_CLOUD_PROJECT` 和 `GOOGLE_CLOUD_LOCATION`。调用 `models.Login(ctx, "openai-codex", auth.OAuth, in)` 时，提供 `in.Authorize` 返回完整浏览器回调地址，或提供 `in.Notify` 使用设备码。`openai` 登录需传 `Authorize` 和稳定的安装 UUID（`DeviceID`）。回环回调由宿主处理。
 

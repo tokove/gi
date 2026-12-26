@@ -34,6 +34,14 @@ type Decode func(*Output, []byte) error
 type Encode func(*Output, ai.Context, ai.StreamOptions) (string, http.Header, any, Decode, error)
 
 func API(encode Encode, simple func(ai.Model, ai.Context, ai.SimpleStreamOptions) ai.StreamOptions) ai.ProviderStreams {
+	return APIWithReader(encode, simple, ReadSSE)
+}
+
+// Reader delivers complete JSON events and treats io.EOF from fn as termination.
+type Reader func(context.Context, io.Reader, ai.Model, ai.StreamOptions, func([]byte) error) error
+
+// APIWithReader supports protocols with non-SSE framing.
+func APIWithReader(encode Encode, simple func(ai.Model, ai.Context, ai.SimpleStreamOptions) ai.StreamOptions, read Reader) ai.ProviderStreams {
 	raw := func(ctx context.Context, m ai.Model, in ai.Context, opts ai.StreamOptions) ai.EventStream {
 		return ai.NewEventStream(func(y func(ai.StreamEvent) bool) {
 			o := &Output{
@@ -46,7 +54,7 @@ func API(encode Encode, simple func(ai.Model, ai.Context, ai.SimpleStreamOptions
 				},
 				yield: y,
 			}
-			err := o.run(ctx, in, opts, encode)
+			err := o.run(ctx, in, opts, encode, read)
 			if errors.Is(err, ErrStopped) {
 				return
 			}
@@ -78,7 +86,7 @@ func API(encode Encode, simple func(ai.Model, ai.Context, ai.SimpleStreamOptions
 	return ai.ProviderStreams{Stream: raw, StreamSimple: streamSimple}
 }
 
-func (o *Output) run(ctx context.Context, in ai.Context, opts ai.StreamOptions, encode Encode) error {
+func (o *Output) run(ctx context.Context, in ai.Context, opts ai.StreamOptions, encode Encode, read Reader) error {
 	endpoint, h, params, decode, err := encode(o, in, opts)
 	if err != nil {
 		return err
@@ -95,7 +103,7 @@ func (o *Output) run(ctx context.Context, in ai.Context, opts ai.StreamOptions, 
 	if !o.yield(ai.StreamEvent{Type: ai.EventStart, Message: o.Msg, Partial: o.Msg}) {
 		return ErrStopped
 	}
-	if err := ReadSSE(ctx, r, o.Model, opts, func(data []byte) error {
+	if err := read(ctx, r, o.Model, opts, func(data []byte) error {
 		if string(data) == "[DONE]" {
 			return io.EOF
 		}
@@ -118,7 +126,9 @@ func (o *Output) run(ctx context.Context, in ai.Context, opts ai.StreamOptions, 
 	if err := o.End(); err != nil {
 		return err
 	}
-	o.Msg.Usage.Cost = ai.CalculateCost(o.Model, o.Msg.Usage)
+	if o.Msg.Usage.Cost == (ai.UsageCost{}) {
+		o.Msg.Usage.Cost = ai.CalculateCost(o.Model, o.Msg.Usage)
+	}
 	return ctx.Err()
 }
 

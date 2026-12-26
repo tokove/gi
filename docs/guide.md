@@ -22,6 +22,9 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 | `azure` | `AZURE_OPENAI_API_KEY` | Azure Responses / Chat Completions |
 | `openaicodex` | OAuth | Codex Responses (SSE) |
 | `googlevertex` | `GOOGLE_CLOUD_API_KEY` / ADC | Google Vertex |
+| `amazonbedrock` | `AWS_BEARER_TOKEN_BEDROCK` / AWS SDK | ConverseStream |
+| `googleaiultra` | OAuth bearer | Google Interactions |
+| `radius` | `RADIUS_API_KEY` | Pi Messages |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `cerebras` | `CEREBRAS_API_KEY` | Chat Completions |
 | `deepseek` | `DEEPSEEK_API_KEY` | Chat Completions |
@@ -37,6 +40,8 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 | `together` | `TOGETHER_API_KEY` | Chat Completions |
 | `xai` | `XAI_API_KEY` | OpenAI Responses |
 | `zai` | `ZAI_API_KEY` | Chat Completions |
+
+Use `AWS_REGION` to select a Bedrock region. For Google AI Ultra, supply an access token in `StreamOptions.APIKey` or an `Authorization` header. The host handles renewal.
 
 For Azure, set `AZURE_OPENAI_RESOURCE_NAME` or `AZURE_OPENAI_BASE_URL` and optionally `AZURE_OPENAI_DEPLOYMENT_NAME_MAP=model=deployment`. For Vertex ADC, set `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` before `googlevertex.New()`. For `models.Login(ctx, "openai-codex", auth.OAuth, in)`, supply `in.Authorize` to return the full browser redirect or `in.Notify` for device login. Direct `openai` login requires `Authorize` and a stable installation UUID in `DeviceID`. The host handles loopback callbacks.
 
