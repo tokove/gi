@@ -77,7 +77,7 @@ Set `Model.SupportsMidConversationEffort` only for endpoints that accept per-mes
 
 ### Catalog refresh
 
-`models.Refresh(ctx, ai.RefreshOptions{})` calls only providers with a `FetchModels` function. The callback gets the provider's resolved credentials and HTTP client. Each valid response overlays that provider's original catalog by model ID. A failed refresh keeps the last good snapshot. Inspect the returned `Errors` by provider and `Aborted` for caller cancellation.
+`models.Refresh(ctx, ai.RefreshOptions{})` calls only providers with a `FetchModels` function. The callback gets the provider's resolved credentials and HTTP client. By default, results overlay the original catalog by type and ID. With `Provider.CatalogSource` set, a successful refresh replaces the catalog. Radius uses this to respect account restrictions, including an empty model list. Offline restoration requires the same gateway origin. A failed refresh keeps the last good snapshot. Inspect the returned `Errors` by provider and `Aborted` for caller cancellation.
 
 Each `ai.NewModels()` starts with an independent `ai.MemoryCatalogStore`. Set `models.CatalogStore` to a host-owned `ai.CatalogStore` before use to reuse catalogs across restarts. For file storage in a host application, use `models.CatalogStore = agent.NewFileCatalogStore(dir)` from `github.com/tokove/gi/agent-core`. Scope the directory to one account. Each provider gets a separate JSON file. Refresh restores the cached dynamic snapshot before credential lookup. Pass `ai.RefreshOptions{Offline: true}` to skip authentication and network access. Model headers are excluded from these snapshots. A store write must succeed before the new catalog becomes visible.
 

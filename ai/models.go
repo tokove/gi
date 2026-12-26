@@ -33,6 +33,10 @@ type Provider struct {
 	// FetchModels optionally discovers additional models. It must honor ctx
 	// and may run concurrently with other calls, including another refresh.
 	FetchModels func(context.Context, FetchModelsOptions) ([]Model, error)
+	// CatalogSource identifies an authoritative catalog, such as a gateway
+	// origin. Its snapshots replace the baseline, including empty results.
+	// Cached snapshots must match this source. Leave empty for overlays.
+	CatalogSource string
 }
 
 // Models is an application-owned registry. Its zero value is ready for use.
@@ -120,7 +124,11 @@ func (ms *Models) SetProvider(p Provider) error {
 		if ms.refreshes == nil {
 			ms.refreshes = make(map[string]*catalogRefresh)
 		}
-		ms.refreshes[p.ID] = &catalogRefresh{baseline: p.Models}
+		state := &catalogRefresh{}
+		if p.CatalogSource == "" {
+			state.baseline = p.Models
+		}
+		ms.refreshes[p.ID] = state
 	}
 	ms.providers[p.ID] = p
 	return nil

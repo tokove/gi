@@ -121,7 +121,7 @@ Chat Completions 和 Responses 按模型、当前生效的推理等级、请求�
 
 ### 刷新模型目录
 
-`models.Refresh(ctx, ai.RefreshOptions{})` 只调用实现了 `FetchModels` 的供应商。回调接收已解析的供应商凭证和 HTTP 客户端。每次有效响应都按模型 ID 合并到该供应商的初始目录中。刷新失败时保留最近一次成功的快照。可通过返回值中的 `Errors` 查看各供应商的错误，通过 `Aborted` 判断调用方是否取消了操作。
+`models.Refresh(ctx, ai.RefreshOptions{})` 只调用实现了 `FetchModels` 的供应商。回调接收已解析的供应商凭证和 HTTP 客户端。默认按类型和模型 ID 合并到初始目录。设置 `Provider.CatalogSource` 后，有效响应会替换整个目录。Radius 以当前账号的权限为准，即使可用模型列表为空也会生效。离线恢复时只读取同一网关的快照。刷新失败时保留最近一次成功的快照。可通过返回值中的 `Errors` 查看各供应商的错误，通过 `Aborted` 判断调用方是否取消了操作。
 
 每次调用 `ai.NewModels()` 都会创建独立的 `ai.MemoryCatalogStore`。要在应用重启后复用目录，请在首次使用前将 `models.CatalogStore` 设为宿主管理的 `ai.CatalogStore`。
 

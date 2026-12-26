@@ -4,6 +4,7 @@
 
 ### Added
 
+- Refresh the Radius account catalog and restore matching gateway snapshots offline.
 - Add Radius browser and device login and Google AI Ultra OAuth with key-bound refresh tokens.
 - Bind Pi Image, both OpenRouter image APIs and the Pi, OpenAI, System One, Cloudflare and llama.cpp classification protocols.
 - Add typed catalogs, image and classifier dispatch and optional deferred submission, fetch and cancellation on chat protocols.

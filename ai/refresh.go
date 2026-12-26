@@ -56,8 +56,9 @@ func (ms *Models) removeRefresh(providerID string) {
 
 // Refresh runs opt-in discovery concurrently, leaving the last good catalog
 // readable until a complete, valid result can be published. Results overlay
-// the registered baseline by ID. A later refresh or provider replacement
-// cancels any earlier refresh for that provider. Callbacks must honor ctx.
+// the baseline by type and ID unless the provider declares CatalogSource.
+// A later refresh or replacement cancels earlier work for that provider.
+// Callbacks must honor ctx.
 func (ms *Models) Refresh(ctx context.Context, opts RefreshOptions) RefreshResult {
 	result := RefreshResult{Errors: make(map[string]error)}
 	if ctx.Err() != nil {
@@ -111,6 +112,9 @@ func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalog
 		if err != nil {
 			return err
 		}
+		if stored != nil && p.CatalogSource != "" && stored.Source != p.CatalogSource {
+			stored = nil
+		}
 		if stored != nil {
 			// A cache entry must not introduce credentials or request headers.
 			for i := range stored.Models {
@@ -150,7 +154,7 @@ func (ms *Models) refreshCatalog(ctx context.Context, p Provider, state *catalog
 		return err
 	}
 	if ms.CatalogStore != nil {
-		entry := CatalogEntry{Models: slices.Clone(dynamic), CheckedAt: time.Now().UnixMilli()}
+		entry := CatalogEntry{Models: slices.Clone(dynamic), CheckedAt: time.Now().UnixMilli(), Source: p.CatalogSource}
 		for i := range entry.Models {
 			entry.Models[i].Provider = p.ID
 			entry.Models[i].Headers = nil
