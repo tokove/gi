@@ -15,5 +15,10 @@ var modelsJSON string
 
 // New returns an independent provider. Request credentials override defaults.
 func New() ai.Provider {
-	return ai.Provider{ID: "google-ai-ultra", Models: catalog.Decode(modelsJSON), API: googleinteractions.API("https://generativelanguage.googleapis.com/v1beta"), APIKey: func(context.Context) (string, error) { return "", ai.ErrMissingCredentials }}
+	return ai.Provider{
+		ID:     "google-ai-ultra",
+		Models: catalog.Decode(modelsJSON),
+		API:    googleinteractions.API("https://generativelanguage.googleapis.com/v1beta"),
+		APIKey: func(context.Context) (string, error) { return "", ai.ErrMissingCredentials },
+	}
 }

@@ -42,11 +42,16 @@ type Interaction struct {
 // zero Expires do not expire. Key is only used for APIKey credentials.
 type Credential struct {
 	// ClientID is the public client issued at registration, when applicable.
-	ClientID        string
-	Type            Type
-	Key             string
-	Access, Refresh string
-	Expires         time.Time
+	ClientID string
+	// Gateway binds a Radius token to the issuing origin.
+	Gateway string
+	// DPoPKey is the base64-encoded private key bound to a Google AI Ultra
+	// refresh token. Protect it and DPoPNonce like the refresh token.
+	DPoPKey, DPoPNonce string
+	Type               Type
+	Key                string
+	Access, Refresh    string
+	Expires            time.Time
 }
 
 // CredentialInfo identifies a configured provider without exposing secrets.

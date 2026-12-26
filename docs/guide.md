@@ -24,7 +24,7 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 | `googlevertex` | `GOOGLE_CLOUD_API_KEY` / ADC | Google Vertex |
 | `amazonbedrock` | `AWS_BEARER_TOKEN_BEDROCK` / AWS SDK | ConverseStream |
 | `googleaiultra` | OAuth bearer | Google Interactions |
-| `radius` | `RADIUS_API_KEY` | Pi Messages, Image, Decision |
+| `radius` | `RADIUS_API_KEY` / OAuth | Pi Messages, Image, Decision |
 | `typesafe` | `TYPESAFE_API_KEY` | System One |
 | `cloudflareworkersai` | `CLOUDFLARE_API_KEY` + `CLOUDFLARE_ACCOUNT_ID` | Workers AI System One |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Messages |
@@ -45,7 +45,7 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 
 TypeSafe and Cloudflare Workers AI expose classifiers only. The `llama-cpp-classify` binding uses `classifier.LlamaCPP(baseURL)` with a host-supplied model.
 
-Use `AWS_REGION` to select a Bedrock region. For Google AI Ultra, supply an access token in `StreamOptions.APIKey` or an `Authorization` header. The host handles renewal.
+Use `AWS_REGION` to select a Bedrock region. For Google AI Ultra, supply an access token in `StreamOptions.APIKey` or an `Authorization` header, or configure OAuth as described below.
 
 For Azure, set `AZURE_OPENAI_RESOURCE_NAME` or `AZURE_OPENAI_BASE_URL` and optionally `AZURE_OPENAI_DEPLOYMENT_NAME_MAP=model=deployment`. For Vertex ADC, set `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` before `googlevertex.New()`. For `models.Login(ctx, "openai-codex", auth.OAuth, in)`, supply `in.Authorize` to return the full browser redirect or `in.Notify` for device login. Direct `openai` login requires `Authorize` and a stable installation UUID in `DeviceID`. The host handles loopback callbacks.
 
@@ -103,6 +103,10 @@ Use `models.Login(ctx, id, auth.APIKey, auth.Interaction{Prompt: prompt})` to pr
 `ai.NewModels()` gives each registry an independent `auth.MemoryCredentialStore`. Supply your own `auth.CredentialStore` through `models.Credentials` before sharing the registry. Use `Modify` to save a credential and `Delete` to sign out. An environment key may still be available after deletion.
 
 `models.AvailableModels(ctx)` checks configured credentials without refreshing OAuth or querying remote access. `models.ResolveAuth(ctx, id)` resolves credentials for a request. Explicit request credentials take precedence over defaults, stored credentials and environment keys. Keep these values out of logs.
+
+Radius accepts `Authorize` for browser sign-in or `Notify` alone for a device code. The default browser callback is `http://127.0.0.1:1456/oauth/callback`. Set `CallbackBaseURL` to use a different loopback origin. Credentials are scoped to `https://radius.pi.dev`.
+
+For Google AI Ultra, set `p.OAuth = googleaiultra.OAuth(clientID, clientSecret, httpClient)` before registration. Use your application's Google desktop client. Pass `Authorize` and a loopback `CallbackBaseURL` with a port to `models.Login`. The callback path is `/oauth2callback`. Present Google's [Unpaid Services terms](https://ai.google.dev/gemini-api/terms#unpaid-services) alongside the login link. Protect the stored DPoP signing key and nonce along with the refresh token.
 
 A provider may implement `OAuth.ToAuth` and `OAuth.Refresh`. Refresh is serialized per provider. Cancellation stops waiting for another writer. Once rotation starts, it has an independent 15-second timeout so a successful replacement can be saved before returning cancellation.
 

@@ -37,7 +37,7 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 | `googlevertex` | `GOOGLE_CLOUD_API_KEY` / ADC | Google Vertex |
 | `amazonbedrock` | `AWS_BEARER_TOKEN_BEDROCK` / AWS SDK | ConverseStream |
 | `googleaiultra` | OAuth bearer | Google Interactions |
-| `radius` | `RADIUS_API_KEY` | Pi Messages, Image, Decision |
+| `radius` | `RADIUS_API_KEY` / OAuth | Pi Messages, Image, Decision |
 | `typesafe` | `TYPESAFE_API_KEY` | System One |
 | `cloudflareworkersai` | `CLOUDFLARE_API_KEY` + `CLOUDFLARE_ACCOUNT_ID` | Workers AI System One |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Messages |
@@ -58,7 +58,7 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 
 TypeSafe 和 Cloudflare Workers AI 目前只提供分类模型。本地 llama.cpp 使用 `classifier.LlamaCPP(baseURL)` 绑定 `llama-cpp-classify`，模型由宿主指定。
 
-Bedrock 通过 `AWS_REGION` 选择区域。Google AI Ultra 通过 `StreamOptions.APIKey` 或 `Authorization` 请求头传入访问令牌，由宿主负责续期。
+Bedrock 通过 `AWS_REGION` 选择区域。Google AI Ultra 可通过 `StreamOptions.APIKey` 或 `Authorization` 请求头传入访问令牌，也可按下文配置 OAuth。
 
 Azure 设置 `AZURE_OPENAI_RESOURCE_NAME` 或 `AZURE_OPENAI_BASE_URL`，可用 `AZURE_OPENAI_DEPLOYMENT_NAME_MAP=model=deployment` 映射部署名。Vertex 使用 ADC 时，在 `googlevertex.New()` 前设置 `GOOGLE_CLOUD_PROJECT` 和 `GOOGLE_CLOUD_LOCATION`。调用 `models.Login(ctx, "openai-codex", auth.OAuth, in)` 时，提供 `in.Authorize` 返回完整浏览器回调地址，或提供 `in.Notify` 使用设备码。`openai` 登录需传 `Authorize` 和稳定的安装 UUID（`DeviceID`）。回环回调由宿主处理。
 
@@ -165,6 +165,10 @@ p.FetchModels = func(ctx context.Context, opts ai.FetchModelsOptions) ([]ai.Mode
 注册供应商之前，使用宿主应用的 OAuth 客户端 ID 设置 `p.OAuth = xai.OAuth(clientID, httpClient)` 或 `p.OAuth = meta.OAuth(clientID, httpClient)`。
 
 调用 `p.OAuth.LoginDevice(ctx, notify)`，由 `notify` 向发起登录的用户显示 `auth.DeviceCode`。通过 `models.Credentials.Modify` 将返回的凭证保存在 `p.ID` 下。SDK 会按需刷新 xAI 令牌，或使用保存的身份令牌申请新的 Meta API 密钥。
+
+Radius 通过 `Authorize` 使用浏览器登录，只传 `Notify` 时使用设备码。默认回调地址为 `http://127.0.0.1:1456/oauth/callback`，可用 `CallbackBaseURL` 指定其他本机回环地址和端口。凭证绑定到 `https://radius.pi.dev`。
+
+Google AI Ultra 需要宿主自己的 Google 桌面客户端。注册前设置 `p.OAuth = googleaiultra.OAuth(clientID, clientSecret, httpClient)`。调用 `models.Login` 时提供 `Authorize` 和包含端口的本机回环地址 `CallbackBaseURL`，回调路径为 `/oauth2callback`。宿主在登录链接旁展示 Google 的[免费服务条款](https://ai.google.dev/gemini-api/terms#unpaid-services)。凭证存储需要一并保护 DPoP 签名密钥、随机数和刷新令牌。
 
 ## 用量与错误处理
 

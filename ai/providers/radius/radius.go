@@ -22,6 +22,7 @@ func New() ai.Provider {
 		Classifiers: map[string]ai.ClassifierFunc{"pi-decision": classifier.API("https://radius.pi.dev/v1")},
 		Images:      map[string]ai.ImagesFunc{"pi-image": images.Pi("https://radius.pi.dev/v1")},
 		ID:          "radius",
+		OAuth:       OAuth(nil),
 		Models:      catalog.Decode(modelsJSON),
 		API:         pimessages.API("https://radius.pi.dev/v1"),
 		APIKey:      func(context.Context) (string, error) { return os.Getenv("RADIUS_API_KEY"), nil },
