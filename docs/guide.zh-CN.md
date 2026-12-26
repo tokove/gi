@@ -58,7 +58,7 @@ go run ./examples/streaming "用两句话解释 Go 的接口。"
 
 TypeSafe 和 Cloudflare Workers AI 目前只提供分类模型。本地 llama.cpp 使用 `classifier.LlamaCPP(baseURL)` 绑定 `llama-cpp-classify`，模型由宿主指定。
 
-Bedrock 通过 `AWS_REGION` 选择区域。Google AI Ultra 可通过 `StreamOptions.APIKey` 或 `Authorization` 请求头传入访问令牌，也可按下文配置 OAuth。
+Bedrock 通过 `AWS_REGION` 选择区域。使用 AWS SDK 时，配置 `AWS_PROFILE`、访问密钥、ECS 凭证或 Web 身份令牌文件。查询可用模型只检查本地配置，不向 AWS 或 Google 请求令牌。Google AI Ultra 可通过 `StreamOptions.APIKey` 或 `Authorization` 请求头传入访问令牌，也可按下文配置 OAuth。
 
 Azure 设置 `AZURE_OPENAI_RESOURCE_NAME` 或 `AZURE_OPENAI_BASE_URL`，可用 `AZURE_OPENAI_DEPLOYMENT_NAME_MAP=model=deployment` 映射部署名。Vertex 使用 ADC 时，在 `googlevertex.New()` 前设置 `GOOGLE_CLOUD_PROJECT` 和 `GOOGLE_CLOUD_LOCATION`。调用 `models.Login(ctx, "openai-codex", auth.OAuth, in)` 时，提供 `in.Authorize` 返回完整浏览器回调地址，或提供 `in.Notify` 使用设备码。`openai` 登录需传 `Authorize` 和稳定的安装 UUID（`DeviceID`）。回环回调由宿主处理。
 

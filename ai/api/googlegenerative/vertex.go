@@ -2,10 +2,11 @@ package googlegenerative
 
 import (
 	"errors"
-	"github.com/tokove/gi/ai"
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/tokove/gi/ai"
 )
 
 var locationName = regexp.MustCompile("^[a-z0-9-]+$")

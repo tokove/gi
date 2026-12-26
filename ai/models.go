@@ -13,7 +13,7 @@ import (
 
 // Provider binds a catalog to a single protocol or to a set keyed by API.
 // Protocol functions own their endpoint. They and APIKey must be safe to call
-// concurrently and respect cancellation. Omit both APIKey and OAuth
+// concurrently and respect cancellation. Omit APIKey, AmbientAuth and OAuth
 // to permit anonymous calls.
 type Provider struct {
 	// Images and Classifiers bind non-chat operations by API ID.
@@ -24,6 +24,10 @@ type Provider struct {
 	API         ProviderStreams
 	APIs        map[string]ProviderStreams
 	APIKey      func(context.Context) (string, error)
+	// AmbientAuth returns the non-secret name of a configured SDK credential
+	// source, or "" if absent. Called without a key, it must not fetch tokens.
+	// The protocol obtains the actual credentials when sending the request.
+	AmbientAuth func() string
 	OAuth       auth.OAuthProvider
 	Defaults    StreamOptions
 	// FetchModels optionally discovers additional models. It must honor ctx

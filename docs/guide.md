@@ -45,7 +45,7 @@ Register a provider using `models.SetProvider(openai.New())` and resolve a model
 
 TypeSafe and Cloudflare Workers AI expose classifiers only. The `llama-cpp-classify` binding uses `classifier.LlamaCPP(baseURL)` with a host-supplied model.
 
-Use `AWS_REGION` to select a Bedrock region. For Google AI Ultra, supply an access token in `StreamOptions.APIKey` or an `Authorization` header, or configure OAuth as described below.
+Use `AWS_REGION` to select a Bedrock region. For SDK authentication, configure `AWS_PROFILE`, access keys, ECS credentials or a web identity token file. A model lookup checks configuration without asking AWS or Google for tokens. For Google AI Ultra, supply an access token in `StreamOptions.APIKey` or an `Authorization` header, or configure OAuth as described below.
 
 For Azure, set `AZURE_OPENAI_RESOURCE_NAME` or `AZURE_OPENAI_BASE_URL` and optionally `AZURE_OPENAI_DEPLOYMENT_NAME_MAP=model=deployment`. For Vertex ADC, set `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` before `googlevertex.New()`. For `models.Login(ctx, "openai-codex", auth.OAuth, in)`, supply `in.Authorize` to return the full browser redirect or `in.Notify` for device login. Direct `openai` login requires `Authorize` and a stable installation UUID in `DeviceID`. The host handles loopback callbacks.
 

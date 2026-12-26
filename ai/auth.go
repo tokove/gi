@@ -212,7 +212,7 @@ func (ms *Models) resolveProviderAuth(ctx context.Context, p Provider, m Model, 
 	case "":
 		if p.APIKey != nil {
 			resolved.APIKey, err = p.APIKey(ctx)
-		} else if p.OAuth.ToAuth == nil {
+		} else if p.OAuth.ToAuth == nil && p.AmbientAuth == nil {
 			if check != nil {
 				*check = auth.Check{Source: "anonymous"}
 			}
@@ -227,7 +227,16 @@ func (ms *Models) resolveProviderAuth(ctx context.Context, p Provider, m Model, 
 		return auth.RequestCredentials{}, fmt.Errorf("ai: resolving credentials for %q: %w", p.ID, err)
 	}
 	if resolved.APIKey == "" && len(resolved.Headers) == 0 {
-		return auth.RequestCredentials{}, fmt.Errorf("%w for %q", ErrMissingCredentials, p.ID)
+		var source string
+		if stored.Type == "" && p.AmbientAuth != nil {
+			source = p.AmbientAuth()
+		}
+		if source == "" {
+			return auth.RequestCredentials{}, fmt.Errorf("%w for %q", ErrMissingCredentials, p.ID)
+		}
+		if check != nil {
+			check.Source = source
+		}
 	}
 	mergeHeaders(h, resolved.Headers)
 	mergeHeaders(h, request)

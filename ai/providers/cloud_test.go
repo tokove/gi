@@ -7,11 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/tokove/gi/ai"
 	"github.com/tokove/gi/ai/auth"
+	"github.com/tokove/gi/ai/providers/amazonbedrock"
 	"github.com/tokove/gi/ai/providers/azure"
 	"github.com/tokove/gi/ai/providers/googlevertex"
 	"github.com/tokove/gi/ai/providers/openai"
@@ -125,5 +128,98 @@ func TestCodexDevice(t *testing.T) {
 	c, err := openaicodex.New().OAuth.Login(context.Background(), auth.Interaction{HTTPClient: client, Notify: func(ctx context.Context, d auth.DeviceCode) error { notified = d.UserCode == "login"; return nil }})
 	if err != nil || c.Refresh != "b" {
 		t.Fatal(err)
+	}
+}
+
+func TestBedrockCredentialDiscovery(t *testing.T) {
+	ctx := context.Background()
+	for _, key := range []string{
+		"AWS_BEARER_TOKEN_BEDROCK", "AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+		"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_WEB_IDENTITY_TOKEN_FILE",
+	} {
+		t.Setenv(key, "")
+	}
+	ms := ai.NewModels()
+	p := amazonbedrock.New()
+	if err := ms.SetProvider(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ms.AvailableModels(ctx); err != nil || len(got) != 0 {
+		t.Fatal("Bedrock appeared anonymous", err)
+	}
+	t.Setenv("AWS_ACCESS_KEY_ID", "example")
+	if got, err := ms.CheckAuth(ctx, p.ID); err != nil || got != nil {
+		t.Fatal("incomplete keys accepted", err)
+	}
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "example")
+	if got, err := ms.CheckAuth(ctx, p.ID); err != nil || got == nil || got.Source != "AWS access keys" {
+		t.Fatal("missing keys", err)
+	}
+	t.Setenv("AWS_PROFILE", "example")
+	if got, err := ms.CheckAuth(ctx, p.ID); err != nil || got == nil || got.Source != "AWS_PROFILE" {
+		t.Fatal("missing profile", err)
+	}
+	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "token")
+	if c, err := ms.ResolveAuth(ctx, p.ID); err != nil || c.APIKey != "token" {
+		t.Fatal("missing bearer", err)
+	}
+}
+
+func TestVertexCredentialDiscovery(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "adc.json")
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "")
+	t.Setenv("GCLOUD_PROJECT", "project")
+	t.Setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", path)
+	t.Setenv("GOOGLE_CLOUD_API_KEY", "<authenticated>")
+	p := googlevertex.New()
+	ms := ai.NewModels()
+	if err := ms.SetProvider(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ms.CheckAuth(ctx, p.ID); err != nil || got != nil {
+		t.Fatal("missing file counted as ADC", err)
+	}
+	if err := os.WriteFile(path, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A configuration check need not parse secrets or issue a token request.
+	if got, err := ms.AvailableModels(ctx); err != nil || len(got) != len(p.Models) {
+		t.Fatal("expected configured ADC", err)
+	}
+	data := []byte(`{"type":"authorized_user","client_id":"test","client_secret":"test","refresh_token":"refresh"}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		switch r.URL.Host {
+		case "oauth2.googleapis.com":
+			if r.FormValue("refresh_token") != "refresh" {
+				t.Fatal("missing refresh token")
+			}
+			return oauthResponse(200, `{"access_token":"adc","token_type":"Bearer","expires_in":3600}`), nil
+		case "us-central1-aiplatform.googleapis.com":
+			if r.Header.Get("Authorization") != "Bearer adc" || r.Header.Get("X-Goog-Api-Key") != "" || !strings.HasPrefix(r.URL.Path, "/v1/projects/project/locations/us-central1/publishers/google/") {
+				t.Fatal("bad ADC routing")
+			}
+			return response("data: " + `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}` + "\n\n"), nil
+		}
+		t.Fatal("unexpected request")
+		return nil, nil
+	})}
+	in := ai.Context{Messages: []ai.Message{ai.User("hello")}}
+	for i, key := range []string{"", "<authenticated>", "gcp-vertex-credentials"} {
+		x := ai.StreamOptions{HTTPClient: client, APIKey: key}
+		stream := ms.Stream(ctx, p.Models[0], in, x)
+		if calls != 2*i {
+			t.Fatal("eager token exchange")
+		}
+		got, err := stream.Result()
+		if err != nil || got.Text() != "ok" || calls != 2*i+2 {
+			t.Fatal("ADC request failed", err, calls)
+		}
 	}
 }
