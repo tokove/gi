@@ -369,7 +369,9 @@ for _, tool := range discovered {
 
 调用期间会转发进度。超过 20 KiB 的文本只保留开头和结尾。可通过 `ToolResult.StructuredContent` 和 `mcp.ToolDetails` 获取服务端的结构化输出。
 
-当前支持直接调用 MCP 工具。尚未包含项目自动配置、MCP OAuth 流程、Code Mode、动态刷新工具、独立浏览资源，以及将大型或二进制结果保存到磁盘的功能。
+需要刷新时调用 `next, err := mcp.RefreshTools(ctx, "docs", session)`。成功后重新审核、筛选工具，合并其他已启用的工具，在智能体空闲时调用 `a.SetTools`。刷新失败时连接仍然可用，原列表不变。
+
+当前支持直接调用 MCP 工具。尚未包含项目自动配置、MCP OAuth 流程、Code Mode、自动刷新工具、独立浏览资源，以及将大型或二进制结果保存到磁盘的功能。
 
 ## 本地验证
 

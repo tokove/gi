@@ -28,8 +28,6 @@ func Connect(ctx context.Context, server string, transport sdk.Transport) (*sdk.
 	if strings.TrimSpace(server) == "" || transport == nil {
 		return nil, nil, errors.New("mcp: missing server name or transport")
 	}
-	var pending sync.Map
-	var seq atomic.Uint64
 	client := sdk.NewClient(&sdk.Implementation{Name: "gi", Version: "dev"}, &sdk.ClientOptions{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ProgressNotificationHandler: func(_ context.Context, req *sdk.ProgressNotificationClientRequest) {
@@ -38,7 +36,7 @@ func Connect(ctx context.Context, server string, transport sdk.Transport) (*sdk.
 			if !ok {
 				return
 			}
-			if v, ok := pending.Load(token); ok {
+			if v, ok := pending.Load(progressKey{req.Session, token}); ok {
 				v.(*progress).notify(p)
 			}
 		},
@@ -47,28 +45,42 @@ func Connect(ctx context.Context, server string, transport sdk.Transport) (*sdk.
 	if err != nil {
 		return nil, nil, err
 	}
+	tools, err := RefreshTools(ctx, server, session)
+	if err != nil {
+		session.Close()
+		return nil, nil, err
+	}
+	return session, tools, nil
+}
+
+// RefreshTools fetches a complete, independent tool list over a session
+// returned by Connect. Reuse the same server name. The host must review the
+// new tools before installing them. A failed refresh leaves the session open.
+func RefreshTools(ctx context.Context, server string, session *sdk.ClientSession) ([]agent.Tool, error) {
+	if strings.TrimSpace(server) == "" || session == nil {
+		return nil, errors.New("mcp: missing server name or session")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var tools []agent.Tool
 	for remote, err := range session.Tools(ctx, nil) {
 		if err != nil {
-			session.Close()
-			return nil, nil, err
+			return nil, err
 		}
 		if remote == nil || remote.Name == "" {
-			session.Close()
-			return nil, nil, errors.New("mcp: missing tool name")
+			return nil, errors.New("mcp: missing tool name")
 		}
 		original := remote.Name
 		schema, err := inputSchema(remote.InputSchema)
 		if err != nil {
-			session.Close()
-			return nil, nil, fmt.Errorf("mcp: invalid schema for %s: %w", toolName(server, original, nil), err)
+			return nil, fmt.Errorf("mcp: invalid schema for %s: %w", toolName(server, original, nil), err)
 		}
 		var output json.RawMessage
 		if remote.OutputSchema != nil {
 			output, err = json.Marshal(remote.OutputSchema)
 			if err != nil {
-				session.Close()
-				return nil, nil, errors.New("mcp: invalid output schema")
+				return nil, errors.New("mcp: invalid output schema")
 			}
 		}
 		tools = append(tools, agent.Tool{
@@ -83,9 +95,10 @@ func Connect(ctx context.Context, server string, transport sdk.Transport) (*sdk.
 				if update != nil {
 					token := strconv.FormatUint(seq.Add(1), 10)
 					p := &progress{update: update}
-					pending.Store(token, p)
+					key := progressKey{session, token}
+					pending.Store(key, p)
 					defer func() {
-						pending.Delete(token)
+						pending.Delete(key)
 						p.mu.Lock()
 						p.update = nil
 						p.mu.Unlock()
@@ -106,11 +119,20 @@ func Connect(ctx context.Context, server string, transport sdk.Transport) (*sdk.
 		})
 	}
 	if err := assignToolNames(server, tools); err != nil {
-		session.Close()
-		return nil, nil, err
+		return nil, err
 	}
-	return session, tools, nil
+	return tools, nil
 }
+
+// Discovery snapshots share a session's notification handler. Keep only
+// in-flight calls here and never accept a token from another session.
+type progressKey struct {
+	session *sdk.ClientSession
+	token   string
+}
+
+var pending sync.Map
+var seq atomic.Uint64
 
 // Serialize progress delivery with teardown so callbacks never outlive Execute.
 type progress struct {

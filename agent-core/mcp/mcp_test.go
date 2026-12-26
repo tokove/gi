@@ -249,3 +249,65 @@ func TestNamesIndependentOfDiscoveryOrder(t *testing.T) {
 		t.Fatal("accepted duplicate tools")
 	}
 }
+
+func TestRefreshTools(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server := testServer()
+	received := make(chan struct{})
+	register := func(name string) {
+		server.AddTool(&sdk.Tool{Name: name, InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			if token := req.Params.GetProgressToken(); token != nil {
+				if err := req.Session.NotifyProgress(ctx, &sdk.ProgressNotificationParams{ProgressToken: token, Progress: 1, Message: name}); err != nil {
+					return nil, err
+				}
+				select {
+				case <-received:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: name}}}, nil
+		})
+	}
+	register("old")
+	a, b := sdk.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	session, old, err := Connect(ctx, "demo", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if tools, err := RefreshTools(stopped, "demo", session); !errors.Is(err, context.Canceled) || tools != nil {
+		t.Fatal(tools, err)
+	}
+	if _, err := old[0].Execute(ctx, "old", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	server.RemoveTools("old")
+	register("new-tool")
+	register("new_tool")
+	tools, err := RefreshTools(ctx, "demo", session)
+	if err != nil || len(tools) != 2 || tools[0].Name == tools[1].Name || len(old) != 1 || old[0].Name != "mcp__demo__old" {
+		t.Fatal(tools, old, err)
+	}
+	var message string
+	r, err := tools[0].Execute(ctx, "new", nil, func(update agent.ToolResult) {
+		message = update.Content[0].(ai.TextContent).Text
+		close(received)
+	})
+	if err != nil || "demo/"+message != tools[0].Label || r.Content[0].(ai.TextContent).Text != message {
+		t.Fatal(message, r, err)
+	}
+	server.RemoveTools("new-tool", "new_tool")
+	tools, err = RefreshTools(ctx, "demo", session)
+	if err != nil || len(tools) != 0 {
+		t.Fatal(tools, err)
+	}
+}

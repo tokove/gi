@@ -239,7 +239,9 @@ for _, tool := range discovered {
 
 The host supplies authentication and may use `sdk.CommandTransport` for an approved local process. Tools expose server replies to the model, so review the server, arguments and returned data. Progress is forwarded during calls. Text over 20 KiB retains the beginning and end. The server's structured output is available through both `ToolResult.StructuredContent` and `mcp.ToolDetails`.
 
-This implements direct tools. Automatic project configuration, OAuth flows, Code Mode, dynamic tool refresh, standalone resource browsing and saving large or binary results to disk are not included.
+To refresh on demand, call `next, err := mcp.RefreshTools(ctx, "docs", session)`. On success, review the new list, reapply your allowlist, combine it with other enabled tools and call `a.SetTools` while idle. A failed refresh leaves the session open and the old list unchanged.
+
+This implements direct tools. Automatic project configuration, OAuth flows, Code Mode, automatic tool refresh, standalone resource browsing and saving large or binary results to disk are not included.
 
 ## Verify locally
 
