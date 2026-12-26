@@ -42,6 +42,19 @@ jobs:
             echo "$files"
             exit 1
           fi
+      - name: Report module coverage
+        if: runner.os == 'Linux' && matrix.go == 'stable'
+        shell: bash
+        run: |
+          for module in ai agent-core; do
+            (
+              cd "$module"
+              profile="$RUNNER_TEMP/$module.cover"
+              go test -coverpkg=./... -coverprofile="$profile" ./...
+              total=$(go tool cover -func="$profile" | awk '/^total:/ {print $NF}')
+              echo "- $module ($total)" >> "$GITHUB_STEP_SUMMARY"
+            )
+          done
       - name: Check for data races
         if: runner.os == 'Linux' && matrix.go == 'stable'
         run: go test -race ./ai/... ./agent-core/...
