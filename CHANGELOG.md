@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Run Go tests and vet on Linux, macOS, and Windows for pull requests and pushes to main. Linux also checks formatting, data races, and standalone module builds.
+
 ## [0.2.0] - 2026-12-23
 
 This release includes `ai/v0.2.0` and `agent-core/v0.2.0`. Upgrade both modules together.
