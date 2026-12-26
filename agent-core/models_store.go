@@ -8,10 +8,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"sync"
 
 	"github.com/tokove/gi/ai"
 )
+
+// Windows can reject a replacement while another store is accessing the
+// destination. Share the lock across instances, keeping temporary writes parallel.
+var windowsCatalogMu sync.RWMutex
 
 // FileCatalogStore is a JSON-backed ai.CatalogStore. Use a separate private
 // directory per account. Each provider has its own file. Concurrent writers
@@ -44,7 +50,13 @@ func (s *FileCatalogStore) Read(ctx context.Context, providerID string) (*ai.Cat
 	if err != nil {
 		return nil, err
 	}
+	if runtime.GOOS == "windows" {
+		windowsCatalogMu.RLock()
+	}
 	data, err := os.ReadFile(name)
+	if runtime.GOOS == "windows" {
+		windowsCatalogMu.RUnlock()
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -101,6 +113,10 @@ func (s *FileCatalogStore) Write(ctx context.Context, providerID string, entry a
 	if closeErr != nil {
 		return closeErr
 	}
+	if runtime.GOOS == "windows" {
+		windowsCatalogMu.Lock()
+		defer windowsCatalogMu.Unlock()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -114,6 +130,13 @@ func (s *FileCatalogStore) Delete(ctx context.Context, providerID string) error 
 	}
 	name, err := s.path(providerID)
 	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		windowsCatalogMu.Lock()
+		defer windowsCatalogMu.Unlock()
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
