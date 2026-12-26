@@ -10,8 +10,8 @@ Keep the SDK small, explicit, and composable. Do not build a framework around it
 
 - Pi AI: target complete public SDK behavior.
 - Pi Agent Core: target complete public SDK behavior.
-- Pi Coding Agent: port only the explicitly selected reusable capabilities described below.
-- Leave UI (including TUI), CLI, and RPC to host applications. Defer `coding-agent/`, multi-agent workflows, and long-term memory.
+- Pi Coding Agent: port the embeddable coding SDK described below. Keep reusable agent capabilities in `agent-core/`.
+- Leave UI (including TUI), CLI, and RPC to host applications. Defer multi-agent workflows and long-term memory.
 - Complete coverage means equivalent supported behavior, not a one-to-one translation of every TypeScript type, file, helper, or dependency.
 
 Before proposing or adding a feature or architectural abstraction, verify its counterpart in Pi's source. Read the relevant implementation, tests, and call sites. Do not rely on documentation, search snippets, or memory alone.
@@ -48,10 +48,11 @@ Prefer a local Pi checkout when available. Track reviewed upstream revisions, co
 
 ## Workspace and dependencies
 
-Use one repository with a root `go.work` and two modules, each with its own `go.mod`.
+The target workspace has one root `go.work` and three modules, each with its own `go.mod`. Add a module to `go.work` with its first implementation.
 
 - `ai/` (package `ai`) provides an independently usable model SDK.
-- `agent-core/` (package `agent`) imports `ai` and owns agent execution. Keep dependencies one-way.
+- `agent-core/` (package `agent`) imports `ai` and owns agent execution.
+- `coding-agent/` composes `agent-core` and `ai` for coding tasks. Neither lower-level module may import `coding-agent`.
 - Keep tests beside the source and runnable examples in the owning module's `examples/` directory.
 - Create directories only with their first concrete use.
 - Keep private helpers in the package that uses them. Use the owning module's `internal/` only when private code needs to be shared across packages.
@@ -71,17 +72,22 @@ gi/
 │   ├── models.go
 │   ├── api/
 │   └── providers/
-└── agent-core/
+├── agent-core/
+│   ├── go.mod
+│   ├── types.go
+│   ├── agent.go
+│   ├── agent_loop.go
+│   ├── agent_session.go
+│   ├── session_manager.go
+│   ├── compaction/
+│   ├── mcp/
+│   ├── skills/
+│   └── tools/
+└── coding-agent/
     ├── go.mod
-    ├── types.go
-    ├── agent.go
-    ├── agent_loop.go
-    ├── agent_session.go
-    ├── session_manager.go
-    ├── compaction/
-    ├── mcp/
-    ├── skills/
-    └── tools/
+    ├── coding_agent.go
+    ├── system_prompt.go
+    └── project_context.go
 ```
 
 This layout describes intended responsibilities, not a requirement to create packages in advance. Validate each package boundary against actual dependencies. Keep related code in the owning package when separation would require unnecessary abstractions.
@@ -107,7 +113,7 @@ Dependency direction:
 - Concrete providers may import `ai` and reusable API implementations.
 - Reusable API implementations may import `ai`, but not concrete providers.
 - The `ai` root package must not import concrete providers, reusable API implementations, or vendor SDKs.
-- `agent-core` must not depend on concrete providers or vendor SDKs.
+- Neither `agent-core` nor `coding-agent` may depend on concrete providers or vendor SDKs. Host examples may select providers explicitly.
 - Let applications supply the providers they need. Do not automatically register or initialize all available providers.
 
 ## Agent Core
@@ -152,6 +158,14 @@ Move reusable session management, compaction, Skills, and built-in tool behavior
 - Propagate cancellation through the loop, model calls, and tools.
 - Never blindly retry operations with side effects.
 - Never log credentials, tokens, authorization headers, or other secrets.
+
+## Coding Agent
+
+Follow Pi's coding SDK entry point, project context loading, and system prompt construction.
+
+- Assemble a coding session using the existing `agent.Agent` and `agent.Session`. Reuse their execution loop, events, history, and compaction.
+- Keep coding instructions and project context loading (including `AGENTS.md`) in `coding-agent/`. Build the prompt from the working directory, project instructions, current model, enabled tools, and available skills.
+- Reuse tools, Skills, and MCP from `agent-core/`. Respect the host's choice of tools, authorization hooks, and optional integrations. Keep tool guidance consistent with the tools available to the model.
 
 ## Model context and compaction
 
@@ -221,6 +235,7 @@ Cover relevant cases, including:
 - Cancellation, error propagation, resource cleanup, and early stream termination.
 - Independent agents, concurrent sessions, and overlapping runs.
 - Session restoration, compaction, and context reconstruction.
+- Coding sessions with project instructions, changes to enabled tools or models, and a complete tool call and result round trip.
 
 Add a regression test for bug fixes when practical. If a test reproduces a GitHub issue, reference the issue number beside the test.
 
@@ -245,7 +260,7 @@ Run the race detector for concurrency changes:
 go test -race ./...
 ```
 
-When changing `ai` behavior or public APIs used by `agent-core`, verify both modules.
+When changing module behavior or public APIs, verify the owning module and all affected downstream modules.
 
 When changing module dependencies, verify independent module consumption outside the workspace where the required module versions are available:
 
