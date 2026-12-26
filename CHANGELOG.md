@@ -4,12 +4,18 @@
 
 ### Added
 
+- Run govulncheck for each module on pull requests and pushes to main.
 - Report statement coverage for both modules in the GitHub Actions job summary.
 - Expose run cancellation to Agent subscribers through `Event.Done` without changing the callback signature.
 - Run Go tests and vet on Linux, macOS, and Windows for pull requests and pushes to main. Linux also checks formatting, data races, and standalone module builds.
 
+### Changed
+
+- Require Go 1.26 for agent-core and workspace development. Standalone ai still supports Go 1.23.
+
 ### Fixed
 
+- Upgrade the MCP Go SDK to v1.4.1 for GO-2026-4770, GO-2026-4773 and GO-2026-5771.
 - Cancel Windows shell command trees on timeout or cancellation, falling back to stopping the shell if taskkill fails.
 - Prevent concurrent catalog stores in the same Windows process from racing to replace a provider file.
 

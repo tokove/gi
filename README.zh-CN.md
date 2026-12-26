@@ -8,7 +8,7 @@
 
 gi 是一个轻量的 Go 智能体 SDK，支持多轮对话、流式输出和工具调用。内置 DeepSeek、OpenAI、Anthropic 等 [15 家模型供应商](docs/guide.zh-CN.md#模型与供应商)。
 
-**Go 1.23+** · [v0.2.0](CHANGELOG.md) · [使用指南](docs/guide.zh-CN.md) · [免密钥示例](#工具调用)
+**agent-core · Go 1.26+** · **ai · Go 1.23+** · [v0.2.0](CHANGELOG.md) · [使用指南](docs/guide.zh-CN.md) · [免密钥示例](#工具调用)
 
 ## 安装
 

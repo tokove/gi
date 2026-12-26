@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        go: ['1.23.x', stable]
+        go: ['1.26.x', stable]
     env:
       GOTOOLCHAIN: local
     steps:
@@ -66,3 +66,44 @@ jobs:
           for module in ai agent-core; do
             (cd "$module" && go test ./... && go vet ./...)
           done
+
+  ai-minimum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ai/go.mod
+          cache-dependency-path: ai/go.sum
+      - working-directory: ai
+        run: |
+          go test ./...
+          go vet ./...
+
+  vulnerabilities:
+    name: govulncheck / ${{ matrix.module }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [ai, agent-core]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache-dependency-path: |
+            ai/go.sum
+            agent-core/go.sum
+      - name: Scan reachable vulnerabilities
+        working-directory: ${{ matrix.module }}
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
