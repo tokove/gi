@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- Count Responses cache writes separately from uncached input and use the provider's reported token total when available.
 - Deliver the last SSE event when a clean stream ends without a blank line. Handle CR, LF and CRLF across read boundaries.
 - Omit automatic Codex SSE session headers when caching is off and use the same 64-character key in both headers and the request body. Preserve Unicode cache keys in Responses and opted-in Chat Completions.
 - Check Bedrock and Vertex SDK credential configuration without fetching tokens during model discovery.

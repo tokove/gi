@@ -355,8 +355,10 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 			Usage             struct {
 				Input  int `json:"input_tokens"`
 				Output int `json:"output_tokens"`
+				Total  int `json:"total_tokens"`
 				In     struct {
-					Cached int `json:"cached_tokens"`
+					Cached  int `json:"cached_tokens"`
+					Written int `json:"cache_write_tokens"`
 				} `json:"input_tokens_details"`
 				Out struct {
 					Reasoning int `json:"reasoning_tokens"`
@@ -405,12 +407,16 @@ func (d *decoder) accept(o *wire.Output, data []byte) error {
 		return d.end(o, key, e.Item)
 	case "response.completed", "response.done", "response.incomplete":
 		u := r.Usage
+		if u.Total == 0 {
+			u.Total = u.Input + u.Output
+		}
 		o.Msg.Usage = ai.Usage{
-			Input:       max(0, u.Input-u.In.Cached),
+			Input:       max(0, u.Input-u.In.Cached-u.In.Written),
 			CacheRead:   u.In.Cached,
+			CacheWrite:  u.In.Written,
 			Output:      u.Output,
 			Reasoning:   u.Out.Reasoning,
-			TotalTokens: u.Input + u.Output,
+			TotalTokens: u.Total,
 		}
 		if e.Type == "response.incomplete" || r.Status == "incomplete" {
 			if r.Details.Reason != "max_output_tokens" {

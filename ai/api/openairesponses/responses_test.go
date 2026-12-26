@@ -107,6 +107,42 @@ const (
 	itemDone = `{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"a","arguments":"{\"x\":3}","namespace":"tools"}}`
 )
 
+func TestResponsesCacheUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		stop         ai.StopReason
+		total        int
+	}{
+		{"completed", "completed", ai.StopReasonStop, 27},
+		{"truncated", "incomplete", ai.StopReasonLength, 27},
+		{"provider total", "completed", ai.StopReasonStop, 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				details := ""
+				if tc.status == "incomplete" {
+					details = `"incomplete_details":{"reason":"max_output_tokens"},`
+				}
+				fmt.Fprintf(w, "data: "+`{"type":"response.%s","response":{"status":"%s",%s`+
+					`"usage":{"input_tokens":20,"output_tokens":7,"total_tokens":%d,`+
+					`"input_tokens_details":{"cached_tokens":2,"cache_write_tokens":3},`+
+					`"output_tokens_details":{"reasoning_tokens":4}}}}`+"\n\n", tc.status, tc.status, details, tc.total)
+			}))
+			defer server.Close()
+			model := ai.Model{Cost: ai.ModelCost{Input: 1, Output: 2, CacheRead: 0.5, CacheWrite: 4}}
+			msg, err := openairesponses.API(server.URL).Stream(context.Background(), model, ai.Context{}, ai.StreamOptions{}).Result()
+			if err != nil || msg.StopReason != tc.stop {
+				t.Fatal(msg.StopReason, err)
+			}
+			want := ai.Usage{Input: 15, Output: 7, CacheRead: 2, CacheWrite: 3, Reasoning: 4, TotalTokens: tc.total}
+			want.Cost = ai.CalculateCost(model, want)
+			if msg.Usage != want {
+				t.Errorf("got %+v, want %+v", msg.Usage, want)
+			}
+		})
+	}
+}
+
 func TestRejectUnfinishedCalls(t *testing.T) {
 	for _, events := range [][]string{
 		{first, delta}, {first, delta, argsDone}, {first, delta, second, itemDone},
