@@ -3,6 +3,7 @@ package openairesponses_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -99,6 +100,21 @@ func response(t *testing.T, events ...string) ai.EventStream {
 	return openairesponses.API(server.URL).Stream(context.Background(), ai.Model{}, ai.Context{}, ai.StreamOptions{})
 }
 
+func replay(t *testing.T, model ai.Model, messages ...ai.Message) []any {
+	t.Helper()
+	stop := errors.New("captured request")
+	var items []any
+	opts := ai.StreamOptions{OnPayload: func(_ context.Context, body map[string]any, _ ai.Model) (map[string]any, error) {
+		items = body["input"].([]any)
+		return nil, stop
+	}}
+	_, err := openairesponses.API("").Stream(context.Background(), model, ai.Context{Messages: messages}, opts).Result()
+	if !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	return items
+}
+
 const (
 	first    = `{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_a","name":"echo","call_id":"a"}}`
 	second   = `{"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","name":"echo","call_id":"b"}}`
@@ -153,6 +169,76 @@ func TestRejectUnfinishedCalls(t *testing.T) {
 		if err == nil || m.StopReason != ai.StopReasonError || len(m.Content) != 0 {
 			t.Errorf("exposed unfinished or mismatched call: %v, %v", m, err)
 		}
+	}
+}
+
+// Pi #12367. A replayed function call must match the completed output item.
+func TestToolReplay(t *testing.T) {
+	msg, err := response(t, first, delta, itemDone).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := ai.ToolResultMessage{ToolCallID: "a", Content: []ai.Content{ai.TextContent{Text: "one"}, ai.TextContent{Text: "two"}}}
+	items := replay(t, ai.Model{}, msg, result)
+	call, output := items[0].(map[string]any), items[1].(map[string]any)
+	if call["id"] != "fc_a" || call["status"] != "completed" || call["namespace"] != "tools" ||
+		call["call_id"] != "a" || call["arguments"] != `{"x":3}` || output["call_id"] != "a" || output["output"] != "one\ntwo" {
+		t.Fatal(items)
+	}
+	items = replay(t, ai.Model{ID: "other"}, msg, result)
+	call, output = items[0].(map[string]any), items[1].(map[string]any)
+	if call["id"] != nil || call["namespace"] != nil || call["call_id"] != output["call_id"] {
+		t.Fatal("model-specific metadata crossed models or pairing changed", items)
+	}
+}
+
+func TestToolItemIDFromFinalEvent(t *testing.T) {
+	for _, id := range []string{"fc_late", "ctc_other"} {
+		msg, err := response(t, second, fmt.Sprintf(`{"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","id":%q,"call_id":"b","name":"echo","arguments":"{}"}}`, id)).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := msg.Content[0].(ai.ToolCall)
+		if call.ID != "b" || call.ItemID != id {
+			t.Fatal(call)
+		}
+		items := replay(t, ai.Model{}, msg)
+		item := items[0].(map[string]any)
+		if id == "fc_late" && item["id"] != id || id == "ctc_other" && item["id"] != nil {
+			t.Fatal(item)
+		}
+	}
+}
+
+func TestToolResultContent(t *testing.T) {
+	msg, err := response(t, first, itemDone).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := ai.Model{Input: []string{"text", "image"}}
+	output := func(blocks ...ai.Content) any {
+		items := replay(t, model, msg, ai.ToolResultMessage{ToolCallID: "a", Content: blocks})
+		if len(items) != 2 {
+			t.Fatal(items)
+		}
+		return items[1].(map[string]any)["output"]
+	}
+	// Pi #8720. Whitespace-only results use the empty output placeholder.
+	if output() != "(no tool output)" || output(ai.TextContent{Text: " \r\n\t"}) != "(no tool output)" {
+		t.Error("empty tool result sent without a placeholder")
+	}
+	img := ai.ImageContent{MIMEType: "image/png", Data: "YWJj"}
+	parts := output(img, ai.TextContent{Text: "a"}, ai.TextContent{Text: "b"}).([]any)
+	if len(parts) != 2 || parts[0].(map[string]any)["text"] != "a\nb" ||
+		parts[1].(map[string]any)["image_url"] != "data:image/png;base64,YWJj" || parts[1].(map[string]any)["detail"] != "auto" {
+		t.Fatal(parts)
+	}
+	if parts := output(ai.TextContent{Text: " "}, img).([]any); len(parts) != 1 || parts[0].(map[string]any)["type"] != "input_image" {
+		t.Fatal(parts)
+	}
+	model.Input = []string{"text"}
+	if got := output(img); got != "(tool image omitted: model does not support images)" {
+		t.Fatal(got)
 	}
 }
 

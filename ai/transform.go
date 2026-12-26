@@ -74,6 +74,7 @@ func TransformMessages(messages []Message, target Model, normalizeID func(string
 				case ToolCall:
 					if !same {
 						v.ThoughtSignature = ""
+						v.ItemID = ""
 						if normalizeID != nil {
 							v.ID = normalizeID(v.ID)
 							ids[block.(ToolCall).ID] = v.ID

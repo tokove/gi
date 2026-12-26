@@ -4,6 +4,7 @@
 
 ### Added
 
+- Preserve the Responses output item ID in `ai.ToolCall.ItemID`. Pair results using `ID` as before. Positional literals need an additional field.
 - Refresh the Radius account catalog and restore matching gateway snapshots offline.
 - Add Radius browser and device login and Google AI Ultra OAuth with key-bound refresh tokens.
 - Bind Pi Image, both OpenRouter image APIs and the Pi, OpenAI, System One, Cloudflare and llama.cpp classification protocols.
@@ -25,6 +26,7 @@
 
 ### Fixed
 
+- Replay completed Responses function calls with their original item IDs on the same model. Send text, blank and image results in their expected formats.
 - Count Responses cache writes separately from uncached input and use the provider's reported token total when available.
 - Deliver the last SSE event when a clean stream ends without a blank line. Handle CR, LF and CRLF across read boundaries.
 - Omit automatic Codex SSE session headers when caching is off and use the same 64-character key in both headers and the request body. Preserve Unicode cache keys in Responses and opted-in Chat Completions.

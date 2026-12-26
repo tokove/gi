@@ -106,7 +106,10 @@ func encode(out *wire.Output, in ai.Context, o ai.StreamOptions, chatGPT bool) (
 					}
 					output = append(output, part)
 				case ai.ToolCall:
-					call := obj{"type": "function_call", "call_id": v.ID, "name": v.Name, "arguments": string(v.Arguments)}
+					call := obj{"type": "function_call", "status": "completed", "call_id": v.ID, "name": v.Name, "arguments": string(v.Arguments)}
+					if strings.HasPrefix(v.ItemID, "fc_") {
+						call["id"] = v.ItemID
+					}
 					if v.Namespace != "" && x.Model == m.ID && x.Provider == m.Provider && x.API == m.API {
 						call["namespace"] = v.Namespace
 					}
@@ -119,7 +122,7 @@ func encode(out *wire.Output, in ai.Context, o ai.StreamOptions, chatGPT bool) (
 			}
 			items = append(items, output...)
 		case ai.ToolResultMessage:
-			items = append(items, obj{"type": "function_call_output", "call_id": x.ToolCallID, "output": parts(x.Content)})
+			items = append(items, obj{"type": "function_call_output", "call_id": x.ToolCallID, "output": toolOutput(x.Content)})
 		default:
 			return nil, errors.New("responses: unsupported message")
 		}
@@ -171,6 +174,41 @@ func encode(out *wire.Output, in ai.Context, o ai.StreamOptions, chatGPT bool) (
 	return body, nil
 }
 
+func inputImage(v ai.ImageContent) obj {
+	return obj{"type": "input_image", "detail": "auto", "image_url": "data:" + v.MIMEType + ";base64," + v.Data}
+}
+
+// Responses expects a string for text-only results. When images are
+// present they follow the combined text within the same tool result.
+func toolOutput(blocks []ai.Content) any {
+	var texts []string
+	var images []ai.ImageContent
+	for _, block := range blocks {
+		switch v := block.(type) {
+		case ai.TextContent:
+			texts = append(texts, v.Text)
+		case ai.ImageContent:
+			images = append(images, v)
+		}
+	}
+	text := strings.Join(texts, "\n")
+	hasText := strings.TrimSpace(text) != ""
+	if len(images) == 0 {
+		if !hasText {
+			return "(no tool output)"
+		}
+		return text
+	}
+	out := make([]obj, 0, 1+len(images))
+	if hasText {
+		out = append(out, obj{"type": "input_text", "text": text})
+	}
+	for _, img := range images {
+		out = append(out, inputImage(img))
+	}
+	return out
+}
+
 func parts(blocks []ai.Content) []obj {
 	var out []obj
 	for _, b := range blocks {
@@ -178,7 +216,7 @@ func parts(blocks []ai.Content) []obj {
 		case ai.TextContent:
 			out = append(out, obj{"type": "input_text", "text": v.Text})
 		case ai.ImageContent:
-			out = append(out, obj{"type": "input_image", "image_url": "data:" + v.MIMEType + ";base64," + v.Data})
+			out = append(out, inputImage(v))
 		}
 	}
 	return out
@@ -223,7 +261,7 @@ func (d *decoder) start(o *wire.Output, key int, it item) (*outputSlot, error) {
 		if it.CallID == "" || it.Name == "" {
 			return nil, errSequence
 		}
-		block = ai.ToolCall{ID: it.CallID, Name: it.Name, Namespace: it.Namespace, Arguments: slot.args.Append(it.Arguments)}
+		block = ai.ToolCall{ID: it.CallID, ItemID: it.ID, Name: it.Name, Namespace: it.Namespace, Arguments: slot.args.Append(it.Arguments)}
 		start = ai.EventToolCallStart
 	case "message":
 		block = ai.TextContent{TextSignature: it.ID}
@@ -306,6 +344,9 @@ func (d *decoder) end(o *wire.Output, key int, it item) error {
 		}
 		if it.Arguments != "" {
 			s.args.Replace(it.Arguments)
+		}
+		if it.ID != "" {
+			b.ItemID = it.ID
 		}
 		if it.Namespace != "" {
 			b.Namespace = it.Namespace

@@ -80,6 +80,9 @@ type ToolCall struct {
 	ThoughtSignature string
 	// ArgumentsError marks malformed input. Never execute a call with this field set.
 	ArgumentsError string
+	// ItemID identifies a provider output item for same-model replay.
+	// Use ID to pair a call with its tool result.
+	ItemID string `json:",omitempty"`
 }
 
 func (TextContent) content()     {}
