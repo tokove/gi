@@ -114,6 +114,11 @@ func (ms *Models) ResolveAuth(ctx context.Context, providerID string) (auth.Requ
 // credential configuration without refreshing OAuth tokens or probing a
 // service. Anonymous providers are included. Callbacks run outside the lock.
 func (ms *Models) AvailableModels(ctx context.Context, providerID ...string) ([]Model, error) {
+	return ms.AvailableOfType(ctx, ModelTypeChat, providerID...)
+}
+
+// AllAvailable returns models of every type with configured credentials.
+func (ms *Models) AllAvailable(ctx context.Context, providerID ...string) ([]Model, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

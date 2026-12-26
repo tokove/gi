@@ -264,3 +264,10 @@ go test -race ./...
 ```
 
 From `ai/` with credentials configured, `GI_LIVE_DEEPSEEK=1 go test -count=1 -run '^TestLive$' ./providers/deepseek` opts into a paid smoke test.
+
+
+## Model types and deferred responses
+
+`Model`, `ListModels` and `AvailableModels` select chat models. Use `AllModels` or `AllAvailable` for all types. Select a specific entry with `ModelOfType`. The same provider and ID can name multiple model types.
+
+For a chat binding with `FetchDeferred`, pass `Deferred: &ai.DeferredOptions{}` in `StreamOptions`. On `StopReasonDeferred`, keep the handle. Each `StreamDeferred` or `FetchDeferred` call checks once. Honor `PollAfter` in the host. `CancelDeferred` requests remote cancellation when supported. Cancelling a fetch context only stops that fetch.

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Add typed catalogs, image and classifier dispatch and optional deferred submission, fetch and cancellation on chat protocols.
 - Add Amazon Bedrock ConverseStream, Google AI Ultra Interactions and Radius Pi Messages with indexed text, reasoning and tool events.
 - Add Azure Responses, Codex SSE and Vertex with OpenAI and Codex OAuth login and refresh.
 - Let hosts rediscover MCP tools on an existing connection with `mcp.RefreshTools`.

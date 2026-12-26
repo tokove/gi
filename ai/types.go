@@ -17,6 +17,9 @@ import (
 // Model identifies a catalog entry. Provider and API select the service and
 // wire protocol respectively. A zero token limit means unspecified.
 type Model struct {
+	// Type defaults to chat. Output lists image generation modalities.
+	Type                                  ModelType `json:",omitempty"`
+	Output                                []string  `json:",omitempty"`
 	ID, Name, Provider, API               string
 	Reasoning                             bool
 	AdaptiveThinking                      bool
@@ -111,6 +114,7 @@ type AssistantMessage struct {
 	ThinkingLevel ThinkingLevel
 	Usage         Usage
 	StopReason    StopReason
+	Deferred      *DeferredHandle
 }
 
 type ToolResultMessage struct {
@@ -181,11 +185,12 @@ type Usage struct {
 type StopReason string
 
 const (
-	StopReasonStop    StopReason = "stop"
-	StopReasonLength  StopReason = "length"
-	StopReasonToolUse StopReason = "toolUse"
-	StopReasonError   StopReason = "error"
-	StopReasonAborted StopReason = "aborted"
+	StopReasonDeferred StopReason = "deferred"
+	StopReasonStop     StopReason = "stop"
+	StopReasonLength   StopReason = "length"
+	StopReasonToolUse  StopReason = "toolUse"
+	StopReasonError    StopReason = "error"
+	StopReasonAborted  StopReason = "aborted"
 )
 
 // SamplingParams holds provider-specific, JSON-compatible sampling options.
@@ -209,6 +214,8 @@ type ProviderResponse struct {
 // StreamOptions overrides provider defaults for one call. A nil Temperature
 // leaves sampling to the service. Do not log options containing credentials.
 type StreamOptions struct {
+	// Deferred requests asynchronous completion on supporting protocols.
+	Deferred *DeferredOptions
 	// OnPayload runs once before HTTP retries. Mutate the detached JSON object
 	// in place or return a replacement. JSON numbers use json.Number.
 	OnPayload func(context.Context, map[string]any, Model) (map[string]any, error)
@@ -399,6 +406,9 @@ type StreamFunc func(context.Context, Model, Context, SimpleStreamOptions) Event
 // protocol-specific options. StreamSimple translates portable preferences.
 // Both functions must honor ctx and be safe for concurrent calls.
 type ProviderStreams struct {
-	Stream       func(context.Context, Model, Context, StreamOptions) EventStream
-	StreamSimple StreamFunc
+	// Optional operations on a submitted request.
+	FetchDeferred  func(context.Context, Model, DeferredHandle, DeferredFetchOptions) EventStream
+	CancelDeferred func(context.Context, Model, DeferredHandle, StreamOptions) error
+	Stream         func(context.Context, Model, Context, StreamOptions) EventStream
+	StreamSimple   StreamFunc
 }

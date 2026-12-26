@@ -16,13 +16,16 @@ import (
 // concurrently and respect cancellation. Omit both APIKey and OAuth
 // to permit anonymous calls.
 type Provider struct {
-	ID       string
-	Models   []Model
-	API      ProviderStreams
-	APIs     map[string]ProviderStreams
-	APIKey   func(context.Context) (string, error)
-	OAuth    auth.OAuthProvider
-	Defaults StreamOptions
+	// Images and Classifiers bind non-chat operations by API ID.
+	Images      map[string]ImagesFunc
+	Classifiers map[string]ClassifierFunc
+	ID          string
+	Models      []Model
+	API         ProviderStreams
+	APIs        map[string]ProviderStreams
+	APIKey      func(context.Context) (string, error)
+	OAuth       auth.OAuthProvider
+	Defaults    StreamOptions
 	// FetchModels optionally discovers additional models. It must honor ctx
 	// and may run concurrently with other calls, including another refresh.
 	FetchModels func(context.Context, FetchModelsOptions) ([]Model, error)
@@ -55,6 +58,7 @@ func NewModels() *Models {
 }
 
 func cloneModel(m Model) Model {
+	m.Output = slices.Clone(m.Output)
 	m.Input = slices.Clone(m.Input)
 	m.CostTiers = slices.Clone(m.CostTiers)
 	m.ThinkingLevelMap = maps.Clone(m.ThinkingLevelMap)
@@ -74,7 +78,7 @@ func (ms *Models) SetProvider(p Provider) error {
 		return errors.New("ai: missing provider ID")
 	}
 	single := p.API.Stream != nil || p.API.StreamSimple != nil
-	if single == (len(p.APIs) > 0) {
+	if single && len(p.APIs) > 0 || !single && len(p.APIs)+len(p.Images)+len(p.Classifiers) == 0 {
 		return errors.New("ai: supply either API or APIs")
 	}
 	if single && (p.API.Stream == nil || p.API.StreamSimple == nil) {
@@ -83,6 +87,16 @@ func (ms *Models) SetProvider(p Provider) error {
 	for id, binding := range p.APIs {
 		if id == "" || binding.Stream == nil || binding.StreamSimple == nil {
 			return fmt.Errorf("ai: incomplete protocol binding %q", id)
+		}
+	}
+	for id, fn := range p.Images {
+		if id == "" || fn == nil {
+			return errors.New("ai: invalid image binding")
+		}
+	}
+	for id, fn := range p.Classifiers {
+		if id == "" || fn == nil {
+			return errors.New("ai: invalid classifier binding")
 		}
 	}
 	if err := validateCatalog(p); err != nil {
@@ -109,15 +123,24 @@ func (ms *Models) SetProvider(p Provider) error {
 }
 
 func validateCatalog(p Provider) error {
-	seen := make(map[string]bool)
+	seen := make(map[modelKey]bool)
 	for _, m := range p.Models {
-		if m.ID == "" || seen[m.ID] || m.Provider != "" && m.Provider != p.ID {
+		if m.ID == "" || seen[m.key()] || m.Provider != "" && m.Provider != p.ID {
 			return fmt.Errorf("ai: invalid or duplicate model %q for provider %q", m.ID, p.ID)
 		}
-		if m.API == "" || p.API.Stream == nil && p.APIs[m.API].Stream == nil {
+		bound := false
+		switch m.modelType() {
+		case ModelTypeChat:
+			bound = p.API.Stream != nil || p.APIs[m.API].Stream != nil
+		case ModelTypeImage:
+			bound = p.Images[m.API] != nil
+		case ModelTypeClassifier:
+			bound = p.Classifiers[m.API] != nil
+		}
+		if m.API == "" || !bound {
 			return fmt.Errorf("ai: missing protocol %q for model %q", m.API, m.ID)
 		}
-		seen[m.ID] = true
+		seen[m.key()] = true
 	}
 	return nil
 }
@@ -129,6 +152,12 @@ func cloneProvider(p Provider) Provider {
 	for i, m := range p.Models {
 		m.Provider = p.ID
 		p.Models[i] = cloneModel(m)
+	}
+	p.Images = maps.Clone(p.Images)
+	p.Classifiers = maps.Clone(p.Classifiers)
+	if p.Defaults.Deferred != nil {
+		d := *p.Defaults.Deferred
+		p.Defaults.Deferred = &d
 	}
 	p.APIs = maps.Clone(p.APIs)
 	if p.Defaults.Temperature != nil {
@@ -195,9 +224,14 @@ func (ms *Models) lookupProvider(providerID string) (Provider, error) {
 	return p, nil
 }
 
-// ListModels returns a caller-owned snapshot of one catalog, or of all
+// ListModels returns a caller-owned chat snapshot of one catalog, or of all
 // catalogs in registration order if the provider ID is omitted.
 func (ms *Models) ListModels(providerID ...string) ([]Model, error) {
+	return ms.ModelsOfType(ModelTypeChat, providerID...)
+}
+
+// AllModels returns every catalog entry, including images and classifiers.
+func (ms *Models) AllModels(providerID ...string) ([]Model, error) {
 	if len(providerID) > 1 {
 		return nil, errors.New("ai: expected at most one provider ID")
 	}
@@ -220,14 +254,19 @@ func (ms *Models) ListModels(providerID ...string) ([]Model, error) {
 	return models, nil
 }
 
-// Model returns a detached model description.
+// Model returns a detached chat model description.
 func (ms *Models) Model(providerID, modelID string) (Model, error) {
+	return ms.ModelOfType(ModelTypeChat, providerID, modelID)
+}
+
+// ModelOfType looks up a model by operation, provider and ID.
+func (ms *Models) ModelOfType(kind ModelType, providerID, modelID string) (Model, error) {
 	p, err := ms.lookupProvider(providerID)
 	if err != nil {
 		return Model{}, err
 	}
 	for _, m := range p.Models {
-		if m.ID == modelID {
+		if m.ID == modelID && m.modelType() == kind {
 			return cloneModel(m), nil
 		}
 	}
@@ -327,12 +366,24 @@ func (ms *Models) dispatch(ctx context.Context, model Model, opts StreamOptions,
 			fail(err)
 			return
 		}
+		if model.modelType() != ModelTypeChat {
+			fail(errors.New("ai: expected a chat model"))
+			return
+		}
 		stream := p.API
 		if stream.Stream == nil {
 			stream = p.APIs[model.API]
 		}
 		if stream.Stream == nil {
 			fail(fmt.Errorf("ai: provider %q has no protocol %q", model.Provider, model.API))
+			return
+		}
+		if opts.Deferred == nil && p.Defaults.Deferred != nil {
+			d := *p.Defaults.Deferred
+			opts.Deferred = &d
+		}
+		if opts.Deferred != nil && stream.FetchDeferred == nil {
+			fail(errors.New("ai: deferred submission unsupported"))
 			return
 		}
 		resolved, err := ms.options(ctx, p, model, opts)

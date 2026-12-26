@@ -394,3 +394,10 @@ go test -race ./...
 ```
 
 如需验证真实的 DeepSeek 请求，请先配置凭证，再在 `ai/` 下执行 `GI_LIVE_DEEPSEEK=1 go test -count=1 -run '^TestLive$' ./providers/deepseek`。该测试会产生费用。
+
+
+## 模型类型和延迟响应
+
+`Model`、`ListModels`、`AvailableModels` 只查询聊天模型。`AllModels` 和 `AllAvailable` 包含所有类型。同一供应商下不同类型可以共用 ID，用 `ModelOfType` 指定类型。
+
+聊天协议实现 `FetchDeferred` 后，可以在 `StreamOptions` 中设置 `Deferred: &ai.DeferredOptions{}`。收到 `StopReasonDeferred` 时保存返回的句柄。`StreamDeferred` 或 `FetchDeferred` 每次只查询一次，由宿主按 `PollAfter` 安排下一次查询。取消查询的上下文只会停止本次查询。远端取消需要协议实现 `CancelDeferred`。

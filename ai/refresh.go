@@ -215,13 +215,13 @@ func mergeCatalog(p Provider, baseline, dynamic []Model) ([]Model, error) {
 	}
 
 	models := slices.Clone(baseline)
-	index := make(map[string]int, len(models))
+	index := make(map[modelKey]int, len(models))
 	for i, m := range models {
-		index[m.ID] = i
+		index[m.key()] = i
 	}
 	for _, m := range dynamic {
 		m.Provider = p.ID
-		if i, ok := index[m.ID]; ok {
+		if i, ok := index[m.key()]; ok {
 			models[i] = cloneModel(m)
 		} else {
 			models = append(models, cloneModel(m))
