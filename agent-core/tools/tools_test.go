@@ -137,8 +137,14 @@ func TestBash(t *testing.T) {
 	if got := invoke(t, tool, `{"command":"sleep 5","timeout":0.05}`, true); !strings.Contains(got, "timed out") {
 		t.Fatal(got)
 	}
+	t.Setenv("TMPDIR", t.TempDir())
 	var out shellOutput
 	out.Write([]byte(strings.Repeat("x\n", maxLines+10) + "last"))
+	out.close()
+	if out.saveErr != nil || out.file == nil {
+		t.Fatal(out.saveErr)
+	}
+	defer os.Remove(out.file.Name())
 	if got := out.text(); !strings.HasSuffix(got, "last") || strings.Count(got, "\n") != maxLines {
 		t.Fatal(len(got))
 	}
@@ -323,5 +329,60 @@ func TestImageLimits(t *testing.T) {
 	r, err := readImage(context.Background(), strings.NewReader("bad"), "image/png")
 	if err != nil || len(r.Content) != 1 {
 		t.Fatal(r, err)
+	}
+}
+
+func TestShellFullOutput(t *testing.T) {
+	for _, prefix := range []string{strings.Repeat("a", maxBytes), strings.Repeat("a\n", maxLines)} {
+		var out shellOutput
+		out.Write([]byte(prefix))
+		if out.file != nil {
+			t.Fatal("saved output at exact limit")
+		}
+		out.Write([]byte("end"))
+		out.Write([]byte("!"))
+		out.close()
+		if out.saveErr != nil || out.file == nil {
+			t.Fatal(out.saveErr)
+		}
+		path := out.file.Name()
+		defer os.Remove(path)
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != prefix+"end!" || !strings.Contains(out.text(), path) {
+			t.Fatal("incomplete output", err)
+		}
+	}
+}
+
+func TestShellTruncatedResult(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash unavailable")
+	}
+	dir := t.TempDir()
+	cmd := map[string]any{"command": "printf '%060000d' 1; exit 7"}
+	r, err := Bash(dir).Execute(context.Background(), "id", cmd, nil)
+	if err != nil || !r.IsError {
+		t.Fatal(err)
+	}
+	details, ok := r.Details.(ShellDetails)
+	if !ok || details.FullOutputPath == "" {
+		t.Fatal(details)
+	}
+	defer os.Remove(details.FullOutputPath)
+	data, err := os.ReadFile(details.FullOutputPath)
+	if err != nil || !bytes.HasSuffix(data, []byte(strings.Repeat("0", 59999)+"1")) || !strings.Contains(r.Content[0].(ai.TextContent).Text, details.FullOutputPath) {
+		t.Fatal(len(data), err)
+	}
+}
+
+func TestShellSaveFailure(t *testing.T) {
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, filepath.Join(t.TempDir(), "missing"))
+	}
+	var out shellOutput
+	out.Write(bytes.Repeat([]byte("x"), maxBytes+1))
+	out.close()
+	if out.saveErr == nil || !strings.Contains(out.text(), "Could not save") || !strings.HasSuffix(out.text(), "xxx") {
+		t.Fatal("expected unsaved tail")
 	}
 }

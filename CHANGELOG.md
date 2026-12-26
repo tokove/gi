@@ -4,6 +4,7 @@
 
 ### Added
 
+- Save truncated Bash and PowerShell output in a temporary file and expose its path in `tools.ShellDetails`.
 - Resize large images in the read tool and bound the encoded attachment size.
 - Match Unicode variants and trailing whitespace in file edits while rejecting ambiguous replacements.
 - Run govulncheck for each module on pull requests and pushes to main.
