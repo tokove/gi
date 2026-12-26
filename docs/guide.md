@@ -208,6 +208,8 @@ Pass `tools.ReadOnly(cwd)` (read, grep, find, ls), `tools.Coding(cwd)` (read, ba
 
 The working directory is a path base, not a sandbox. Absolute paths, parent paths and symlinks can reach other files. Shell commands inherit host privileges and environment. Authorize calls with `BeforeToolCall` and isolate untrusted work outside the SDK. The built-in `write` and `edit` tools queue changes to the same resolved path across agents in one process. Coordinate other writers separately, including shell commands and other processes. On Unix cancellation signals the shell process group. Elsewhere it stops the direct child.
 
+Read keeps small images intact. Large images are scaled to at most 2000 pixels per side and less than 4.5 MiB after Base64 encoding. Inputs over 64 MiB or 40 million pixels produce a text notice. Resizing an animation retains the first frame.
+
 Search uses Go regexes and glob patterns with common directory ignore rules. Edit tries exact text first, then normalizes Unicode punctuation, compatibility characters and trailing whitespace. Ambiguous and overlapping edits fail before writing. Only affected lines may be normalized.
 
 ### Skills

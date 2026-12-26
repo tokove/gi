@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,7 +17,6 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/tokove/gi/agent-core"
-	"github.com/tokove/gi/ai"
 )
 
 // Read reads text by 1-based line number or returns an image attachment.
@@ -44,13 +42,7 @@ func Read(cwd string) agent.Tool {
 			mime := http.DetectContentType(head)
 			switch mime {
 			case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp":
-				data, err := io.ReadAll(reader)
-				if err != nil {
-					return agent.ToolResult{}, err
-				}
-				r := result("Read image file [" + mime + "]")
-				r.Content = append(r.Content, ai.ImageContent{MIMEType: mime, Data: base64.StdEncoding.EncodeToString(data)})
-				return r, ctx.Err()
+				return readImage(ctx, reader, mime)
 			}
 			offset, limit := number(args, "offset", 1), min(maxLines, number(args, "limit", maxLines))
 			var out strings.Builder

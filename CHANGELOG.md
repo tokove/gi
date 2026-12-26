@@ -4,6 +4,7 @@
 
 ### Added
 
+- Resize large images in the read tool and bound the encoded attachment size.
 - Match Unicode variants and trailing whitespace in file edits while rejecting ambiguous replacements.
 - Run govulncheck for each module on pull requests and pushes to main.
 - Report statement coverage for both modules in the GitHub Actions job summary.

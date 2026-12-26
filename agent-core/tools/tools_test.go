@@ -1,9 +1,13 @@
 package tools
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,11 +89,15 @@ func TestReadLongLineAndImage(t *testing.T) {
 	if got := invoke(t, Read(dir), `{"path":"text","offset":2}`, false); got != "end" {
 		t.Fatal(got)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "png"), []byte("\x89PNG\r\n\x1a\n"), 0600); err != nil {
+	var tiny bytes.Buffer
+	if err := png.Encode(&tiny, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "png"), tiny.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
 	r, err := Read(dir).Execute(context.Background(), "id", map[string]any{"path": "png"}, nil)
-	if err != nil || len(r.Content) != 2 || r.Content[1].(ai.ImageContent).MIMEType != "image/png" {
+	if err != nil || len(r.Content) != 2 || r.Content[1].(ai.ImageContent).MIMEType != "image/png" || r.Content[1].(ai.ImageContent).Data != base64.StdEncoding.EncodeToString(tiny.Bytes()) {
 		t.Fatal(r, err)
 	}
 }
@@ -292,5 +300,28 @@ func TestFuzzyEdits(t *testing.T) {
 		if got, err := os.ReadFile(path); err != nil || string(got) != input {
 			t.Fatal(string(got), err)
 		}
+	}
+}
+
+func TestImageLimits(t *testing.T) {
+	for _, tc := range []struct{ w, h, pad, wantW, wantH int }{{4000, 60, 0, 2000, 30}, {1, 4001, 0, 1, 2000}, {32, 32, imagePayload, 32, 32}} {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, tc.w, tc.h))); err != nil {
+			t.Fatal(err)
+		}
+		buf.Write(make([]byte, tc.pad))
+		r, err := readImage(context.Background(), &buf, "image/png")
+		if err != nil || len(r.Content) != 2 {
+			t.Fatal(r, err)
+		}
+		img := r.Content[1].(ai.ImageContent)
+		cfg, format, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(img.Data)))
+		if err != nil || cfg.Width != tc.wantW || cfg.Height != tc.wantH || "image/"+format != img.MIMEType || len(img.Data) >= imagePayload {
+			t.Fatal(cfg, format, err)
+		}
+	}
+	r, err := readImage(context.Background(), strings.NewReader("bad"), "image/png")
+	if err != nil || len(r.Content) != 1 {
+		t.Fatal(r, err)
 	}
 }
